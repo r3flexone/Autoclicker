@@ -16,7 +16,7 @@
   ist der Grund, warum hier fast nur Aufbau steht — die Editor-Logik (Auswahl,
   Umsortieren, Feldregeln) liegt in der Brücke (`bridge*.py`) und wird dort gemessen.
 -->
-  <link rel="stylesheet" href="styles.css?v=20261103-1">
+  <link rel="stylesheet" href="styles.css?v=20261123-1">
 </head>
 <body>
 <div class="app">
@@ -490,28 +490,28 @@
      Tabelle, aus der die Scan-Modi ihre Buchstaben nehmen —, nicht als
      abgetippte Liste: ein Kuerzel, das im Code existiert und hier fehlt, ist
      dann ein Testfehler. -->
-<div class="veil" id="shortcuts" hidden>
+<dialog class="veil" id="shortcuts" aria-labelledby="shortcuts-title">
   <div class="dialog wide">
     <div class="row">
-      <h2 class="grow">Tastenkürzel</h2>
-      <span class="small mono">? öffnet · ESC schliesst</span>
+      <h2 class="grow" id="shortcuts-title">Tastenkürzel</h2>
+      <button class="btn quiet" id="shortcuts-close" title="Schliessen (Esc)" autofocus>Schliessen</button>
     </div>
     <div class="shortcut-columns" id="shortcut-columns"></div>
   </div>
-</div>
+</dialog>
 
-<div class="veil" id="veil" hidden>
+<dialog class="veil" id="veil" aria-labelledby="dialog-title" aria-describedby="dialog-text">
   <div class="dialog">
     <h2 id="dialog-title">Ungespeicherte Änderungen</h2>
     <p id="dialog-text"></p>
     <div class="buttons">
-      <button class="btn" id="dialog-cancel">Abbrechen</button>
+      <button class="btn" id="dialog-cancel" autofocus>Abbrechen</button>
       <button class="btn danger" id="dialog-discard">Verwerfen</button>
       <button class="btn primary" id="dialog-save">Speichern &amp; weiter</button>
     </div>
   </div>
-</div>
+</dialog>
 
-  <script src="app.js?v=20261103-1"></script>
+  <script src="app.js?v=20261123-1"></script>
 </body>
 </html>

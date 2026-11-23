@@ -1328,10 +1328,11 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .cfg-new{color:var(--accent)}
 
 /* ------------------------------------------------------------------- Dialog */
-.veil{position:fixed;inset:0;background:#0C0F14CC;display:flex;align-items:center;
-  justify-content:center;z-index:20}
+.veil{margin:auto;border:0;border-radius:8px;background:transparent;color:inherit;
+  max-width:calc(100% - 24px);max-height:calc(100% - 24px)}
+.veil::backdrop{background:#0C0F14CC}
 .dialog{background:var(--panel);border:1px solid var(--line);border-radius:8px;
-  padding:20px;width:420px;display:flex;flex-direction:column;gap:14px}
+  padding:20px;width:420px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:14px}
 .dialog h2{font-size:14px}
 .dialog p{font-size:12.5px;color:var(--muted);line-height:1.6}
 .dialog .buttons{display:flex;gap:8px;justify-content:flex-end}

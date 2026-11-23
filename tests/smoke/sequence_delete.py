@@ -8,6 +8,7 @@ aus".
 """
 
 from pathlib import Path
+from unittest.mock import patch
 
 from ._bridge import Window, main, make_expect, sandbox
 
@@ -85,7 +86,8 @@ def run():
 
         # Der Dialog muss sagen, WAS weggeht — der Umfang ist der halbe Grund
         # fuer die Rueckfrage.
-        f.click_text(".seq-card:nth-of-type(2) .button-pair .btn", "Löschen")
+        delete_raid = '.seq-card:has(.seq-name:text-is("Raid")) button:text-is("Löschen")'
+        f.click(delete_raid)
         expect(not f.page.is_hidden("#veil"), "der Dialog geht nicht auf")
         text = f.text("#veil")
         expect("Raid" in text, f"der Name fehlt im Dialog: {text!r}")
@@ -95,11 +97,22 @@ def run():
         f.image("sequenzen_loeschen_dialog")
 
         # Abbrechen laesst alles stehen — sonst waere die Rueckfrage Dekoration.
-        f.click("#dialog-cancel")
+        expect(f.page.evaluate("document.activeElement.id") == "dialog-cancel",
+               "beim Öffnen der Löschfrage fehlt der Fokus auf Abbrechen")
+        with patch.object(b, "save", wraps=b.save) as save:
+            f.page.keyboard.press("Control+s")
+            f.settle()
+            expect(not save.called, "Strg+S in der Löschfrage speichert die offene Sequenz")
+        f.page.keyboard.press("Tab")
+        expect(f.page.evaluate("document.activeElement.id") == "dialog-discard",
+               "Tab erreicht die zweite Antwort der Löschfrage nicht")
+        f.page.keyboard.press("Escape")
+        f.settle()
+        expect(f.page.is_hidden("#veil"), "Escape lässt die Löschfrage offen")
         expect(f.count(".seq-card") == 2, "Abbrechen hat trotzdem geloescht")
         expect(folder_raid.is_dir(), "der Ordner ist trotz Abbruch weg")
 
-        f.click_text(".seq-card:nth-of-type(2) .button-pair .btn", "Löschen")
+        f.click(delete_raid)
         f.click("#dialog-discard")
         expect(f.count(".seq-card") == 1,
                f"nach dem Loeschen 1 Karte erwartet, da: {f.count('.seq-card')}")

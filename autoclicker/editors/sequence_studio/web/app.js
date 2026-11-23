@@ -3199,7 +3199,7 @@ function shortcutTable() {
 
 function toggleShortcuts(open) {
   const veil = $("shortcuts");
-  const show = open === undefined ? veil.hidden : open;
+  const show = open === undefined ? !veil.open : open;
   if (show) {
     // `...`: replaceChildren nimmt Knoten, keine Liste — mit einer Liste stand
     // „[object HTMLDivElement]" in der Tafel.
@@ -3208,8 +3208,10 @@ function toggleShortcuts(open) {
         el("span", {class: "heading"}, title.toUpperCase()),
         rows.map(([what, keys]) => el("div", {class: "shortcut-row"},
           el("span", {}, what), el("kbd", {}, keys))))));
+    veil.showModal();
+  } else {
+    veil.close();
   }
-  veil.hidden = !show;
 }
 
 /* -------------------------------------------------------------------- Dialog */
@@ -3223,12 +3225,12 @@ function showQuestion(ask) {
   $("dialog-text").textContent = ask.text || "";
   $("dialog-discard").textContent = ask.proceed_label || "Weiter";
   $("dialog-save").hidden = !ask.save;
-  $("veil").hidden = false;
+  $("veil").showModal();
 }
 
 function closeQuestion() {
   openQuestion = null;
-  $("veil").hidden = true;
+  $("veil").close();
   // Die Auswahl im Kopf laedt direkt — wer die Rueckfrage abbricht, hat die
   // Liste schon auf dem anderen Namen stehen, waehrend die alte Sequenz offen
   // bleibt. Zurueck auf das, was wirklich offen ist.
@@ -3565,19 +3567,20 @@ async function scanMaintainImage() {
     // zweiter Zustand — und er steht nur da, wenn er auch druecken kann.
     const canShoot = scanConfigOpen() && SC.pillow;
     empty.replaceChildren(
-      el("svg", {}),                       // Platzhalter, gleich ersetzt
+      emptyStageArt(),
       el("b", {}, !scanConfigOpen() ? "Noch kein Scan"
                   : SC.pillow ? "Noch kein Bild" : "Kein Bild ohne Pillow"),
       el("span", {}, !scanConfigOpen()
         ? "Zuerst links einen Scan anlegen oder auswählen. Danach kann ein Screenshot aufgenommen werden."
         : SC.pillow
         ? "Ein Screenshot friert den Bildschirm ein — darauf werden die Slots aufgezogen."
-        : "pip install pillow — bis dahin lassen sich Slots nur über die Zahlenfelder rechts setzen."),
-      canShoot ? el("button", {class: "btn primary",
-                               onclick: () => callScan("scan_screenshot", {kind: scanKind})},
-                    "Screenshot aufnehmen") : null,
-      canShoot ? el("small", {}, "oder links in Schritt 1 ein Fenster wählen") : null);
-    empty.replaceChild(emptyStageArt(), empty.firstChild);
+        : "pip install pillow — bis dahin lassen sich Slots nur über die Zahlenfelder rechts setzen."));
+    if (canShoot) {
+      empty.append(el("button", {class: "btn primary",
+                                 onclick: () => callScan("scan_screenshot", {kind: scanKind})},
+                      "Screenshot aufnehmen"),
+                   el("small", {}, "oder links in Schritt 1 ein Fenster wählen"));
+    }
     return;
   }
   $("scan-surface").hidden = false;
@@ -8951,6 +8954,7 @@ function wire() {
   $("status-action").addEventListener("click", () => call("undo"));
   $("status-action").prepend(icon("undo"));
   $("btn-help").addEventListener("click", () => toggleShortcuts());
+  $("shortcuts-close").addEventListener("click", () => toggleShortcuts(false));
   $("shortcuts").addEventListener("click", (e) => {
     if (e.target === $("shortcuts")) toggleShortcuts(false);
   });
@@ -9192,6 +9196,10 @@ function wire() {
   });
 
   $("dialog-cancel").addEventListener("click", closeQuestion);
+  $("veil").addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeQuestion();
+  });
   $("dialog-discard").addEventListener("click", () => proceed(true));
   $("dialog-save").addEventListener("click", () => proceed(false));
 
@@ -9218,9 +9226,13 @@ function inTextField() {
 }
 
 function keyboard(e) {
+  const save = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s";
+  if ($("shortcuts").open || openQuestion) {
+    if (save) e.preventDefault();
+    if (e.key === "?" && !openQuestion) toggleShortcuts(false);
+    return;
+  }
   if (e.key === "Escape") {
-    if (!$("shortcuts").hidden) return toggleShortcuts(false);
-    if (openQuestion) return closeQuestion();
     if (inTextField()) return document.activeElement.blur();
     if (view === "scans") return callScan("scan_cancel");
     if (view === "settings") return;
@@ -9235,14 +9247,14 @@ function keyboard(e) {
     }
     return call("selection_clear");
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+  if (save) {
     e.preventDefault();
     // Derselbe Griff, drei Dateien: welche gemeint ist, sagt der offene Reiter.
     if (view === "settings") return cfgSave();
     if (view === "scans") return callScan("scan_save");
     return saveSequence();
   }
-  if (inTextField() || openQuestion) return;
+  if (inTextField()) return;
   if (e.key === "?") { e.preventDefault(); return toggleShortcuts(); }
   if (view === "scans") {
     // STRG+Z steht NACH der Textfeld-Abfrage: in einem Eingabefeld gehoert das

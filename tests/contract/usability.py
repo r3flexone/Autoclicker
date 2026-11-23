@@ -292,8 +292,6 @@ try:
     _missing = [k for k in _used if k in _named and _named[k] not in _table]
     check(f"jedes Kuerzel aus keyboard() steht in der Tafel ({_missing or 'alle'})",
           not _missing)
-    check("ESC schliesst die Tafel zuerst",
-          'if (!$("shortcuts").hidden) return toggleShortcuts(false);' in _web)
 finally:
     _os.chdir(_cwd)
     import shutil as _sh
