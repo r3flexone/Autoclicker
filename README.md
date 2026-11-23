@@ -1211,6 +1211,14 @@ Konsolenwerkzeuge. Ist die Option aus, startet das Programm mit der TUI. Das Stu
 bleibt dort über den Hotkey erreichbar. Beide Oberflächen verwenden denselben
 Hauptprozess, dieselben Funktionen und dieselben Dateien.
 
+`console_hide_with_studio` (Standard: an) blendet die Konsole aus, sobald das
+Studio offen ist — beim Start über die Desktop-Verknüpfung sieht man dann nur das
+Studio. Die Konsole kommt von selbst zurück, wenn ein Konsolenwerkzeug eine Eingabe
+braucht, das Programm mit einem Fehler endet oder das Studio abstürzt. Das geht nur
+im klassischen Konsolenfenster (`conhost`); die Verknüpfung aus `start.bat` startet
+deshalb darüber. Im Windows Terminal (Standard unter Windows 11, etwa beim
+Doppelklick auf `start.bat`) bleibt die Konsole sichtbar.
+
 ### Klick-Einstellungen
 
 | Option | Beschreibung |

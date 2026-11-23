@@ -16,6 +16,7 @@ set "PY_VERSION=3.14"
 set "HERE=%~dp0"
 set "VENV_PY=.venv\Scripts\python.exe"
 set "STAMP=.venv\requirements.installed"
+set "LINK_STAMP=.venv\shortcut.conhost"
 set "FRESH="
 
 rem Eine Umgebung, deren Python fehlt (Ordner von einem anderen PC kopiert,
@@ -41,6 +42,7 @@ copy /y requirements.txt "%STAMP%" >nul
 
 :shortcut
 if defined FRESH call :offer_shortcut
+if not exist "%LINK_STAMP%" call :update_shortcut
 
 "%VENV_PY%" main.py %*
 set "CODE=%errorlevel%"
@@ -104,5 +106,27 @@ set "ANSWER=j"
 set /p "ANSWER=Verknuepfung auf dem Desktop anlegen? [J/n] "
 if /i "%ANSWER:~0,1%"=="n" exit /b 0
 "%VENV_PY%" tools\symbol.py >nul
-powershell -NoProfile -Command "$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Autoclicker.lnk')); $link.TargetPath = Join-Path $env:HERE 'start.bat'; $link.WorkingDirectory = $env:HERE; $link.IconLocation = Join-Path $env:HERE 'symbol\autoclicker.ico'; $link.Save()" && echo Die Verknuepfung "Autoclicker" liegt jetzt auf dem Desktop.
+set "LINK_ONLY_UPDATE="
+call :write_shortcut && echo Die Verknuepfung "Autoclicker" liegt jetzt auf dem Desktop.
 exit /b 0
+
+
+rem Eine Verknuepfung aus einer frueheren Fassung startete start.bat direkt -
+rem unter Windows 11 also im Windows Terminal, und dort laesst sich die Konsole
+rem nicht ausblenden. Einmal je Umgebung wird sie umgestellt (Marke LINK_STAMP);
+rem fehlt sie, wird nichts angelegt.
+:update_shortcut
+set "LINK_ONLY_UPDATE=1"
+call :write_shortcut
+type nul > "%LINK_STAMP%"
+exit /b 0
+
+
+rem Die Verknuepfung startet ueber conhost.exe, das klassische Konsolenfenster:
+rem nur dort kann der Autoclicker seine Konsole ausblenden, solange das Studio
+rem offen ist (console_hide_with_studio). Das doppelte Anfuehrungszeichen um
+rem den Pfad ([char]34 zweimal) ist die Schreibweise, die cmd /c auch bei
+rem Leerzeichen und Klammern im Ordnernamen versteht.
+:write_shortcut
+powershell -NoProfile -Command "$path = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Autoclicker.lnk'; if ($env:LINK_ONLY_UPDATE -and -not (Test-Path -LiteralPath $path)) { exit 0 }; $q = [string][char]34; $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path); $link.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'; $link.Arguments = 'cmd.exe /c ' + $q + $q + (Join-Path $env:HERE 'start.bat') + $q + $q; $link.WorkingDirectory = $env:HERE; $link.IconLocation = Join-Path $env:HERE 'symbol\autoclicker.ico'; $link.Save()"
+exit /b %errorlevel%

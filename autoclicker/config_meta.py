@@ -90,6 +90,14 @@ META: dict = {
         "An: Das Studio ist die Startoberfläche; die Konsole bleibt nur Log und "
         "Rückfallweg für Konsolenwerkzeuge. Aus: Das Programm startet mit der TUI; "
         "das Studio lässt sich weiterhin per Hotkey öffnen."),
+    "console_hide_with_studio": M(
+        "Konsole ausblenden", CONTROL_BOOL,
+        "Solange das Studio offen ist, verschwindet das Konsolenfenster. Es "
+        "kommt von selbst zurück, sobald ein Konsolenwerkzeug eine Eingabe "
+        "braucht, das Programm mit einem Fehler endet oder das Studio abstürzt. "
+        "Wirkt beim Start über die Desktop-Verknüpfung; im Windows Terminal "
+        "lässt sich die Konsole nicht ausblenden.",
+        dep="studio_open_on_start"),
 
     # === KLICK ===
     "click_per_point": M(

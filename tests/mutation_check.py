@@ -72,6 +72,15 @@ CASES = {
         "screen[0] / scale, screen[1] / scale", "screen[0], screen[1]",
         "test_studio_close.StudioStartGeometryTest."
         "test_skalierter_bildschirm_bleibt_mittig_und_passt"),
+    "console-read-shows": (
+        "autoclicker.utils.io", "safe_input",
+        "    show_console()\n    flush_input_buffer()", "    flush_input_buffer()",
+        "test_startup_editor.ConsoleHideTest.test_wer_liest_holt_die_konsole_zurueck"),
+    "console-hide-visible": (
+        "autoclicker.utils.console", "hide_console",
+        "        if user32.IsWindowVisible(handle):\n            return False\n", "",
+        "test_startup_editor.ConsoleHideTest."
+        "test_bleibt_es_sichtbar_gilt_es_nicht_als_versteckt"),
     "import-rollback": (
         "autoclicker.import_export", "_ImportTransaction.rollback",
         "from .config import apply_config", "return\n    from .config import apply_config",

@@ -881,6 +881,11 @@ class AutoClickerState:
     # Rueckfrage als Tafel im Live-Run statt in der Konsole — dieselbe Frage wie
     # `step_via_studio`, nur fuer einen Lauf, der sonst gar nicht manuell ist.
     run_from_studio: bool = False
+    # Das beim Start geöffnete Studio (`subprocess.Popen`), solange die Konsole
+    # seinetwegen ausgeblendet ist. Endet es, ohne den Hauptprozess zu beenden
+    # (Absturz), holt `_check_studio()` in main.py die Konsole zurück — sonst
+    # liefe ein unsichtbarer Hauptprozess mit allen Hotkeys weiter.
+    studio_process: Optional[object] = None
     # True, solange `step_gate()` auf eine Entscheidung wartet (manueller Modus
     # oder Haltepunkt). Daran erkennen CTRL+ALT+G und der Briefkasten, dass ein
     # "weiter" gerade das Gate meint und nicht die Pause.

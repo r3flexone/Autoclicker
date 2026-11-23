@@ -1644,10 +1644,14 @@ def handle_sequence_studio(state: AutoClickerState,
         args.append("--quit-with-window")
 
     try:
-        subprocess.Popen(args)
+        process = subprocess.Popen(args)
     except OSError as e:
         print(f"\n{err(f'Konnte Sequenz-Studio nicht starten: {e}')}")
         return False
+    # Nur das Start-Studio besitzt den Hauptprozess — und nur seinetwegen wird
+    # die Konsole ausgeblendet, also nur seinen Ausgang beobachtet main.py.
+    if quit_with_window:
+        state.studio_process = process
 
     print(f"\n{col('[SEQUENZ-STUDIO]', 'cyan')} Sequenz-Studio geöffnet "
           "(zuletzt geöffnet/gespeichert).")

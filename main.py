@@ -36,6 +36,7 @@ from autoclicker.persistence import (
 from autoclicker.diagnostics import check_on_start
 from autoclicker.runtime import print_status
 from autoclicker.utils import col, err, info, warn, hint, init_logging
+from autoclicker.utils.console import console_hidden, hide_console, show_console
 from autoclicker.handlers import (
     handle_record, handle_undo, handle_clear, handle_reset,
     handle_editor, handle_item_scan_editor, handle_load, handle_show,
@@ -194,6 +195,10 @@ def _check_commands(state) -> None:
 
     command = fetch_command()
     if command is None:
+        # Erst NACH dem Briefkasten: ein normal geschlossenes Studio legt
+        # „quit_program" hinein, bevor sein Prozess endet — dieser Zweig sieht
+        # also nur ein Studio, das ohne Beenden zugegangen ist.
+        _check_studio(state)
         return
     name = command["command"]
     fn = COMMANDS.get(name)
@@ -284,6 +289,39 @@ def _studio_opens_on_start(state) -> bool:
     if not state.config.studio_open_on_start:
         return False
     return handle_sequence_studio(state, quit_with_window=True)
+
+
+def _hide_console_for_studio(state) -> bool:
+    """Blendet die Konsole aus, solange das Start-Studio offen ist.
+
+    Die Meldung steht VOR dem Ausblenden: sichtbar wird sie erst, wenn die
+    Konsole zurückkommt — und dann erklärt sie, warum sie weg war.
+    """
+    if not state.config.console_hide_with_studio:
+        return False
+    print(info("Konsole ausgeblendet, solange das Studio offen ist — sie kommt "
+               "zurück, sobald ein Konsolenwerkzeug sie braucht."))
+    return hide_console()
+
+
+def _check_studio(state) -> None:
+    """Holt die Konsole zurück, wenn das Start-Studio ohne Beenden zugegangen ist.
+
+    Ein abgestürztes Studio schickt kein „quit_program"; ohne diesen Blick
+    liefe ein unsichtbarer Hauptprozess mit allen Hotkeys weiter, und der
+    nächste Start fände sie belegt.
+    """
+    process = getattr(state, "studio_process", None)
+    if process is None or process.poll() is None:
+        return
+    state.studio_process = None
+    if not console_hidden():
+        return
+    show_console()
+    print(warn("Das Studio ist zugegangen, ohne das Programm zu beenden — "
+               "die Konsole ist wieder da."))
+    print(f"     Neu öffnen mit {col('CTRL+ALT+B', 'yellow')}, "
+          f"beenden mit {col('CTRL+ALT+Q', 'yellow')}.")
 
 
 def _tui_is_start_surface(state) -> bool:
@@ -387,6 +425,8 @@ def main() -> int:
     studio_open = _studio_opens_on_start(state)
     if not tui_start and not studio_open:
         _fall_back_to_console(state, first_start)
+    if studio_open:
+        _hide_console_for_studio(state)
 
     _event_loop(state)
     return 0
@@ -503,5 +543,26 @@ def _event_loop(state) -> None:
         print(info("Programm beendet."))
 
 
+def _run() -> int:
+    """`main()` — und eine ausgeblendete Konsole kommt zurück, wenn es schiefgeht.
+
+    `start.bat` hält das Fenster bei einem Fehlercode mit `pause` offen, damit
+    man die Meldung lesen kann. Ausgeblendet hielte es eine unsichtbare
+    Eingabeaufforderung offen, und die Meldung sähe niemand.
+    """
+    try:
+        code = main()
+    except SystemExit as stop:
+        if stop.code:
+            show_console()
+        raise
+    except BaseException:
+        show_console()
+        raise
+    if code:
+        show_console()
+    return code
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_run())

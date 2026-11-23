@@ -131,6 +131,10 @@ class AppConfig:
     # bleiben derselbe Hauptprozess; im Studio-Modus ist die Konsole nur Log und
     # Rueckfallweg fuer noch vorhandene Konsolenwerkzeuge.
     studio_open_on_start: bool = True                # Sequenz-Studio mit main.py öffnen
+    # Ist das Studio offen, verschwindet die Konsole; sie kommt zurück, sobald
+    # ein Konsolenwerkzeug liest, das Programm mit Fehler endet oder das Studio
+    # abstürzt. Wirkt nur in conhost (die Verknüpfung aus start.bat startet so).
+    console_hide_with_studio: bool = True
 
     # === KLICK-EINSTELLUNGEN ===
     click_per_point: int = 1                        # Anzahl Klicks pro Punkt
@@ -373,7 +377,7 @@ def load_config() -> AppConfig:
 # (HUMANIZATION, TIMING, DEBUG) und gemischten („LLM VISION (Boss-Erkennung)").
 _CONFIG_SECTIONS = [
     ("Programmstart", [
-        "studio_open_on_start",
+        "studio_open_on_start", "console_hide_with_studio",
     ]),
     ("Klicks", [
         "click_per_point", "click_max_total",
