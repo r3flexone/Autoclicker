@@ -36,8 +36,11 @@ def setup():
                                            "Auch mit Notiz", 1, 1)):
         sequences[name] = _sequence(name, note, phases, steps_list)
     # Genug Punkte, damit die linke Spalte laenger wird als das Fenster.
+    # Punkt 1 trägt eine Farbe: auf ihn zeigen alle Blöcke, und im kleinen
+    # Fenster steht sie als Quadrat im Kartenkopf.
     sequences["Alpha"].points = [
-        ClickPoint(x=i, y=i, name=f"Punkt {i}", id=i) for i in range(1, 41)
+        ClickPoint(x=i, y=i, name=f"Punkt {i}", id=i,
+                   color=(200, 40, 40) if i == 1 else None) for i in range(1, 41)
     ]
     for name, seq in sequences.items():
         save_sequence_file(seq, sequence_file(name))
@@ -266,6 +269,7 @@ def run():
         # 370 px, und für das Board blieben gut 300 px — der Arbeitsbereich
         # wurde als erster gequetscht.
         f.tab("editor")
+        f.page.select_option("#seq-select", "Alpha")      # die mit Punktfarbe
         f.page.set_viewport_size({"width": 960, "height": 510})
         f.settle()
         small = f.page.evaluate("""() => {
@@ -273,8 +277,11 @@ def run():
           const shown = (s) => [...document.querySelectorAll(s)]
             .some(n => n.offsetParent !== null);
           return {board: Math.round(width('#editor-body .board-wrap')),
+                  phase: Math.round(width('.phase')),
                   body: shown('.phase .card-body'),
                   tool: shown('.phase-header .phase-tool'),
+                  point: shown('.card-header .card-point'),
+                  type: shown('.card-header.titled .card-type'),
                   text: shown('#btn-save .btn-text')};
         }""")
         expect(small["board"] >= 0.4 * 960,
@@ -283,6 +290,12 @@ def run():
         # aussieht; Einzelheiten stehen rechts, sobald man etwas anklickt.
         expect(not small["body"] and not small["tool"],
                f"Karten oder Phasenköpfe zeigen bei 960 px alle Einzelheiten: {small}")
+        # Ohne Leib reicht die halbe Breite einer Phase — drei nebeneinander
+        # statt anderthalb. Die Punktfarbe zieht aus dem Leib in den Kopf, und
+        # die Typ-Marke weicht dem Titel (die Kopffarbe sagt den Typ).
+        expect(small["phase"] <= 150, f"eine Phase ist bei 960 px breiter als 150 px: {small}")
+        expect(small["point"] and not small["type"],
+               f"Kartenkopf ohne Punktfarbe oder noch mit Typ-Marke: {small}")
         expect(not small["text"], f"Speichern trägt bei 960 px seine Beschriftung: {small}")
         # Ob der Kopf dabei in EINE Zeile passt, hängt an der Schrift (s. o.):
         # unter Windows wird es gemessen, sonst nur, dass er zusammenrückt.
@@ -314,6 +327,10 @@ def run():
         expect(doubled == 0 and in_head > 0,
                f"bei voller Breite stehen die Phasenwerte doppelt oder gar nicht: "
                f"Menü {doubled}, Köpfe {in_head}")
+        # Die Punktfarbe steht dann in der STELLE-Zeile, nicht zusätzlich im Kopf.
+        head_points = f.page.eval_on_selector_all(
+            ".card-header .card-point", "ns => ns.filter(n => n.offsetParent).length")
+        expect(head_points == 0, f"bei voller Breite steht die Punktfarbe doppelt: {head_points}")
         # **Die Einstellungen stapeln bei schmaler Spalte.** Text links und
         # Bedienelement rechts liessen der Erklärung bei 960 px ein Wort je Zeile.
         f.page.set_viewport_size({"width": 960, "height": 510})

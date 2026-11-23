@@ -119,6 +119,48 @@ def run():
                f"die Zeile unter dem Namen stimmt nicht: {text!r}")
         f.image("live_run")
 
+        # **Im kleinen Fenster bleiben Pause und Stopp erreichbar.** Die
+        # Steuerleiste stand unter Block, Scan und Zählern — bei 960×540 zwei
+        # Bildschirmhöhen tief. Sie klebt jetzt unten an der Ansicht.
+        f.page.set_viewport_size({"width": 960, "height": 510})
+        f.settle()
+        reach = f.page.evaluate("""() => {
+          const run = document.querySelector('#view-run');
+          const stop = document.querySelector('.run-controls .btn.danger');
+          if (!run || !stop) return {missing: true};
+          const r = stop.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {overflow: run.scrollHeight > run.clientHeight + 20,
+                  inside: r.bottom <= window.innerHeight && r.top >= 0,
+                  free: !!hit && stop.contains(hit)};
+        }""")
+        expect(reach.get("overflow"),
+               f"die Ansicht scrollt bei 960×510 gar nicht — Test misst nichts: {reach}")
+        expect(reach.get("inside") and reach.get("free"),
+               f"Stoppen ist bei 960×510 nicht zu sehen oder verdeckt: {reach}")
+        # **Wartet der Lauf am Haltepunkt, steht die Tafel oben.** Sie kam nach
+        # Block, Scan und Zählern und lag bei 960×540 ausser Sicht — der Lauf
+        # stand, und man sah nicht, dass er auf einen wartet.
+        gate = _status(True)
+        gate["manual"] = {"active": True, "breakpoint": True, "phase": "A", "block": 3,
+                          "blocks": 8, "title": "Item-Scan",
+                          "action": "Item-Scan 'Inventar' (all)"}
+        Path(RUN_STATUS_FILE).write_text(json.dumps(gate), encoding="utf-8")
+        f.page.wait_for_selector(".manual-panel", timeout=5000)
+        f.settle()
+        seen = f.page.evaluate("""() => {
+          const p = document.querySelector('.manual-panel').getBoundingClientRect();
+          const bar = document.querySelector('.run-controls').getBoundingClientRect();
+          return {top: Math.round(p.top), bottom: Math.round(p.bottom),
+                  bar: Math.round(bar.top)};
+        }""")
+        expect(seen["bottom"] <= seen["bar"],
+               f"die Haltepunkt-Tafel liegt bei 960×510 unter der Steuerleiste: {seen}")
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(True)), encoding="utf-8")
+        f.page.wait_for_selector(".manual-panel", state="detached", timeout=5000)
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.settle()
+
         # Nach dem Ende bleibt sie in der Zusammenfassung stehen.
         Path(RUN_STATUS_FILE).write_text(json.dumps(_status(False)), encoding="utf-8")
         f.page.wait_for_selector(".lamp.done", timeout=5000)

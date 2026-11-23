@@ -1392,7 +1392,10 @@ function renderCard(phase, block) {
   return el("div", {
     class: "card" + (block.selected ? " selected" : "") + (usesPoint ? " uses-point" : ""),
     style: usesPoint && !block.selected ? "box-shadow:0 0 0 2px " + ring : null,
-    title: "Klick wählt · STRG+Klick nimmt dazu oder heraus · "
+    // Typ und Titel vorneweg: im kleinen Fenster ist der Titel gekürzt und
+    // die Typ-Marke weg, und der Tooltip ist dann der Ort, an dem beides steht.
+    title: block.label + (block.title ? " · " + block.title : "") + "\n"
+           + "Klick wählt · STRG+Klick nimmt dazu oder heraus · "
            + "SHIFT+Klick wählt bis hierher · Ziehen sortiert um",
     draggable: "true",
     onclick: (e) => {
@@ -1420,8 +1423,16 @@ function renderCard(phase, block) {
   },
     // Die Schriftfarbe kommt mit der Typfarbe aus der Bruecke (`ink`): fest
     // dunkel fiel sie auf den dunklen Typfarben durch (Boss-Watcher 2,2:1).
-    el("div", {class: "card-header",
+    //
+    // `titled` und das Quadrat gelten nur im kleinen Fenster (styles.css,
+    // „Kleines Fenster"): dort fällt der Leib weg, und mit ihm die Farbe des
+    // Punkts — sie wandert als Quadrat in den Kopf, und die Typ-Marke weicht
+    // dem Titel, weil die Kopffarbe den Typ schon sagt. Ohne Titel bleibt sie
+    // stehen, sonst stünde dort gar nichts.
+    el("div", {class: "card-header" + (block.title ? " titled" : ""),
                style: "background:" + block.color + ";color:" + block.ink},
+      block.point_color ? el("span", {class: "swatch card-point",
+                                      style: "background:" + block.point_color}) : null,
       el("span", {class: "card-type"}, block.label),
       block.title ? el("span", {class: "card-title"}, block.title) : null,
       block.checks ? el("span", {class: "badge-small", title: "prüft nach der Aktion nach"},
@@ -2025,6 +2036,11 @@ async function renderRun() {
     el("span", {class: "num"}, "läuft " + duration(now - (z.start || now)))));
 
   target.appendChild(phaseStrip(z));
+  // **Wartet der Lauf auf eine Entscheidung, steht die Tafel oben** — direkt
+  // unter der Phasenleiste, vor Block, Scan und Zählern. Sie stand darunter,
+  // und bei 960×540 lag sie ausser Sicht: der Lauf hielt am Haltepunkt, und man
+  // sah nicht, dass er auf einen wartet.
+  if (z.manual) target.appendChild(manualControls(z.manual));
 
   // Kopfzeile in der Typfarbe des laufenden Blocks — dieselbe Gestalt wie seine
   // Karte im Board, damit man ihn wiedererkennt statt ihn zu lesen. Ohne Typ
@@ -2056,7 +2072,6 @@ async function renderRun() {
         el("div", {}, el("b", {}, String(counters[key] || 0)),
                       el("small", {}, text.toUpperCase()))))));
 
-  if (z.manual) target.appendChild(manualControls(z.manual));
   target.appendChild(controls(true, z));
 }
 
@@ -2257,7 +2272,12 @@ function controls(running, stamp) {
     running ? button("Stoppen", "stop", "danger", "stop", "Sofort anhalten (CTRL+ALT+S)") : null,
     !running && stamp && stamp.countdown ? button("Zeitplan abbrechen", "stop", "danger", "stop",
                                                   "Den geplanten Start verwerfen (CTRL+ALT+S)") : null);
-  const row = el("div", {class: "row", style: "gap:8px;flex-wrap:wrap"}, buttons);
+  // `run-controls` klebt unten an der Ansicht (styles.css): bei kleinem
+  // Fenster lag die Leiste zwei Bildschirmhöhen tiefer, und Pause oder Stopp
+  // sind genau die Knöpfe, die man im Lauf nicht erst suchen darf.
+  // Nur im Lauf: im Leerlauf stehen die Knöpfe ohnehin oben.
+  const row = el("div", {class: "row" + (running ? " run-controls" : ""),
+                         style: "gap:8px;flex-wrap:wrap"}, buttons);
   if (idle) {
     const time = el("input", {placeholder: "14:30 oder +30m", autocomplete: "off",
       style: "width:150px"});
@@ -3466,6 +3486,8 @@ function scanCanvasTools() {
     : "Aktiv: " + (det || (mode ? mode.text : SC.mode))
       + (SC.corner ? " — erste Ecke gesetzt, zweite Ecke anklicken · ESC bricht ab" : "");
   $("scan-tool-state").classList.toggle("kind-warn", !!SC.corner);
+  // Bei schmaler Bühne ist die Zeile gekürzt — der Tooltip trägt sie ganz.
+  $("scan-tool-state").title = $("scan-tool-state").textContent;
   $("scan-pin").classList.toggle("on", !!SC.tool_pinned);
   $("scan-pin").hidden = SC.mode === "choice";
   $("scan-pin").setAttribute("aria-pressed", String(!!SC.tool_pinned));
@@ -7344,7 +7366,9 @@ function toolsBuildColors() {
     toolsColorAnalysis = await withWait("tool", "tool_colors", {kind: kind});
     toolsRenderMiddle(); toolsRenderRight();
   };
-  out.push(el("div", {class: "grid3 tools-action"},
+  // `button-pair`, nicht `grid3`: drei feste Spalten liefen bei schmaler Mitte
+  // rechts aus dem Bild („Vollbild analysiere…“); das Knopfpaar bricht um.
+  out.push(el("div", {class: "button-pair tools-action"},
     el("button", {class: "btn primary", onclick: () => startBtn("point")}, "Pixel unter Maus"),
     el("button", {class: "btn", onclick: () => startBtn("region")}, "Bereich analysieren"),
     el("button", {class: "btn", onclick: () => startBtn("fullscreen")}, "Vollbild analysieren")));

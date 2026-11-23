@@ -288,6 +288,27 @@ def run():
                "der Loeschen-Klick hat zugleich die Zeile hervorgehoben")
         f.image("punkte_loeschen")
 
+        # ---------------------------------------------- Kleines Fenster
+        # **Die drei Analyse-Knöpfe bleiben in ihrer Spalte.** Als `grid3`
+        # liefen sie bei 960 px rechts aus dem Bild („Vollbild analysiere…“).
+        f.page.set_viewport_size({"width": 960, "height": 510})
+        f.tab("tools")
+        f.click(".tools-nav.colors")
+        spill = f.page.evaluate("""() => {
+          const col = document.querySelector('#tools-middle').getBoundingClientRect();
+          return [...document.querySelectorAll('#tools-middle .tools-action .btn')]
+            .map(b => Math.round(b.getBoundingClientRect().right - col.right))
+            .filter(d => d > 0);
+        }""")
+        expect(spill == [], f"Analyse-Knöpfe ragen bei 960 px aus der Spalte: {spill} px")
+        # Die Werkzeugliste zeigt nur Symbol und Name — in 240 px brach jede
+        # Beschreibung auf vier Zeilen, und die Hälfte der Werkzeuge lag unten.
+        short = f.page.eval_on_selector_all(
+            ".tools-nav-short", "ns => ns.filter(n => n.offsetParent).length")
+        expect(short == 0, f"die Werkzeugliste trägt bei 960 px ihre Beschreibungen: {short}")
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.settle()
+
         error.extend(f.error)
     return error
 

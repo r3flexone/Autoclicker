@@ -56,6 +56,27 @@ pywebview multipliziert selbst mit der Skalierung (`get_screen_scale()`). Auf
 einem kleinen Bildschirm wird das Fenster höchstens 90 % so gross wie er, statt
 mit 1600×1000 über den Rand zu laufen.
 
+**Ist das Studio offen, verschwindet die Konsole** (`console_hide_with_studio`,
+Standard an; `hide_console()`/`show_console()` in `utils/console.py`). Sie ist
+dann nur Log und Rückfallweg, und ein zweites Fenster, das niemand ansieht, war
+die Beschwerde. Zurück kommt sie an genau drei Stellen: **wer liest**
+(`safe_input`, `read_key`, `read_command` — sonst wartete der Hauptprozess auf
+eine Eingabe in einem unsichtbaren Fenster, und mit ihm jeder Hotkey), **wer mit
+Fehler endet** (`_run()` in `main.py` — `start.bat` hält das Fenster dann mit
+`pause` offen) und **wer ein abgestürztes Studio zurücklässt** (`_check_studio()`
+sieht auf `state.studio_process`, erst NACH dem Briefkasten: ein normal
+geschlossenes Studio legt vorher „quit_program" ab).
+
+**Das geht nur im klassischen conhost.** Unter Windows 11 übernimmt sonst das
+Windows Terminal, und dort wirkt `ShowWindow` auf das Konsolenfenster nicht —
+gemessen am 09.11.2026, das Terminal blieb sichtbar; in conhost ging es weg und
+kam wieder. Die Verknüpfung aus `start.bat` startet deshalb
+`conhost.exe cmd.exe /c ""…\start.bat""`, und eine Verknüpfung aus einer früheren
+Fassung wird einmal je Umgebung umgestellt (`.venv\shortcut.conhost`). Ein
+Doppelklick auf `start.bat` landet weiter im Terminal; dann bleibt die Konsole
+eben stehen — `hide_console()` meldet ein noch sichtbares Fenster als nicht
+versteckt, also gibt es auch nichts zurückzuholen.
+
 **Ein Viertel eines 16:9-Bildschirms muss gehen** (960×540 bei 1920×1080,
 1280×720 bei 2560×1440). Die Seitenspalten standen fest bei 290 und 370 px; bei
 960 px blieben für Board oder Scan-Bild gut 300 px, und die Einstellungen
@@ -73,6 +94,31 @@ deshalb die kompakte Fassung (Abschnitt „Kleines Fenster“ am Ende von
   denselben `phaseFields()`/`phaseBulk()` wie der Kopf). Bei voller Breite
   blendet `.compact-only` sie dort aus — zweimal dasselbe Feld wäre eine Frage
   mit zwei Antworten.
+- **Eine Phase ist dann halb so breit** (128 statt 286 px): ohne Leib trägt
+  eine Karte nur Punktfarbe, Titel und Nummer. Die Farbe des Punkts zieht als
+  Quadrat in den Kopf (`.card-point` — bei voller Breite steht sie in der
+  STELLE-Zeile und dort nicht doppelt); die Typ-Marke weicht dem Titel, weil die
+  Kopffarbe den Typ sagt (`.titled`). Ohne Titel bleibt die Marke, sonst stünde
+  nichts da; Typ und Titel stehen zusätzlich im Tooltip der Karte.
+- **Im Live-Run klebt die Steuerleiste unten** (`.run-controls`, nur während
+  eines Laufs, in jeder Fenstergrösse). Sie stand unter Block, letztem Scan und
+  Zählern — bei 960×540 zwei Bildschirmhöhen tief, und Pause oder Stopp sind
+  die Knöpfe, die man im Lauf nicht suchen darf. Passt alles ins Fenster, steht
+  sie, wo sie immer stand. Kompakt bleibt die Phasenleiste in einer Zeile
+  (Kacheln ab 110 px) und die Zähler stehen schmal daneben statt darunter.
+  **Die Tafel eines Haltepunkts steht oben**, direkt unter der Phasenleiste:
+  sie kam nach Block, Scan und Zählern, und bei 960×540 hielt der Lauf, ohne
+  dass man sah, dass er auf einen wartet.
+- Werkzeuge zeigen links nur Symbol und Name (die Beschreibung steht im
+  Tooltip) — in 240 px brach jede auf vier Zeilen, und die Hälfte der Liste lag
+  unten. Die Analyse-Knöpfe sind ein `button-pair` statt `grid3`, das fest
+  dreispaltig rechts aus dem Bild lief.
+- Die Bildleiste der Scans bleibt einzeilig: der Werkzeug-Zustand kürzt sich
+  (`#scan-tool-state`, ganzer Text im Tooltip), die Zoomangabe bricht nie um.
+- Geprüft wurde der ganze Rundgang — jeder Reiter, die Unterreiter der Scans,
+  jedes Werkzeug, Hilfe-Tafel, Mehrfachauswahl, Live-Run laufend/Haltepunkt/
+  Ende/Countdown — an Screenshots bei 960×510. Eng, aber benutzbar bleibt der
+  Fernstart (Wort-Zeile mit vier Feldern).
 - Gemessen wird am **Fenster**, nicht am Board: sonst änderte „Punkte
   ausblenden“ nebenbei die Gestalt jeder Karte.
 - Die Einstellungen stapeln Text und Bedienelement, sobald **ihre Spalte**
