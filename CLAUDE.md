@@ -346,7 +346,9 @@ Details: `autoclicker/CLAUDE.md`.
   **Die eine Verbindung ist eine Datei, kein Import.** `export_market_values()` schreibt
   `output/marktwert.json` (Item-Name → Verkaufswert je Stück, `sale_values()`; beide in
   `market_analysis/pricing.py`, also ohne pandas — der Schreib-Test steht deshalb in
-  `tests/root/test_market_analysis.py`). `scan_market_value_file` in der `config.json` des
+  `tests/root/test_market_analysis.py`). Geschrieben wird über eine Temp-Datei und `os.replace`:
+  ein abgebrochener Export liess vorher ein JSON-Fragment zurück, und der Scan
+  sortierte wieder nach der getippten Priorität. `scan_market_value_file` in der `config.json` des
   Autoclickers zeigt **von Haus aus** dorthin (`market_analysis/output/marktwert.json`,
   relativ zum Arbeitsverzeichnis wie alle Pfade der App); liegt die Datei da, sortiert der
   Item-Scan seine Klicks danach statt nach der von Hand getippten `priority`

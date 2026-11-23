@@ -12,6 +12,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta
 
 from market_analysis import config as cfg
@@ -281,6 +282,31 @@ class SaleValueTest(unittest.TestCase):
                 written = json.load(f)
         self.assertEqual(count, 1)
         self.assertEqual(written, {"oak_log": 95.0})
+
+    def test_ein_abgebrochener_export_laesst_die_alte_datei_stehen(self):
+        """Projektanalyse 23.11.2026: nach einem Abbruch stand `{"probe e` in der
+        Datei, und der Autoclicker las eine leere Wertetabelle statt 115,5."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "marktwert.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"probe erz": 115.5}')
+
+            def broken(obj, f, **kwargs):
+                f.write('{"probe e')
+                raise OSError("Abbruch beim Schreiben")
+
+            with patch.object(pricing, "sale_values", return_value={"probe erz": 120.0}),                     patch.object(pricing.json, "dump", side_effect=broken):
+                with self.assertRaises(OSError):
+                    pricing.export_market_values({}, {}, path)
+            self.assertTrue(os.path.exists(path), "die letzte gültige Datei ist weg")
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"probe erz": 115.5})
+            self.assertEqual(["marktwert.json"], os.listdir(folder),
+                             "eine halbe Temp-Datei bleibt liegen")
+            with patch.object(pricing, "sale_values", return_value={"probe erz": 120.0}):
+                pricing.export_market_values({}, {}, path)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"probe erz": 120.0})
 
     def test_ohne_jeden_wert_wird_nichts_geschrieben(self):
         """Eine leere Tabelle ueberschriebe eine brauchbare Datei mit nichts."""
@@ -755,13 +781,35 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM orderbook").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 1)
 
-    def test_hoechstens_hundert_laufprotokolle(self):
+    def test_hoechstens_hundert_alte_laufprotokolle(self):
+        old = datetime.now() - timedelta(days=cfg.HISTORY_DETAIL_DAYS + 5)
         for _ in range(cfg.HISTORY_RUN_LIMIT + 5):
-            with history.run_ctx(self.conn) as run_id:
+            with history.run_ctx(self.conn, timestamp=old) as run_id:
                 history.write_items(self.conn, run_id, [self._row()])
         history.tidy_up(self.conn)
         count = self.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
         self.assertEqual(count, cfg.HISTORY_RUN_LIMIT)
+
+    def test_das_lauflimit_loescht_keine_jungen_messwerte(self):
+        """Projektanalyse 23.11.2026: ein Lauf von gestern und 100 von heute — danach
+        hatte gestern null Details und null Tageswerte."""
+        now = datetime.now()
+        with history.run_ctx(self.conn, timestamp=now - timedelta(days=1)) as run_id:
+            history.write_items(self.conn, run_id, [self._row()])
+            history.write_orderbook(
+                self.conn, run_id,
+                [{"item": "oak", "item_id": 1, "kauf": [(76, 10)], "verkauf": []}])
+        for minute in range(cfg.HISTORY_RUN_LIMIT):
+            with history.run_ctx(self.conn, timestamp=now + timedelta(minutes=minute)) as run_id:
+                history.write_items(self.conn, run_id, [self._row()])
+        history.tidy_up(self.conn)
+        yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+        self.assertEqual(1, self.conn.execute(
+            "SELECT COUNT(*) FROM items WHERE tag = ?", (yesterday,)).fetchone()[0])
+        self.assertEqual(1, self.conn.execute(
+            "SELECT COUNT(DISTINCT run_id) FROM orderbook WHERE tag = ?", (yesterday,)).fetchone()[0])
+        self.assertEqual(cfg.HISTORY_RUN_LIMIT + 1,
+                         self.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
 
     def test_verlauf_liest_details_und_tageswerte(self):
         with history.run_ctx(self.conn) as run_id:

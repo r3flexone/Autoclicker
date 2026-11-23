@@ -561,6 +561,9 @@ def run_calibration(state: AutoClickerState) -> None:
     else:
         print(f"  {warn('Sicherung fehlgeschlagen — es wird trotzdem geschrieben.')}")
     number = calibrate_inventory(state, transform, **extent)
+    lost = number.pop("not_written", [])
+    if lost:
+        print(f"  {warn('Nicht geschrieben:')} {', '.join(lost)} — dort gilt weiter der alte Stand.")
     _print_calibration_result(number, extent, slot_count)
 
 

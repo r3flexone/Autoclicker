@@ -267,7 +267,7 @@ def tidy_up(conn: sqlite3.Connection, today: datetime | None = None) -> dict:
     gone_items = conn.execute("DELETE FROM items WHERE tag < ?", (limit_detail,)).rowcount
     gone_ob = conn.execute("DELETE FROM orderbook WHERE tag < ?", (limit_ob,)).rowcount
     gone_daily = conn.execute("DELETE FROM daily WHERE tag < ?", (limit_daily,)).rowcount
-    gone_runs = _limit_runs(conn, cfg.HISTORY_RUN_LIMIT)
+    gone_runs = _limit_runs(conn, cfg.HISTORY_RUN_LIMIT, limit_detail)
     conn.commit()
     return {"condensed": condensed, "items": gone_items, "orderbook": gone_ob,
             "daily": gone_daily, "runs": gone_runs}
@@ -291,11 +291,21 @@ def condense_until(conn: sqlite3.Connection, limit_day: str) -> int:
     return cur.rowcount
 
 
-def _limit_runs(conn: sqlite3.Connection, limit: int) -> int:
-    """Nur die juengsten `limit` Laufprotokolle behalten; Details haengen per CASCADE dran."""
+def _limit_runs(conn: sqlite3.Connection, limit: int, limit_detail: str) -> int:
+    """Laufprotokolle ueber `limit` hinaus loeschen — aber nur, wenn ihre Details schon weg sind.
+
+    **Das Lauflimit ist keine Aufbewahrungsfrist.** Details und Orderbuchstufen
+    haengen per CASCADE am Lauf: wer mehrmals am Tag laufen liess, verlor mit dem
+    101. Lauf die Details eines Tages, der erst gestern war — ohne Tageswert,
+    denn verdichtet wird erst nach `HISTORY_DETAIL_DAYS`. Die Bilanz meldete dabei
+    „0 Itemzeilen", weil sie indirekt verschwanden. Geloescht wird deshalb nur,
+    was aelter ist als die Detailfrist (und damit schon verdichtet); die
+    Orderbuchfrist ist kuerzer und also ohnehin abgelaufen.
+    """
     cur = conn.execute(
-        "DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT ?)",
-        (max(1, limit),))
+        "DELETE FROM runs WHERE tag < ? AND id NOT IN "
+        "(SELECT id FROM runs ORDER BY id DESC LIMIT ?)",
+        (limit_detail, max(1, limit)))
     return cur.rowcount
 
 

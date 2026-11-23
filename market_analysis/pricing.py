@@ -200,9 +200,28 @@ def export_market_values(market_map: dict, item_info_map: dict, path: str) -> in
     values = sale_values(market_map, item_info_map)
     if not values:
         return 0
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(values, f, ensure_ascii=False, indent=1, sort_keys=True)
+    # **Erst ganz schreiben, dann ersetzen.** Die Datei wurde direkt zum
+    # Überschreiben geöffnet: brach das Schreiben ab, lag ein JSON-Fragment da,
+    # der Autoclicker las eine leere Tabelle und sortierte wieder nach der
+    # getippten Priorität — die letzte gültige Fassung war weg. Die Temp-Datei
+    # liegt im selben Ordner, damit `os.replace` atomar bleibt (kein Wechsel
+    # des Laufwerks). Eine eigene Kopie von `atomic_write`: die Analyse
+    # importiert nichts aus dem Autoclicker.
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    partial = path + ".part"
+    try:
+        with open(partial, "w", encoding="utf-8") as f:
+            json.dump(values, f, ensure_ascii=False, indent=1, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(partial, path)
+    except BaseException:
+        try:
+            os.remove(partial)
+        except OSError:
+            pass
+        raise
     return len(values)
 
 

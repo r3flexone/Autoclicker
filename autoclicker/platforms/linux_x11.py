@@ -14,7 +14,7 @@ import threading
 import time
 
 from .common import (
-    APP_ID, HOTKEY_BINDINGS, KEY_NAMES, PlatformError,
+    APP_ID, HOTKEY_BINDINGS, KEY_NAMES, PlatformError, wait_allowed,
 )
 from ..utils import err, warn
 
@@ -160,12 +160,14 @@ def set_cursor_pos(x: int, y: int) -> bool:
 
 
 def send_click(x: int, y: int, move_delay: float = 0.01,
-               post_delay: float = 0.05) -> bool:
+               post_delay: float = 0.05, allowed=None) -> bool:
+    """Linksklick; `allowed` wie im Windows-Backend (kein Drücken nach einem Stopp)."""
     try:
         _, mouse = _pynput()
         controller = mouse.Controller()
         controller.position = (int(x), int(y))
-        time.sleep(max(0.0, move_delay))
+        if not wait_allowed(move_delay, allowed):
+            return False
         controller.click(mouse.Button.left)
         time.sleep(max(0.0, post_delay))
         return True
@@ -478,9 +480,12 @@ def poll_hotkey() -> int | None:
         return None
 
 
-def flush_hotkey_messages() -> None:
-    while poll_hotkey() is not None:
-        pass
+def flush_hotkey_messages() -> list:
+    """Verwirft aufgestaute Hotkeys und sagt, welche es waren (s. `main.py`)."""
+    dropped = []
+    while (hotkey_id := poll_hotkey()) is not None:
+        dropped.append(hotkey_id)
+    return dropped
 
 
 def unregister_hotkeys() -> None:

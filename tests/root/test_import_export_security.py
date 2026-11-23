@@ -14,7 +14,7 @@ install_platform_stubs()
 
 from autoclicker.import_export import export_bundle, import_bundle, calibrate_inventory
 from autoclicker.models import (
-    AutoClickerState, ClickPoint, ItemScanConfig, ItemSlot, Sequence,
+    AutoClickerState, BossScanConfig, ClickPoint, ItemScanConfig, ItemSlot, Sequence,
 )
 from autoclicker.persistence import load_item_scan_file
 from autoclicker.persistence.sequences import sequence_dir
@@ -149,6 +149,28 @@ class ImportExportSecurityTest(unittest.TestCase):
         self.assertFalse((original / "templates/neu.png").exists())
         self.assertFalse(Path("sequences/broken").exists())
 
+    def test_gescheitertes_speichern_der_einstellungen_ist_ein_gescheiterter_import(self):
+        # Projektanalyse 23.11.2026: gemeldet wurde „…, Einstellungen", im
+        # laufenden Programm galt 0,22 s, in der Datei weiter 0,01 s.
+        from autoclicker.config import save_config
+        _write_sequence("Farm")
+        state = AutoClickerState()
+        state.config.click_move_delay = 0.22
+        ok, _ = export_bundle(state, "bundle.zip", (0, 0), (10, 10))
+        self.assertTrue(ok)
+        state.config.click_move_delay = 0.01
+        self.assertTrue(save_config(state.config))
+        with patch("autoclicker.config.save_config", return_value=False):
+            ok, message = import_bundle(state, "bundle.zip", import_sequences=False)
+        self.assertFalse(ok, message)
+        self.assertIn("Einstellungen", message)
+        self.assertEqual(0.01, state.config.click_move_delay,
+                         "die laufende Config hält einen Wert, der nicht in der Datei steht")
+        disk = json.loads(Path("config.json").read_text(encoding="utf-8"))
+        flat = {k: v for part in disk.values() if isinstance(part, dict) for k, v in part.items()}
+        flat.update({k: v for k, v in disk.items() if not isinstance(v, dict)})
+        self.assertEqual(0.01, flat["click_move_delay"])
+
     def test_windows_archivpfade_werden_vor_dem_schreiben_abgelehnt(self):
         from autoclicker.import_export import _safe_bundle_path
         for name in ("sequences/farm/..\\..\\fremd.txt",
@@ -264,6 +286,29 @@ class ImportExportSecurityTest(unittest.TestCase):
         self.assertEqual(
             state.item_scans["Live"].capture_window_rect, (50, -10, 150, 90))
         self.assertEqual(counts["item_scans"], 1)
+
+    def test_kalibrierung_zaehlt_nur_was_geschrieben_ist(self):
+        # Projektanalyse 23.11.2026: nach einem Schreibfehler meldete die Bilanz
+        # „1 Punkt", frisch geladen stand er bei x = 10 statt 110.
+        from autoclicker.models import ClickPoint
+        state = AutoClickerState()
+        state.active_sequence = Sequence(name="Farm")
+        state.points = [ClickPoint(id=1, x=10, y=20)]
+        state.boss_scans["Boss"] = BossScanConfig(name="Boss", owner_sequence="Farm",
+                                                  scan_region=(0, 0, 10, 10))
+        transform = {"scale_x": 1.0, "scale_y": 1.0, "offset_x": 100, "offset_y": 0}
+        with patch("autoclicker.persistence.save_points", return_value=False),                 patch("autoclicker.import_export.save_boss_scan", return_value=False):
+            counts = calibrate_inventory(state, transform, with_scans=True,
+                                         with_sequences=False)
+        self.assertEqual(0, counts["points"], "ungeschriebene Punkte zählen mit")
+        self.assertEqual(0, counts["boss_scans"], "ein ungeschriebener Boss-Scan zählt mit")
+        self.assertEqual(["Punkte der geladenen Sequenz", "Boss-Scan 'Boss'"],
+                         counts["not_written"])
+        with patch("autoclicker.persistence.save_points", return_value=True),                 patch("autoclicker.import_export.save_boss_scan", return_value=True):
+            counts = calibrate_inventory(state, transform, with_scans=True,
+                                         with_sequences=False)
+        self.assertEqual((1, 1, []), (counts["points"], counts["boss_scans"],
+                                      counts["not_written"]))
 
     def test_ohne_slots_bleibt_auch_der_fenster_anker_stehen(self):
         # Die Laufzeit rechnet die Slots vom Anker auf die heutige Fensterlage um.

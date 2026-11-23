@@ -10,13 +10,12 @@ utils/parsing.py: die heisst gleich, nimmt auch einen String, gibt aber ein Trip
 (Sekunden, Text, Zeitstempel) fuer den Countdown zurueck. Zwei Vertraege, zwei Namen.
 """
 
-import re
 from typing import Optional
 
 from ...imaging import PILLOW_AVAILABLE, get_pixel_color
 from ...models import ElseConfig, SequenceStep, AutoClickerState
 from ...persistence import get_point_by_id
-from ...utils import err, safe_input, warn
+from ...utils import clock_time, err, safe_input, warn
 from ...winapi import get_cursor_pos, KEY_NAMES
 
 
@@ -94,11 +93,9 @@ def capture_pixel_color() -> tuple:
 
 def parse_clock_time(time_str: str) -> Optional[str]:
     """Parst eine Uhrzeit-Eingabe (z.B. '12:30', '9:05') und gibt 'HH:MM' zurück oder None."""
-    match = re.match(r'^(\d{1,2}):(\d{2})$', time_str.strip())
-    if match:
-        h, m = int(match.group(1)), int(match.group(2))
-        if 0 <= h <= 23 and 0 <= m <= 59:
-            return f"{h:02d}:{m:02d}"
+    parsed = clock_time(time_str)
+    if parsed:
+        return parsed
     print(err(f"  Ungültige Zeit '{time_str}' – Format: HH:MM (z.B. 12:30)"))
     return None
 

@@ -481,7 +481,12 @@ Drei Regeln tragen das:
 | Detailzeilen je Item | 90 Tage, danach zu Tageswerten verdichtet | `HISTORY_DETAIL_DAYS` |
 | Orderbuchstufen | 30 Tage | `HISTORY_ORDERBOOK_DAYS` |
 | Tageswerte | 365 Tage | `HISTORY_DAILY_DAYS` |
-| Laufprotokolle | die jüngsten 100 | `HISTORY_RUN_LIMIT` |
+| Laufprotokolle | die jüngsten 100, ältere erst nach der Detailfrist | `HISTORY_RUN_LIMIT` |
+
+**Das Lauflimit löscht keine jungen Messwerte.** Details und Orderbuchstufen hängen
+am Lauf und gingen mit ihm: wer mehrmals täglich laufen liess, verlor mit dem 101. Lauf
+die Details von gestern, ohne Tageswert. Ein Lauf über dem Limit geht deshalb erst, wenn
+er älter ist als die Detailfrist — dann ist er schon zu Tageswerten verdichtet.
 
 **`avg` und `ask_vol` sind erst seit dem 11.10.2026 gefüllt.** Davor standen sie in
 `history_rows()` fest auf leer – die ersten 17 Läufe tragen keinen Handelsschnitt, nur

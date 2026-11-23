@@ -33,12 +33,20 @@ CASES = {
         "autoclicker.runtime.actions", "_input_allowed",
         "if not state.pause_event.is_set():", "if True:",
         "test_input_synchronisation.InputSynchronisationTest"),
-    **{f"stop-after-delay-{kind}": (
-        "autoclicker.runtime.actions", f"safe_{kind}",
+    "stop-after-delay-key": (
+        "autoclicker.runtime.actions", "safe_key",
         "_humanize_delay(state)\n        if not _input_allowed(state, label):\n            return False",
         "_humanize_delay(state)",
-        RUNTIME + "test_stopp_im_mikrodelay_verhindert_jede_eingabe")
-       for kind in ("click", "key")},
+        RUNTIME + "test_stopp_im_mikrodelay_verhindert_jede_eingabe"),
+    # Beim Klick steht die zweite Prüfung am Anfang der Schleife, die nach einer
+    # in der Bewegungspause abgewiesenen Eingabe wiederholt (Projektanalyse
+    # 23.11.2026) — entschärft wird dieselbe Prüfung an ihrem neuen Ort.
+    "stop-after-delay-click": (
+        "autoclicker.runtime.actions", "safe_click",
+        "        while True:\n            if not _input_allowed(state, label):\n"
+        "                return False\n",
+        "        while True:\n",
+        RUNTIME + "test_stopp_im_mikrodelay_verhindert_jede_eingabe"),
     "worker-run-status": (
         "autoclicker.runtime.worker", "sequence_worker",
         "state.is_running = False", "state.is_running = True",
@@ -148,6 +156,55 @@ CASES = {
         "autoclicker.runtime.item_scan", "_learn_against_known",
         "    if known_active:", "    if False:",
         RUNTIME + "test_auto_lernen_haengt_keine_variante_an_ein_eingeschaltetes_item"),
+    # --- Projektanalyse vom 23.11.2026 ---
+    "hotkey-burst-only-after-block": (
+        "main", "_drop_burst",
+        "    if duration < HOTKEY_BURST_SECONDS:\n        return False\n", "",
+        # Gemessen am Start/Stopp dahinter: Beenden überlebte das Leeren auch
+        # ohne die Sicherung (`hotkey-quit-survives-burst`), der Umschalter nicht.
+        "test_startup_editor.HotkeyBurstTest.test_hilfe_und_start_stopp_kommen_beide_an"),
+    "hotkey-quit-survives-burst": (
+        "main", "_drop_burst", "    if HOTKEY_QUIT in dropped:", "    if False:",
+        "test_startup_editor.HotkeyBurstTest."
+        "test_nach_einem_blockierenden_handler_wird_verworfen_aber_beenden_bleibt"),
+    "click-move-delay-asks": (
+        "autoclicker.platforms.windows", "send_click",
+        "if not wait_allowed(move_delay, allowed):", "if not wait_allowed(move_delay, None):",
+        "test_platforms.WindowsBackendTests."
+        "test_windows_stopp_in_der_bewegungspause_verhindert_den_klick"),
+    "click-move-delay-asks-linux": (
+        "autoclicker.platforms.linux_x11", "send_click",
+        "if not wait_allowed(move_delay, allowed):", "if not wait_allowed(move_delay, None):",
+        "test_platforms.LinuxBackendTests."
+        "test_linux_stopp_in_der_bewegungspause_verhindert_den_klick"),
+    "import-config-save-failure": (
+        "autoclicker.import_export", "_import_bundle_config",
+        "    if not save_config(state.config):", "    if False:",
+        "test_import_export_security.ImportExportSecurityTest."
+        "test_gescheitertes_speichern_der_einstellungen_ist_ein_gescheiterter_import"),
+    "calibration-counts-written": (
+        "autoclicker.import_export", "calibrate_inventory",
+        "not_written = _discount_unsaved(number, failed, with_slots)", "not_written = []",
+        "test_import_export_security.ImportExportSecurityTest."
+        "test_kalibrierung_zaehlt_nur_was_geschrieben_ist"),
+    "history-run-limit-keeps-young": (
+        "market_analysis.history", "_limit_runs",
+        '"DELETE FROM runs WHERE tag < ? AND id NOT IN "',
+        '"DELETE FROM runs WHERE ? IS NOT NULL AND id NOT IN "',
+        "test_market_analysis.HistoryTest.test_das_lauflimit_loescht_keine_jungen_messwerte"),
+    "market-export-atomic": (
+        "market_analysis.pricing", "export_market_values",
+        'partial = path + ".part"', "partial = path",
+        "test_market_analysis.SaleValueTest."
+        "test_ein_abgebrochener_export_laesst_die_alte_datei_stehen"),
+    "clock-time-range": (
+        "autoclicker.utils.parsing", "clock_time",
+        "    if not (0 <= hour <= 23 and 0 <= minute <= 59):\n        return None\n", "",
+        RUNTIME + "test_eine_unmoegliche_startzeit_haelt_den_lauf_nicht_an"),
+    "ocr-language-codes": (
+        "autoclicker.ocr", "language_codes",
+        "mapped = table.get(code, code)", "mapped = code",
+        RUNTIME + "test_tesseract_bekommt_die_sprache_als_lang"),
 }
 
 

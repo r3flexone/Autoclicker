@@ -118,6 +118,11 @@ Vier Entscheidungen, die gemessen sind und nicht geraten:
   kalten 9 von 14 — und die fünf Ausfälle waren vier Zeitüberschreitungen plus
   ein Treffer, der beim zweiten Lauf sass. Was hier lange wie eine Grenze des
   Modells aussah, war zum grössten Teil der Kaltstart.
+- **OCR-Sprachcodes werden je Engine übersetzt** (`language_codes()` in
+  `ocr.py`): EasyOCR will „en“/„de“, Tesseract „eng“/„deu“. Die Config trägt
+  „en“ und wurde durchgereicht — Tesseract bekam „en+de“, was keine
+  Installation hat. Fehlende Tesseract-Sprachdaten meldet `ocr.py` einmal mit
+  Paketnamen. Unbekannte Codes gehen unverändert durch.
 - **Ein Timeout ist nicht dasselbe wie „nicht erkannt".** Beides als `None`
   zu melden war der Fehler: an einem echten Bestand brauchten die **ersten
   vier** Aufrufe je über 120 Sekunden (LM Studio lädt das Modell), die
@@ -331,6 +336,12 @@ es die Marker-Farben.
   entfallen: zwei Sequenzen dürfen beide einen Punkt #7 haben, das ist kein
   Konflikt, sondern sind zwei Punkte. Kollidieren können nur noch die
   Ordner*namen*, und dort weicht `merge=True` auf `<name>_2` aus.
+
+  **Ein gescheitertes Speichern der Einstellungen ist ein gescheiterter Import.**
+  `_import_bundle_config` las die Antwort von `save_config()` nicht: gemeldet
+  wurde „…, Einstellungen“, im laufenden Prozess galt der neue Wert, in der
+  Datei der alte. Jetzt wirft es, und die Transaktion nimmt alles zurück —
+  auch die schon übernommene Config im Speicher.
 
   **`_ImportTransaction` sichert weiterhin vor der ersten Änderung** und rollt
   bei jedem Fehler zurück. Gesichert wird `config.json` und **jede** Datei unter

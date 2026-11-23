@@ -195,7 +195,9 @@ class MainStartTest(unittest.TestCase):
         order = self.names(calls)
         loop = [n for n in order[order.index("studio") + 1:]
                 if n != "_hide_console_for_studio"]
-        self.assertEqual(["_check_commands", "handle_pause", "flush_hotkey_messages",
+        # Kein Leeren nach einem schnellen Handler — sonst ginge ein zweiter
+        # Hotkey dahinter verloren (s. `HotkeyBurstTest`).
+        self.assertEqual(["_check_commands", "handle_pause",
                           "_check_commands", "handle_quit", "unregister_hotkeys"], loop)
         # Beenden braucht nur den Zustand: die Schleife endet über `quit_event`,
         # es gibt keine Windows-Nachricht, die jemand abholt.
@@ -246,6 +248,64 @@ class MainStartTest(unittest.TestCase):
         self.assertIn("[OCR] EasyOCR bereit", out)
         _r, _c, out = self.run_main()
         self.assertNotIn("[OCR]", out)
+
+
+class HotkeyBurstTest(unittest.TestCase):
+    """Die Hauptschleife verwirft nur, was sich während eines Editors anstaute.
+
+    Die Warteschlange ist hier echt: `flush_hotkey_messages` leert sie und gibt
+    zurück, was weg ist — so wie beide Backends. Gemessen wird, was ankommt.
+    """
+
+    def loop(self, queued, help_seconds=0.0):
+        queue = list(queued)
+        seen = []
+        state = main_module.AutoClickerState()
+
+        def flush():
+            dropped = list(queue)
+            queue.clear()
+            return dropped
+
+        def help_handler(st):
+            seen.append("help")
+            if help_seconds:
+                import time
+                time.sleep(help_seconds)
+
+        def quit_handler(st):
+            seen.append("quit")
+            st.quit_event.set()
+
+        with patch.object(main_module, "poll_hotkey", lambda: queue.pop(0) if queue else None),                 patch.object(main_module, "flush_hotkey_messages", flush),                 patch.object(main_module, "unregister_hotkeys", lambda: None),                 patch.object(main_module, "_check_commands", lambda st: None),                 patch.object(main_module, "handle_quit", quit_handler),                 patch.object(main_module, "_hotkey_handlers", lambda: {
+                    main_module.HOTKEY_HELP: help_handler,
+                    main_module.HOTKEY_TOGGLE: lambda st: seen.append("toggle")}),                 contextlib.redirect_stdout(io.StringIO()):
+            worker = threading.Thread(target=main_module._event_loop, args=(state,), daemon=True)
+            worker.start()
+            worker.join(3.0)
+            alive = worker.is_alive()
+            state.quit_event.set()
+            worker.join(1.0)
+        return seen, alive, queue
+
+    def test_hilfe_und_beenden_kommen_beide_an(self):
+        seen, alive, _queue = self.loop([main_module.HOTKEY_HELP, main_module.HOTKEY_QUIT])
+        self.assertEqual(["help", "quit"], seen)
+        self.assertFalse(alive, "die Schleife läuft nach Beenden weiter")
+
+    def test_hilfe_und_start_stopp_kommen_beide_an(self):
+        seen, _alive, _queue = self.loop([main_module.HOTKEY_HELP, main_module.HOTKEY_TOGGLE,
+                                          main_module.HOTKEY_QUIT])
+        self.assertEqual(["help", "toggle", "quit"], seen)
+
+    def test_nach_einem_blockierenden_handler_wird_verworfen_aber_beenden_bleibt(self):
+        seen, alive, queue = self.loop(
+            [main_module.HOTKEY_HELP, main_module.HOTKEY_TOGGLE, main_module.HOTKEY_QUIT],
+            help_seconds=main_module.HOTKEY_BURST_SECONDS + 0.1)
+        self.assertEqual(["help", "quit"], seen, "der Burst nach dem Editor ist nicht verworfen "
+                                                 "oder Beenden ging verloren")
+        self.assertFalse(alive)
+        self.assertEqual([], queue)
 
 
 class ConsoleHideTest(unittest.TestCase):

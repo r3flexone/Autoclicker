@@ -210,7 +210,11 @@ def calibrate_inventory(state: 'AutoClickerState', transform: dict,
     `with_slots` ist getrennt schaltbar, obwohl Slots zu den Scans gehören: nach
     einer `slot_repair()`-Reparatur dürfen sie kein zweites Mal wandern.
 
-    Gibt eine Zählung nach Bereich zurück.
+    Gibt eine Zählung nach Bereich zurück — **gezählt wird, was geschrieben
+    ist**, und unter `"not_written"` steht, was nicht (Liste lesbarer Namen).
+    Hier zählte die Umrechnung im Speicher: nach einem Schreibfehler meldete das
+    Studio „Kalibriert: 1 Punkt", und frisch geladen stand der Punkt am alten
+    Ort. Wer die Zählung ausgibt, nimmt `"not_written"` vorher heraus.
     """
     from .persistence import sequence_file
 
@@ -241,11 +245,33 @@ def calibrate_inventory(state: 'AutoClickerState', transform: dict,
         written_from_memory = (sequence_file(state.active_sequence.name).resolve()
                                if state.active_sequence is not None else None)
 
-    _save_calibrated(state, scans)
+    failed = _save_calibrated(state, scans)
+    not_written = _discount_unsaved(number, failed, with_slots)
     if with_sequences:
-        number["sequences"] = _remap_sequence_files(transform, written_from_memory,
-                                                    with_scans, with_slots)
+        number["sequences"], lost = _remap_sequence_files(
+            transform, written_from_memory, with_scans, with_slots)
+        not_written += lost
+    number["not_written"] = not_written
     return number
+
+
+def _discount_unsaved(number: dict, failed: list, with_slots: bool) -> list:
+    """Nimmt aus der Zählung, was nicht geschrieben ist; gibt die Namen zurück."""
+    names = []
+    for kind, cfg in failed:
+        if kind == "points":
+            number["points"] = 0
+            names.append("Punkte der geladenen Sequenz")
+            continue
+        names.append(f"{kind} '{cfg.name}'")
+        if kind == "Item-Scan" and with_slots:
+            number["slots"] -= len(cfg.slots)
+            number["item_scans"] -= 1 if cfg.capture_window_rect else 0
+        elif kind == "Boss-Scan":
+            number["boss_scans"] -= 1
+        elif kind == "Icon-Scan":
+            number["icon_scans"] -= 1
+    return names
 
 
 def _own(cfg, owner: Optional[str]) -> None:
@@ -288,7 +314,7 @@ def _remap_detection_scans(state: 'AutoClickerState', transform: dict,
         number["icon_scans"] += 1
 
 
-def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> None:
+def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> list:
     """Punkte und (mit `scans`) alle Scans schreiben.
 
     Die Boss-Bibliothek gehört nicht dazu: sie trägt nur Punkt-IDs, und die Punkte
@@ -297,12 +323,17 @@ def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> None:
     Jeder Saver meldet seinen Fehler selbst — dieselbe Zeile wie bei den
     Sequenzdateien, damit ein Fehlschlag im Log neben der Bilanz steht. Vor dem
     Durchgang liegt ohnehin ein Export-ZIP (backup_before_calibration).
+
+    Gibt zurück, was NICHT geschrieben ist: `("points", None)` bzw.
+    `(Art, Konfiguration)` — `calibrate_inventory` zieht es von der Zählung ab.
     """
     from .persistence import save_points
+    failed = []
     if not save_points(state):
         logger.warning("Kalibrierung: Punkte der aktiven Sequenz nicht geschrieben")
+        failed.append(("points", None))
     if scans is None:
-        return
+        return failed
     item_scans, boss_scans, icon_scans = scans
     for kind, saver, configs in (("Item-Scan", save_item_scan, item_scans),
                                  ("Boss-Scan", save_boss_scan, boss_scans),
@@ -310,10 +341,12 @@ def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> None:
         for cfg in configs:
             if not saver(cfg):
                 logger.warning("Kalibrierung: %s '%s' nicht geschrieben", kind, cfg.name)
+                failed.append((kind, cfg))
+    return failed
 
 
 def _remap_sequence_files(transform: dict, written_from_memory: Optional[Path],
-                          with_scans: bool, with_slots: bool) -> int:
+                          with_scans: bool, with_slots: bool) -> tuple[int, list]:
     """Die übrigen Sequenzen über ihre Ordner — vollständig, wie ein importierter.
 
     Hier wurde nur die `sequence.json` angefasst und darin nur die Screenshot-
@@ -322,10 +355,12 @@ def _remap_sequence_files(transform: dict, written_from_memory: Optional[Path],
     ihrer Sequenz stehen, blieb jede nicht geladene halb verschoben zurück —
     Screenshot-Bereiche am neuen Ort, Punkte, Slots und Scan-Regionen am alten.
     Jetzt dieselbe Rechnung wie für einen importierten Ordner, mit denselben
-    Schaltern wie für die geladene Sequenz. Gibt zurück, wie viele umgerechnet sind.
+    Schaltern wie für die geladene Sequenz. Gibt zurück, wie viele umgerechnet
+    sind, und welche Ordner nicht (Namen).
     """
     from .persistence import list_available_sequences
     count = 0
+    lost = []
     for _name, path in list_available_sequences():
         # Die aktive Sequenz kam eben aus dem Speicher — Punkte über
         # `save_points()`, Scans über `_save_calibrated()`, schon umgerechnet.
@@ -339,7 +374,8 @@ def _remap_sequence_files(transform: dict, written_from_memory: Optional[Path],
             count += 1
         except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
             logger.warning("Kalibrierung: %s nicht umgerechnet (%s)", Path(path).parent.name, e)
-    return count
+            lost.append(f"Sequenz '{_name}'")
+    return count, lost
 
 
 # =============================================================================
@@ -834,7 +870,14 @@ def _import_bundle_config(state: 'AutoClickerState', zf: zipfile.ZipFile) -> Non
     merged = AppConfig.from_dict({**state.config.to_dict(), **allowed})
     with state.lock:
         apply_config(state.config, merged)
-    save_config(state.config)
+    # **Ein gescheitertes Speichern ist ein gescheiterter Import.** Die Antwort
+    # wurde nicht gelesen: gemeldet wurde „…, Einstellungen", im laufenden
+    # Programm galten die neuen Werte, in der Datei die alten — bis zum nächsten
+    # Start. Die Ausnahme löst `_ImportTransaction` aus, und die nimmt alles
+    # zurück, auch die schon übernommene Config im Speicher.
+    if not save_config(state.config):
+        raise OSError("Einstellungen konnten nicht gespeichert werden — "
+                      "der Import ist vollständig zurückgenommen.")
 
 
 def import_bundle(state: 'AutoClickerState', filepath: str,

@@ -634,8 +634,14 @@ class BridgeToolsMixin:
 
         self._calib = {}
         reread = self._after_calibration()
+        # Die Zählung nennt nur, was geschrieben ist; was nicht, steht vorn —
+        # ein „Kalibriert: 1 Punkt" über einem Schreibfehler war die Lücke.
+        lost = tally.pop("not_written", [])
         parts = ", ".join(f"{n} {name}" for name, n in sorted(tally.items()) if n)
         message = f"Kalibriert: {parts or 'nichts geändert'}."
+        if lost:
+            message = (f"Nicht geschrieben: {', '.join(lost)} — dort gilt weiter der "
+                       f"alte Stand. " + message)
         if not reread:
             message += (" Die Sequenzdatei liess sich nicht neu lesen — die Punkte "
                         "im Fenster zeigen noch den alten Stand, bitte neu laden.")

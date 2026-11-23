@@ -142,8 +142,13 @@ def run():
         f.settle()
         expect(f.page.evaluate("document.activeElement.classList.contains('point')"),
                "nach ENTER auf der Punktzeile ist der Fokus weg")
-        expect(f.count(".card.uses-point") > 0 or f.count(".card.selected.uses-point") >= 0,
-               "ENTER auf der Punktzeile markiert nichts")
+        # Alle zehn Blöcke der Testsequenz klicken Punkt #1 — genau die müssen
+        # markiert sein. Hier stand eine Prüfung „mindestens null", die immer
+        # bestand (Projektanalyse 23.11.2026).
+        marked = f.page.evaluate("() => [...document.querySelectorAll('#phases .card.uses-point')]"
+                                 ".map(c => c.dataset.row)")
+        expect(sorted(marked, key=int) == [str(r) for r in range(10)],
+               f"ENTER auf der Punktzeile markiert nicht genau die zehn Blöcke: {marked}")
 
         # Zustände für Sprachausgaben: aktiver Reiter und Live-Region.
         f.tab("report")

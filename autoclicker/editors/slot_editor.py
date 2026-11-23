@@ -910,6 +910,9 @@ def _offer_offset_for_rest(state: AutoClickerState, offset: tuple[int, int]) -> 
     # Item-Bestaetigungsklicks brauchen den Versatz dagegen sehr wohl.
     number = calibrate_inventory(state, t, with_scans=True, with_sequences=True,
                                  with_slots=False)
+    lost = number.pop("not_written", [])
+    if lost:
+        print(f"  {warn('Nicht geschrieben:')} {', '.join(lost)}")
     print(f"  {ok('Uebernommen:')} "
           + ", ".join(f"{v} {k}" for k, v in number.items() if v))
     print(f"  {info('Sequenzdateien geaendert — mit CTRL+ALT+L neu laden.')}")

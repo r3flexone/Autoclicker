@@ -1,7 +1,6 @@
 """Editor-Kommandos für Phasen, Blöcke, Auswahl und Punkte."""
 
 import copy
-import re
 import time
 from typing import Optional
 
@@ -30,7 +29,7 @@ from .model import (
     set_block_type,
     step_from_point,
 )
-from ...utils import unique_name
+from ...utils import clock_time, unique_name
 
 
 # Wie viele Stände das Rückgängig hält — dieselbe Tiefe wie im Scans-Reiter.
@@ -330,13 +329,12 @@ class BridgeEditingMixin:
             if not raw:
                 lane.scheduled_start = None
             else:
-                m = re.fullmatch(r"(\d{1,2}):(\d{2})", raw)
-                if not m:
-                    return self._report(f"Startzeit '{raw}' — erwartet HH:MM.", "warn")
-                hh, mm = int(m.group(1)), int(m.group(2))
-                if not (0 <= hh <= 23 and 0 <= mm <= 59):
-                    return self._report(f"Startzeit '{raw}' ausserhalb 00:00–23:59.", "warn")
-                lane.scheduled_start = f"{hh:02d}:{mm:02d}"
+                # Dieselbe Prüfung wie Konsole, Laden und Laufzeit (`clock_time`).
+                parsed = clock_time(raw)
+                if parsed is None:
+                    return self._report(f"Startzeit '{raw}' — erwartet HH:MM "
+                                        "zwischen 00:00 und 23:59.", "warn")
+                lane.scheduled_start = parsed
         else:
             return self._report(f"Unbekanntes Feld '{field}'.", "err")
         return self._changed()

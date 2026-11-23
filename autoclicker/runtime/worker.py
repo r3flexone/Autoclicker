@@ -15,7 +15,7 @@ from ..models import AutoClickerState
 from ..session_log import log_event
 from ..utils import (
     clear_line, col, ok, err, hint, dbg, warn,
-    format_duration,
+    clock_time, format_duration,
 )
 from ..utils.console import set_console_title
 from . import status
@@ -54,14 +54,14 @@ def _schedule_watcher(loop_phases, scheduled_pending: dict, scheduled_last_execu
             if not lp.scheduled_start:
                 continue
 
-            try:
-                h, m = map(int, lp.scheduled_start.split(":"))
-            except (ValueError, AttributeError):
+            parsed = clock_time(lp.scheduled_start)
+            if parsed is None:
                 if idx not in reported:
                     reported.add(idx)
                     print(col(f"\n[TIMER] Ungültige Startzeit '{lp.scheduled_start}' für "
                               f"'{lp.name}' — Phase wird ignoriert.", "yellow"), flush=True)
                 continue
+            h, m = map(int, parsed.split(":"))
 
             if current_h == h and current_m == m:
                 tracking_key = f"{lp.scheduled_start}_{today}"
@@ -628,11 +628,11 @@ def _next_schedule(sequence, now: datetime) -> Optional[tuple[str, float]]:
     for lp in sequence.loop_phases:
         if not lp.scheduled_start:
             continue
-        try:
-            h, m = map(int, lp.scheduled_start.split(":"))
-            target = now.replace(hour=h, minute=m, second=0, microsecond=0)
-        except (ValueError, AttributeError):
+        parsed = clock_time(lp.scheduled_start)
+        if parsed is None:
             continue
+        h, m = map(int, parsed.split(":"))
+        target = now.replace(hour=h, minute=m, second=0, microsecond=0)
         if target <= now:
             target += timedelta(days=1)
         stamp = target.timestamp()
@@ -655,8 +655,16 @@ def _wait_for_schedule(state: AutoClickerState, sequence, scheduled_pending: dic
         print(warn("Keine Phase hat Schritte — nichts auszufuehren."))
         return False
     upcoming = _next_schedule(sequence, datetime.now())
-    label = (f"wartet auf {upcoming[0]} um {datetime.fromtimestamp(upcoming[1]):%H:%M}"
-             if upcoming else "wartet auf den Zeitplan")
+    if upcoming is None:
+        # **Keine Phase kann je fällig werden** — jede Startzeit ist ungültig.
+        # Hier stand „wartet auf den Zeitplan“ ohne Zielzeit, und der Worker
+        # wartete für immer. Gesagt wird, welche Phase mit welchem Wert.
+        broken = ", ".join(f"'{lp.name}' ({lp.scheduled_start})"
+                           for lp in sequence.loop_phases if lp.scheduled_start)
+        print(warn(f"Keine Phase wird je fällig — ungültige Startzeit: {broken}. "
+                   "Erwartet HH:MM zwischen 00:00 und 23:59."))
+        return False
+    label = f"wartet auf {upcoming[0]} um {datetime.fromtimestamp(upcoming[1]):%H:%M}"
     print(col(f"\n[TIMER] {label}.", "yellow"))
     began = time.time()
     # Dieselben Felder wie beim Warten auf Zeit (`_wait_loop`), damit die

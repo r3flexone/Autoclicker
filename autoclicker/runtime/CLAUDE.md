@@ -43,6 +43,13 @@ beendet sie. `_run_end_phase` prüfte nur `quit_event`: nach CTRL+ALT+S stand
 `safe_click`, aber Erkennungs-Blöcke liefen — ein Boss-Scan samt LLM-Aufruf,
 eine Minute nachdem gestoppt war.
 
+**Auch die Pause zwischen Hinsetzen und Drücken fragt** (`_input_free()`, an
+`send_click` als `allowed`). Sie ist kurz (`click_move_delay`, Standard 10 ms),
+aber einstellbar, und ein Stopp darin liess den Klick noch durch. Lehnt das
+Backend dort ab, weil gestoppt oder pausiert wurde, geht `safe_click` zurück zu
+`_input_allowed()`: die Pause wird abgewartet und der Klick danach genau einmal
+gesendet, ein Stopp verweigert ihn.
+
 **Ein Fehler in einem Handler beendet nicht den Hauptprozess.** Hotkeys und
 Briefkasten-Befehle laufen über `run_safely()` in `main.py`. Gefangen war nur
 `PlatformError`; jede andere Ausnahme lief aus der Hauptschleife, die Hotkeys
@@ -346,6 +353,14 @@ Durchgangs nicht mehr in den Editor zurück.
 
 ## Sequenz-Modell
 Eine `Sequence` hat 3 Phasen: `init_steps` (einmalig), `loop_phases` (mehrere `LoopPhase`s je mit eigenem `repeat`-Counter, optional `scheduled_start` für Uhrzeit-Trigger), `end_steps` (einmalig nach allen Zyklen). Jeder `SequenceStep` ist polymorph: kann Klick, Key-Press, Wait-Pixel-Trigger, Item-Scan, Boss-Scan, Boss-Watcher (kontinuierliche Überwachung), Wait-only oder Screenshot sein — gesteuert über die gesetzten Felder. `else_config` definiert Fallback bei Trigger-Miss.
+
+**Eine Startzeit wird überall gleich geprüft** (`clock_time()` in
+`utils/parsing.py`: Konsole, Studio, Laden, Timer, `_next_schedule`). Die
+Laufzeit prüfte nur „zwei Zahlen“, und „25:99“ aus einer von Hand geänderten
+Datei liess den Worker „auf den Zeitplan“ warten — ohne Zielzeit, ohne Meldung,
+für immer. Beim Laden steht die Warnung mit Phase und Wert (die Datei bleibt,
+wie sie ist); wird keine Phase je fällig, endet `_wait_for_schedule` mit
+derselben Angabe.
 
 **Ein Zyklus ohne Schritt ist kein Zyklus.** Eine Sequenz, deren Phasen ALLE
 auf eine Uhrzeit warten („täglich um 07:00"), drehte vorher in `_run_main_loop`

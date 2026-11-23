@@ -511,6 +511,35 @@ def _hotkey_handlers() -> dict:
     }
 
 
+# Ab dieser Dauer hat ein Handler „blockiert“ (ein Konsolen-Editor wartet auf
+# Eingaben) — was sich in der Zeit angestaut hat, ist veraltet.
+HOTKEY_BURST_SECONDS = 0.5
+
+
+def _drop_burst(state, duration: float) -> bool:
+    """Verwirft nach einem blockierenden Handler, was sich angestaut hat.
+
+    True heisst: unter dem Verworfenen war „Beenden“, und es ist ausgeführt.
+
+    **Nur nach einem Handler, der wirklich blockiert hat.** Hier wurde nach
+    JEDEM Handler geleert: kamen „Hilfe“ und „Beenden“ zusammen an, lief nur die
+    Hilfe, und der Prozess lief weiter; mit „Start/Stopp“ dahinter lief der
+    Worker weiter. Gedacht war das Leeren für die Tastendrücke, die sich
+    während eines Konsolen-Editors anstauen — ein schneller Handler hat keine.
+    **Und Beenden geht nie verloren**: wer während eines Editors CTRL+ALT+Q
+    drückt, meint es auch danach noch. Ein verworfener Start/Stopp bleibt
+    verworfen — er ist ein Umschalter, und nach einem Editor wüsste niemand
+    mehr, in welche Richtung.
+    """
+    if duration < HOTKEY_BURST_SECONDS:
+        return False
+    dropped = flush_hotkey_messages() or []
+    if HOTKEY_QUIT in dropped:
+        handle_quit(state)
+        return True
+    return False
+
+
 def _event_loop(state) -> None:
     """Holt Hotkeys ab und im Leerlauf die Befehle aus dem Studio — bis zum Beenden."""
     hotkey_handlers = _hotkey_handlers()
@@ -526,10 +555,10 @@ def _event_loop(state) -> None:
                 handle_quit(state)
                 break
             if hk_id in hotkey_handlers:
+                began = time.monotonic()
                 run_safely("Hotkey-Aktion", hotkey_handlers[hk_id], state)
-                # Während ein blockierender Handler lief, aufgestaute
-                # Hotkeys verwerfen (sonst feuern sie als Burst).
-                flush_hotkey_messages()
+                if _drop_burst(state, time.monotonic() - began):
+                    break
 
     except KeyboardInterrupt:
         print(f"\n{col('[ABBRUCH]', 'red')} Programm wird beendet...")
