@@ -35,18 +35,18 @@
          Gliederung — ein Reiter mehr ist ein Reiter in einer Gruppe, kein
          neunter in einer Reihe. Der Live-Run traegt die Lampe des laufenden
          Laufs, damit man ihn auch aus dem Editor sieht. -->
-    <div class="tabs">
-      <button class="tab on" data-view="editor">Editor</button>
-      <button class="tab" data-view="sequences">Sequenzen</button>
-      <button class="tab" data-view="scans">Scans</button>
+    <div class="tabs" role="tablist" aria-label="Ansichten">
+      <button class="tab on" role="tab" aria-selected="true" data-view="editor">Editor</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="sequences">Sequenzen</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="scans">Scans</button>
       <span class="tab-gap"></span>
-      <button class="tab" data-view="run"><span class="tab-lamp" id="tab-run-lamp"></span>Live-Run</button>
-      <button class="tab" data-view="report">Bericht</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="run"><span class="tab-lamp" id="tab-run-lamp"></span>Live-Run</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="report">Bericht</button>
       <span class="tab-gap"></span>
-      <button class="tab" data-view="tools">Werkzeuge</button>
-      <button class="tab" data-view="share">Teilen</button>
-      <button class="tab" data-view="remote">Fernstart</button>
-      <button class="tab" data-view="settings">Einstellungen</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="tools">Werkzeuge</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="share">Teilen</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="remote">Fernstart</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="settings">Einstellungen</button>
     </div>
     <!-- **Welche Sequenz offen ist, gilt in JEDEM Reiter** — also steht die
          Auswahl ueberall, ohne Ausnahme. Sie war frueher mit dem Rest
@@ -474,8 +474,10 @@
        ist die lange, und die verschwand hinter dem „…". -->
   <footer class="footer">
     <span class="lamp-small" id="footer-lamp"></span>
+    <!-- `role=status` macht die Meldung zur Live-Region: eine Sprachausgabe
+         sagt Erfolg und Fehler an, ohne dass jemand nach unten springt. -->
     <span class="status-kind" id="status-kind" hidden></span>
-    <span class="status" id="status"></span>
+    <span class="status" id="status" role="status" aria-live="polite"></span>
     <!-- Nach einer zerstoerenden Aktion (loeschen, Typwechsel, verschieben)
          traegt die Meldung den Rueckweg an sich: ein Klick, ohne die
          Tastenkombination zu kennen. Nur dann — nicht bei jedem Tippfeld. -->

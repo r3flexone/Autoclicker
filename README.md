@@ -865,8 +865,9 @@ wählen …** einen synchronisierten Ordner einstellen, auf jedem PC. Danach
   also den alten, und die anderen PCs finden unter demselben Namen immer die
   neueste Fassung;
 - stehen unter **Vorhandene Bündel** auch die Bündel der anderen PCs (Marke
-  „Teilen-Ordner“), und **einlesen** rechnet die Koordinaten über die
-  Fenstergrösse auf diesen PC um.
+  „Teilen-Ordner“); **Vorschau öffnen** zeigt, was darin steckt, und
+  **Jetzt importieren** rechnet die Koordinaten über die Fenstergrösse auf
+  diesen PC um.
 
 **Geteilt werden Bündel, nicht `sequences/` selbst.** Jeder PC hat eigene
 Monitore und eine eigene Fensterlage; ein synchronisierter Sequenzordner

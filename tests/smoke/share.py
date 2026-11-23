@@ -61,7 +61,7 @@ def run():
         # **Über den Text, nicht über die Position**: der erste Knopf der Mitte
         # ist seit dem Teilen-Ordner „Ordner wählen …", und ein Klick darauf
         # öffnete im Prüfstand keinen Dialog, sondern eine Warnung.
-        f.click_text("#share-middle button", "einlesen")
+        f.click_text("#share-middle button", "Vorschau öffnen")
         expect("gelesen" in f.status(), f"Einlesen: {f.status()!r}")
         expect(bool(f.text("#share-import").strip()), "rechts steht nichts zum Import")
         f.image("teilen_import")

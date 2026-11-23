@@ -1,6 +1,11 @@
 :root{
   --bg:#0C0F14; --panel:#141921; --sub:#1C2333; --line:#2A3245;
-  --text:#E2E8F0; --muted:#94A3B8; --dim:#64748B;
+  --text:#E2E8F0; --muted:#94A3B8;
+  /* `--dim` trägt kleine Texte (Typ-Etiketten, Anleitungen im Assistenten).
+     #64748B stand auf dem Panel bei 3,7 : 1 und auf dem Grund bei 4,0 — unter
+     den 4,5 : 1 für Text, ausgerechnet bei der Zeile, die den nächsten Handgriff
+     erklärt. #8090A6 hält 4,8 bis 5,9 auf Grund, Panel und `--sub`. */
+  --dim:#8090A6;
   --accent:#F59E0B; --ok:#3ED07A; --err:#EF4444;
   /* Jede Phasenart hat ihre Farbe — INIT und END waren beide dasselbe Grau und
      damit im Board nicht auseinanderzuhalten.
@@ -1240,6 +1245,14 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .rem-word-cell input{flex:1;min-width:0}
 .rem-action{justify-self:end}
 .rem-add .rem-action{justify-self:stretch}
+/* **Im kleinen Fenster steht die Neueingabe untereinander**: Wort, Sequenz,
+   „freigeben". In einer Zeile blieben dem Wort bei 960 px 55 px — ein längeres
+   Wort und der Sequenzname liessen sich nicht gleichzeitig lesen. Die
+   vorhandenen Freigaben bleiben Zeilen: dort wird gelesen, nicht getippt. */
+@media (max-width:1399px){
+  .rem-add.rem-words-grid{grid-template-columns:minmax(0,1fr)}
+  .rem-add.rem-words-grid > svg{display:none}
+}
 .rem-card-head{margin-bottom:4px}
 .rem-card-head h3{margin-bottom:0}
 .rem-wide{max-width:720px;margin-bottom:12px}
@@ -1818,6 +1831,24 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
      stehen im Inspektor des Blocks, der den Punkt benutzt. */
   .point .xy{display:none}
 }
+/* **Dieselbe Gestalt auf Wunsch auch im grossen Fenster** (Knopf „Kompakt" in
+   der Phasenleiste, `setBoardCompact()`): nur das Board und das Phasen-Menü,
+   nicht die Seitenspalten — die werden im grossen Fenster nicht eng. Unter
+   1400 px gilt sie ohnehin, dort steht der Knopf deshalb nicht. */
+#editor-body.board-compact .phases{gap:10px;padding:14px 14px 40px}
+#editor-body.board-compact .phase{width:128px;gap:6px}
+#editor-body.board-compact .phase-header{padding:7px 8px}
+#editor-body.board-compact .phase-header .row{flex-wrap:wrap;row-gap:2px}
+#editor-body.board-compact .phase-header .phase-name{flex:1 1 100%;min-width:0}
+#editor-body.board-compact .phase .card-body{display:none}
+#editor-body.board-compact .card-header{padding:6px 8px;gap:5px}
+#editor-body.board-compact .card-point{display:block}
+#editor-body.board-compact .card-header.titled .card-type{display:none}
+#editor-body.board-compact .phase-header .phase-tool,
+#editor-body.board-compact .phase-header .phase-all{display:none}
+#editor-body.board-compact .phase-summary{display:inline}
+#editor-body.board-compact .compact-only{display:flex}
+@media (max-width:1399px){.density-toggle{display:none}}
 /* **Unter 1100 px rückt der Kopf zusammen, damit er in EINER Zeile bleibt.**
    Bei 960 px brach er um, und die zweite Zeile kostete 35 px von gut 500. */
 @media (max-width:1099px){

@@ -105,8 +105,19 @@ function info(text, key) {
     svgEl("circle", {cx: "8", cy: "5", r: ".8", fill: "currentColor"}),
     svgEl("path", {d: "M8 7.5v4", fill: "none", stroke: "currentColor",
       "stroke-width": "1.3", "stroke-linecap": "round"}));
-  const glyph = el("span", {class: "info", "data-help": key || text}, image);
+  // **Mit der Tastatur erreichbar und benannt** (`tabindex`, `role`,
+  // `aria-label`): ein klickbares <span> mit tabIndex −1 erreichte kein
+  // Tabulator, und eine Hilfe, die man nur mit der Maus öffnen kann, fehlt
+  // genau dem, der ohne sie arbeitet.
+  const glyph = el("span", {class: "info", "data-help": key || text, tabindex: "0",
+    role: "button", "aria-expanded": "false",
+    "aria-label": "Erklärung: " + text.slice(0, 60) + (text.length > 60 ? " …" : "")}, image);
   glyph._text = text;
+  glyph.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    glyph.click();
+  });
   glyph.addEventListener("click", (e) => {
     // Das ⓘ steckt in einem <label>; ohne das hier wuerde der Klick das Feld
     // fokussieren bzw. den Schalter umlegen.
@@ -127,6 +138,7 @@ function renderHelp(glyph) {
   const sibling = host.nextElementSibling;
   const present = sibling && sibling.classList.contains("help-text") ? sibling : null;
   glyph.classList.toggle("on", open);
+  glyph.setAttribute("aria-expanded", String(open));
   if (open && !present) {
     host.parentNode.insertBefore(el("p", {class: "hint help-text"}, glyph._text),
                                  host.nextSibling);
@@ -596,8 +608,13 @@ function waitForBridge() {
 /** Ein Befehl an die Brücke. Antwort ist immer die neue Momentaufnahme. */
 async function call(name, data) {
   try {
+    const before = S ? S.file : null;
     const answer = await window.pywebview.api[name](data === undefined ? null : data);
-    const switched = name === "load" || name === "new";
+    // Ein gelungenes „Speichern & weiter" ist ein Wechsel wie `load`/`new`; ein
+    // abgewiesenes lässt die Sequenz stehen — dann bleibt auch alles andere.
+    const switched = name === "load" || name === "new"
+      || (name === "save_and_continue" && !!answer && !answer.question
+          && (answer.file !== before || !answer.dirty));
     if (switched) {
       selectedPhase = null;
       openSpecialPhases.clear();
@@ -757,8 +774,12 @@ function setView(next, navigated) {
     statusFromEditor = !!own;
     if (S) renderUndo(S.undo);
   }
-  for (const t of document.querySelectorAll(".tab"))
+  for (const t of document.querySelectorAll(".tab")) {
     t.classList.toggle("on", t.dataset.view === next);
+    // Der aktive Reiter stand nur als CSS-Klasse da — für Sprachausgaben
+    // unsichtbar. `aria-selected` trägt denselben Zustand für sie.
+    t.setAttribute("aria-selected", String(t.dataset.view === next));
+  }
   $("editor-body").hidden = next !== "editor";
   $("view-sequences").hidden = next !== "sequences";
   $("view-run").hidden = next !== "run";
@@ -997,9 +1018,21 @@ function renderPoints() {
              + (p.id === pointHighlight ? " highlight" : "")
              + (inUse.has(p.id) ? " in-use" : ""),
       draggable: "true", "data-id": String(p.id),
+      // Mit TAB erreichbar, ENTER/LEER wie der Klick — und danach steht der
+      // Fokus wieder auf derselben Zeile, obwohl die Liste neu gezeichnet ist.
+      tabindex: "0", role: "button", "aria-pressed": String(p.id === pointHighlight),
+      "aria-label": "Punkt #" + p.id + " " + p.name + ", " + p.usages + "× verwendet",
       title: (p.source ? p.source + " · " : "") + "Klick zeigt die Blöcke, die diesen Punkt benutzen",
       onclick: () => { pointHighlight = pointHighlight === p.id ? null : p.id;
                        renderPoints(); renderPhases(); },
+      onkeydown: (e) => {
+        if ((e.key !== "Enter" && e.key !== " ") || e.target !== e.currentTarget) return;
+        e.preventDefault();
+        pointHighlight = pointHighlight === p.id ? null : p.id;
+        renderPoints(); renderPhases();
+        const again = document.querySelector('#points .point[data-id="' + p.id + '"]');
+        if (again) again.focus();
+      },
       ondragstart: (e) => { drag = {kind: "point", point: p.id};
                             e.dataTransfer.effectAllowed = "copy"; },
       ondragend: () => { drag = null; clearDropZone(); },
@@ -1042,6 +1075,47 @@ function renderPoints() {
 
 /* --------------------------------------------------------------------- Board */
 
+/** Genau eine Karte ist mit TAB erreichbar: die gewählte, sonst die erste. */
+function cardTabStop() {
+  const cards = [...document.querySelectorAll("#phases .card")];
+  const stop = cards.find((c) => c.classList.contains("selected")) || cards[0];
+  for (const c of cards) c.tabIndex = c === stop ? 0 : -1;
+  // Hatte eine Karte den Fokus, bekommt ihn nach dem Neuaufbau die gewählte —
+  // sonst fiele er bei jeder Auswahl per Tastatur auf den Seitenanfang zurück.
+  if (cardFocusOwed && stop) { cardFocusOwed = false; stop.focus(); }
+}
+
+let cardFocusOwed = false;
+
+/* Pfeile wandern durch das Board (↑/↓ in der Phase, ←/→ in die Nachbarphase,
+ * gleiche Zeile oder die letzte), ENTER/LEER wählt die Karte. Die Auswahl wandert
+ * beim Pfeil gleich mit: der Inspektor rechts zeigt dann den Block, auf dem man
+ * steht — Fokus ohne Auswahl wäre eine zweite Markierung, die nichts bedeutet. */
+function cardKey(e, phase, block) {
+  if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
+  let card = e.currentTarget;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const row = block.row + (e.key === "ArrowDown" ? 1 : -1);
+    card = document.querySelector('#phases .card[data-phase="' + phase.index
+                                  + '"][data-row="' + row + '"]');
+  } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const lanes = [...new Set([...document.querySelectorAll("#phases .card")]
+      .map((c) => Number(c.dataset.phase)))];
+    const next = lanes[lanes.indexOf(phase.index) + (e.key === "ArrowRight" ? 1 : -1)];
+    const rows = next === undefined ? []
+      : [...document.querySelectorAll('#phases .card[data-phase="' + next + '"]')];
+    card = rows[Math.min(block.row, rows.length - 1)] || null;
+  } else if (e.key !== "Enter" && e.key !== " ") {
+    return;
+  }
+  e.preventDefault();
+  if (!card) return;
+  selectedPhase = null;
+  cardFocusOwed = true;
+  return call("select", {phase: Number(card.dataset.phase), row: Number(card.dataset.row),
+                         mode: "single"});
+}
+
 function renderPhases() {
   const target = $("phases");
   target.replaceChildren();
@@ -1054,6 +1128,7 @@ function renderPhases() {
   const visible = S.phases.filter((phase) => phase.kind === "loop" ||
     phase.blocks.length || openSpecialPhases.has(phase.kind));
   for (const phase of visible) target.appendChild(renderPhase(phase));
+  cardTabStop();
 
   const hiddenOne = S.phases.filter((phase) => phase.kind !== "loop" &&
     !phase.blocks.length && !openSpecialPhases.has(phase.kind));
@@ -1086,6 +1161,17 @@ function renderPhaseNav(visible) {
       "aria-pressed": closed ? "true" : "false",
       onclick: () => setLeftClosed(!closed)},
       icon("sidebar"), closed ? "Punkte zeigen" : "Punkte ausblenden"),
+    // **Kompakt oder Details — eine Wahl, keine Folge der Fensterbreite.** Bei
+    // 1399 px standen sechs Phasen nebeneinander, bei 1400 px zwei: wer eine
+    // lange Sequenz umsortiert, verlor beim Vergrössern des Fensters genau die
+    // Übersicht, für die er es vergrössert hatte. Unter 1400 px ist das Board
+    // ohnehin kompakt; der Knopf steht deshalb nur darüber.
+    el("button", {class: "btn quiet density-toggle",
+      title: boardCompact ? "Blöcke wieder mit Ziel und Wartezeit zeigen"
+                          : "Nur Kopfzeilen — mehr Phasen nebeneinander",
+      "aria-pressed": boardCompact ? "true" : "false",
+      onclick: () => setBoardCompact(!boardCompact)},
+      boardCompact ? "Details" : "Kompakt"),
     el("span", {class: "phase-nav-sep"}));
   for (const phase of visible) {
     const label = phase.kind === "init" ? "START"
@@ -1157,6 +1243,16 @@ function stepBoard(direction) {
   if (!target) return;
   if (target.dataset.phase !== undefined) return scrollToPhase(Number(target.dataset.phase));
   board.scrollTo({left: target.offsetLeft - 20, behavior: "smooth"});
+}
+
+let boardCompact = false;
+
+/** Kompaktes Board auch im grossen Fenster; gemerkt pro Rechner. */
+function setBoardCompact(compact) {
+  boardCompact = compact;
+  $("editor-body").classList.toggle("board-compact", compact);
+  try { localStorage.setItem("studio.boardCompact", compact ? "1" : ""); } catch (e) { /* egal */ }
+  if (S) render();
 }
 
 /** Seitenleiste des Editors ein- und ausblenden; gemerkt pro Rechner. */
@@ -1392,6 +1488,14 @@ function renderCard(phase, block) {
   return el("div", {
     class: "card" + (block.selected ? " selected" : "") + (usesPoint ? " uses-point" : ""),
     style: usesPoint && !block.selected ? "box-shadow:0 0 0 2px " + ring : null,
+    // **Das Board ist EIN Tabstopp** (s. `cardTabStop()`): die gewählte Karte,
+    // sonst die erste. Pfeile wandern, ENTER/LEER wählt — so bleibt auch eine
+    // Sequenz mit fünfzig Blöcken mit wenigen Tabstopps bedienbar.
+    tabindex: "-1", role: "button", "aria-pressed": String(!!block.selected),
+    "aria-label": block.label + (block.title ? ": " + block.title : "")
+      + " · " + phase.name + ", Block " + (block.row + 1),
+    "data-phase": String(phase.index), "data-row": String(block.row),
+    onkeydown: (e) => cardKey(e, phase, block),
     // Typ und Titel vorneweg: im kleinen Fenster ist der Titel gekürzt und
     // die Typ-Marke weg, und der Tooltip ist dann der Ort, an dem beides steht.
     title: block.label + (block.title ? " · " + block.title : "") + "\n"
@@ -3252,8 +3356,15 @@ async function proceed(discard) {
     if (answer) setStatus({text: answer.message, kind: answer.ok ? "ok" : "warn"});
     return renderSequenceList();
   }
+  // „Trotzdem speichern" einer Rückfrage, die beim Speichern & Weiter kam:
+  // der Wechsel reist mit (`then`) und findet nach dem Speichern statt.
+  if (open.kind === "save" && open.then)
+    return call("save_and_continue", {then: open.then, target: open.target, force: true});
   if (open.kind === "save") return call("save", {force: true});
-  if (!discard) await call("save");
+  // **Gewechselt wird nur nach einem gelungenen Speichern** — das entscheidet
+  // die Brücke. Hier stand `save`, gefolgt von `load`/`new` mit `discard`, auch
+  // wenn das Speichern abgewiesen war: der Entwurf war danach verloren.
+  if (!discard) return call("save_and_continue", {then: open.kind, target: open.target});
   if (open.kind === "load") await call("load", {name: open.target, discard: true});
   else await call("new", {discard: true});
 }
@@ -3481,8 +3592,11 @@ function scanCanvasTools() {
   $("scan-tool-state").textContent = !ready
     ? "Zuerst einen Scan anlegen oder auswählen"
     : SC.mode === "choice"
-    ? (scanKind === "item" ? "Slot anklicken zum Bearbeiten"
-                          : "Werkzeug wählen oder rechts ein Feld ändern")
+    // Bei null Slots gibt es nichts anzuklicken: dann steht dort, wie der erste
+    // entsteht — die Anweisung zum Bearbeiten setzte einen voraus.
+    ? (scanKind !== "item" ? "Werkzeug wählen oder rechts ein Feld ändern"
+       : SC.slots.length ? "Slot anklicken zum Bearbeiten"
+       : "Noch keine Slots — links „Slots automatisch finden“ oder „Einzelnen Slot zeichnen“")
     // Beim Aufziehen steht der STAND dabei, nicht nur der Name des Werkzeugs:
     // ohne ihn sieht man dem Bild nicht an, ob schon eine Ecke gesetzt ist.
     : "Aktiv: " + (det || (mode ? mode.text : SC.mode))
@@ -4231,8 +4345,11 @@ function scanListItems(target) {
   if (!listEl.length) {
     target.appendChild(el("p", {class: "hint"}, SC.items.length
       ? "Kein Item passt zum Filter. Der Bestand hat " + SC.items.length + " Stück."
-      : "Noch keine Items. Einen Slot wählen und „Item lernen“ — oder alle "
-        + "Slots auf einmal."));
+      : SC.slots.length
+      ? "Noch keine Items. Einen Slot wählen und „Item lernen“ — oder alle "
+        + "Slots auf einmal."
+      : "Noch keine Items. Zuerst Slots festlegen (links, Schritt 2) — gelernt "
+        + "wird dann aus einem Slot oder allen auf einmal."));
     return;
   }
   scanFetchPreviews(listEl.map((i) => i.name));
@@ -6150,6 +6267,10 @@ function detOverlay(svg, px) {
  * GESPEICHERTEN Stand — was im Fenster offen ist, liegt nicht auf Platte. */
 let T = null;
 let shareExport = {};    // welche Teile ins Bündel kommen
+// Der getippte Dateiname. Das Feld wird bei jedem Neuaufbau neu gebaut — ein
+// Haken oder „Nur die offene" leerte es, und der Export trug danach den
+// Vorschlag statt des getippten Namens.
+let shareName = "";
 let shareImport = {};    // welche Teile eingelesen werden
 let shareSeqs = {};      // welche Sequenzen ins Bündel kommen (Name → an/aus)
 let shareMode = "auto";
@@ -6251,8 +6372,8 @@ function shareRenderExport() {
     Object.assign({}, T.inventory, {sequences: chosen.length}),
     {sequences: (t) => { if (shareExport.sequences && T.sequences.length) shareSequenceList(t); }});
   bodyEl.appendChild(field(chosen.length === 1 && shareExport.sequences
-      ? "Dateiname (leer = " + chosen[0] + ")" : "Dateiname (leer = mit Zeitstempel)", "",
-    () => {}, {id: "share-name"}));
+      ? "Dateiname (leer = " + chosen[0] + ")" : "Dateiname (leer = mit Zeitstempel)", shareName,
+    () => {}, {id: "share-name", oninput: (e) => { shareName = e.target.value; }}));
   // **Die Referenzpunkte kommen aus dem Spielfenster.** Ist es offen, rechnet
   // der Empfänger die Koordinaten selbst um; sonst setzt er zwei Punkte von Hand.
   bodyEl.appendChild(el("p", {class: "hint"}, T.window && T.window.found
@@ -6268,7 +6389,7 @@ function shareRenderExport() {
     title: T.folder.found ? "" : "Der Teilen-Ordner ist gerade nicht da.",
     onclick: () => callShare("export_start",
       {parts: shareExport, sequences: chosen,
-       name: ($("share-name") || {}).value || ""})},
+       name: shareName})},
     "Bündel schreiben"));
   target.appendChild(bodyEl);
 }
@@ -6333,9 +6454,12 @@ function shareRenderMiddle() {
       el("span", {class: "mono"}, e.name),
       el("span", {class: "num"}, e.shared ? "Teilen-Ordner" : "exports"),
       el("span", {class: "num mono"}, e.kb + " KB"),
+      // „Vorschau öffnen" und „Jetzt importieren" statt „einlesen" und „Bündel
+      // einlesen": zwei fast gleiche Namen für einen folgenlosen Blick und einen
+      // Schritt, der Dateien schreibt.
       el("button", {class: "btn quiet",
         onclick: () => callShare("import_check", {path: e.path})},
-        "einlesen")));
+        "Vorschau öffnen")));
   }
   cardEl.appendChild(listEl);
   target.appendChild(cardEl);
@@ -6398,7 +6522,7 @@ function shareRenderImport() {
   bodyEl.appendChild(el("button", {class: "btn primary",
     onclick: () => callShare("import_start",
       {parts: shareImport, mode: shareMode, merge: shareMerge})},
-    "Bündel einlesen"));
+    "Jetzt importieren"));
   target.appendChild(bodyEl);
 }
 
@@ -6573,8 +6697,12 @@ function reportRenderLeft() {
   // erst in den Einstellungen suchen geht. Der Knopf schaltet es direkt ein.
   if (!B.active) {
     head.appendChild(el("div", {class: "foreign-hint"},
-      el("span", {}, "Das Session-Log ist aus — neue Läufe schreiben nichts mit, "
-        + "und dieser Reiter bleibt leer."),
+      // Was schon geschrieben ist, bleibt: „dieser Reiter bleibt leer" stand
+      // auch über zwei vorhandenen Sitzungen.
+      el("span", {}, "Das Session-Log ist aus — neue Läufe werden nicht "
+        + "protokolliert." + (B.sessions && B.sessions.length
+          ? " Die bisherigen Sitzungen bleiben hier sichtbar."
+          : " Bis dahin bleibt dieser Reiter leer.")),
       el("button", {class: "btn primary", onclick: enableSessionLog},
         "Session-Log einschalten")));
   }
@@ -8988,6 +9116,10 @@ function wire() {
   $("board-step-left").addEventListener("click", () => stepBoard(-1));
   $("board-step-right").addEventListener("click", () => stepBoard(1));
   try {
+    if (localStorage.getItem("studio.boardCompact") === "1") {
+      boardCompact = true;
+      $("editor-body").classList.add("board-compact");
+    }
     if (localStorage.getItem("studio.leftClosed") === "1")
       $("editor-body").classList.add("left-closed");
   } catch (e) { /* ohne Speicher bleibt sie offen */ }
@@ -9331,6 +9463,12 @@ function keyboard(e) {
     e.preventDefault();
     return call("redo");
   }
+  // **Löschen, Duplizieren und Verschieben nur, wo man die Auswahl sieht.** Hier
+  // galt „alles ausser Scans und Einstellungen": wer im Bericht oder in der
+  // Übersicht Entf drückte, löschte den zuletzt im Editor gewählten Block — ohne
+  // ihn zu sehen, und der Hinweis kam erst hinterher. Zurück und Wieder bleiben
+  // überall: dort ist dieselbe Sequenz offen, und sie machen nur rückgängig.
+  if (view !== "editor") return;
   if (e.key === "Delete" && selectedPhase !== null) {
     e.preventDefault();
     return deleteSelectedPhase();

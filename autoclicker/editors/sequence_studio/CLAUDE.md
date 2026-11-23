@@ -1813,6 +1813,62 @@ zusammensetzbar, wenn man sich auf unkomprimierte Zeilen bzw. eingebettete PNGs
 beschränkt). Eine Binärdatei im Repo wäre eine Kopie des Motivs, die niemand
 mitzieht — dasselbe Argument wie bei „Referenzen statt Kopien".
 
+## Aus der Bedienanalyse vom 23.11.2026
+
+Eine Prüfung im Browser-Prüfstand (alle neun Reiter, 960×510 bis 1600×1000) fand
+zwei Stellen, an denen Arbeit verloren ging, und mehrere, an denen die Bedienung
+hakte. Gemessen ist alles in `tests/contract/save_and_continue.py` und im
+Rauchtest `usability`.
+
+- **„Speichern & weiter" wechselt nur nach einem gelungenen Speichern**
+  (`save_and_continue()` in `bridge_services.py`). Die Seite rief `save` und
+  gleich danach `load`/`new` mit `discard` — auch wenn das Speichern abgewiesen
+  war (Name belegt): der Entwurf stand danach in keiner Datei, und das
+  Rückgängig war leer. Die Entscheidung liegt jetzt in der Brücke, damit sie
+  messbar ist. Fragt das Speichern selbst zurück (Fremdänderung), reist der
+  Wechsel in der Rückfrage mit (`then`, `target`): „Trotzdem speichern" führt
+  danach dorthin, wohin man wollte.
+- **Löschen, Duplizieren und Verschieben per Taste gibt es nur im Editor.** Die
+  Sperre galt für Scans und Einstellungen; im Bericht, in der Übersicht oder im
+  Live-Run löschte Entf den zuletzt im Editor gewählten Block, ohne dass man ihn
+  sah. Zurück und Wieder bleiben in jedem Reiter — sie nehmen nur zurück.
+- **Das Board ist EIN Tabstopp** (`cardTabStop()`, `cardKey()`): die gewählte
+  Karte, sonst die erste. ↑/↓ wandert in der Phase, ←/→ in die Nachbarphase
+  (gleiche Zeile oder die letzte), und die Auswahl wandert mit — ein Fokus ohne
+  Auswahl wäre eine zweite Markierung ohne Bedeutung. Nach dem Neuaufbau holt
+  `cardFocusOwed` den Fokus auf die gewählte Karte zurück. Punktzeilen und jedes
+  ⓘ sind mit TAB erreichbar und reagieren auf ENTER/LEER; ⓘ trägt `aria-label`
+  und `aria-expanded`. Vorher erreichte ein Durchlauf mit 170 TAB keine Karte.
+- **Zustand für Sprachausgaben**: die Reiter sind `role=tab` mit
+  `aria-selected` (gesetzt in `setView`), die Statuszeile ist eine Live-Region
+  (`role=status`, `aria-live=polite`). Mit einer echten Sprachausgabe geprüft ist
+  das nicht.
+- **`--dim` ist `#8090A6`, nicht `#64748B`.** Die Farbe trägt kleine Texte —
+  darunter die Anleitung im Scan-Assistenten, die den nächsten Handgriff erklärt
+  —, und lag auf Panel und Grund bei 3,7 bzw. 4,0 : 1. Jetzt 4,8 bis 5,9 auf
+  Grund, Panel und `--sub`; der Rauchtest rechnet es nach.
+- **Kompakt ist eine Wahl, nicht nur eine Folge der Fensterbreite**
+  (`setBoardCompact()`, Knopf in der Phasenleiste, gemerkt in `localStorage`).
+  Bei 1399 px standen sechs Phasen nebeneinander, bei 1400 px zwei: wer das
+  Fenster vergrösserte, um mehr zu sehen, sah weniger. Die Regeln stehen in
+  `styles.css` ein zweites Mal unter `#editor-body.board-compact` — nur Board
+  und Phasen-Menü, nicht die Seitenspalten. Unter 1400 px fehlt der Knopf.
+- **Eingaben überleben den Neuaufbau, auch im Teilen-Reiter** (`shareName`).
+  Das Dateinamensfeld wurde bei jedem Haken leer neu gebaut; exportiert wurde
+  unter dem Vorschlag statt unter dem getippten Namen.
+- **Zwei Schritte, zwei Namen**: „Vorschau öffnen" (folgenlos) und „Jetzt
+  importieren" (schreibt Dateien) statt „einlesen" und „Bündel einlesen".
+- **Ein Hinweis setzt nichts voraus, was es noch nicht gibt.** Bei 0 Slots sagt
+  die Bildleiste, wie der erste entsteht, statt „Slot anklicken zum
+  Bearbeiten", und die leere Item-Liste schickt zuerst zu den Slots.
+- Der Bericht sagt bei ausgeschaltetem Log „neue Läufe werden nicht
+  protokolliert" und lässt vorhandene Sitzungen stehen, statt „dieser Reiter
+  bleibt leer" über zwei Sitzungen zu schreiben. Im Fernstart steht die
+  Neueingabe unter 1400 px untereinander (das Wort-Feld hatte 55 px).
+
+Nicht nachgestellt hat sich, dass Schritt 2 des Scan-Assistenten nach der ersten
+Aufnahme bei 960×510 ausser Sicht liegt — er stand im Bild.
+
 ## Stellen anfahren; Regeln beim Erweitern der Oberfläche
 
 **Eine Stelle fährt man an, statt sie zu tippen** (`point_capture()`): Maus hin,

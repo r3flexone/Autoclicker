@@ -967,6 +967,37 @@ class BridgeServicesMixin:
         self._state_remember()
         return self._report("Neue Sequenz — noch nicht gespeichert.", "warn")
 
+    def save_and_continue(self, data: dict) -> dict:
+        """„Speichern & weiter": erst speichern, und NUR danach laden bzw. anlegen.
+
+        Die Seite rief `save` und gleich danach `load`/`new` mit `discard` — auch
+        wenn das Speichern abgewiesen war (Name belegt, Schreibfehler). Der
+        Entwurf war danach weder im Fenster noch auf Platte, und das Rückgängig
+        mit ihm weg. Gewechselt wird deshalb nur, wenn danach nichts mehr offen
+        ist; sonst bleibt alles stehen, und die Meldung des Speicherns erklärt,
+        warum.
+
+        Fragt das Speichern selbst zurück (Datei ausserhalb geändert), reist der
+        Wechsel in dieser Rückfrage mit: wer „Trotzdem speichern" sagt, will
+        danach immer noch dorthin, wohin er wollte.
+        """
+        data = data or {}
+        kind = data.get("then")
+        if kind not in ("load", "new"):
+            return self._report(f"Unbekanntes Ziel '{kind}'.", "err")
+        result = self.save({"force": bool(data.get("force"))})
+        # Die Rückfrage steckt schon in der Antwort — `snapshot()` hat sie aus
+        # `_ask` entnommen. Ergänzt wird sie dort.
+        if result.get("question"):
+            result["question"]["then"] = kind
+            result["question"]["target"] = data.get("target") or ""
+            return result
+        if self._dirty:
+            return result
+        if kind == "load":
+            return self.load({"name": data.get("target") or "", "discard": True})
+        return self.new({"discard": True})
+
     def sequence_set(self, data: dict) -> dict:
         """Name, Zyklen, Beschreibung oder Folgesequenz der Sequenz ändern."""
         field, value = (data or {}).get("field"), (data or {}).get("value")
