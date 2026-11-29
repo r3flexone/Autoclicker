@@ -475,6 +475,12 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
                 and AUTO_COOK_CHANCE > 0:
             final_recipe = recipe_by_output[auto_cook_source]
             final_xp_divisor = final_recipe["item_amount"] * AUTO_COOK_CHANCE
+        elif item_id in fish_to_cooked and 0 < AUTO_COOK_CHANCE < 1:
+            # Roher Fisch kommt aus demselben Zug, nur der Rest ist roh (s.
+            # `_fishing_with_auto_cook`): je rohem Stueck faellt mehr Fishing-XP an,
+            # als das Rezept je Fang ausweist. Die Zeile steht, wenn der gekochte
+            # Fisch keine eigene hat - und stand dort mit der Haelfte der XP/h.
+            final_xp_divisor = recipe["item_amount"] * (1.0 - AUTO_COOK_CHANCE)
 
         xp_per_unit_final_step = final_recipe["xp"] / final_xp_divisor
 
@@ -1289,7 +1295,10 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
         position, trend = price_position(reference_gross, depth)
         costs_per_unit = (material_h / units_h) if units_h > 0 else 0.0
         # Beim NPC gibt es nichts zu verhandeln — der zahlt immer denselben Preis.
-        patience = (patience_analysis(depth, top_price, units_h, costs_per_unit)
+        # Der Nebenertrag faellt mit Geduld genauso an wie sofort - derselbe
+        # gemessene Wert wie in `Gold/h realistisch`.
+        side_per_unit = (side_yield_h / units_h) if units_h > 0 else 0.0
+        patience = (patience_analysis(depth, top_price, units_h, costs_per_unit, side_per_unit)
                     if not to_npc else NO_PATIENCE)
 
         rows.append({

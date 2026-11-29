@@ -197,6 +197,18 @@ CASES = {
         'partial = path + ".part"', "partial = path",
         "test_market_analysis.SaleValueTest."
         "test_ein_abgebrochener_export_laesst_die_alte_datei_stehen"),
+    # --- Pruefung der Marktanalyse vom 29.11.2026 ---
+    "anomaly-missing-side": (
+        "market_analysis.pricing", "price_anomaly",
+        "price > 0 and abs(price - avg)", "abs(price - avg)",
+        "test_market_analysis.MarketRouteTest.test_fehlende_seite_ist_keine_preisanomalie"),
+    "patience-side-yield": (
+        "market_analysis.orderbook", "patience_analysis",
+        "(revenue + side_per_unit - cost_per_unit)", "(revenue - cost_per_unit)",
+        "test_market_analysis.OrderbookTest.test_geduld_rechnet_den_nebenertrag_mit"),
+    # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
+    # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
+    # zaehlt als nicht erkannt.
     "clock-time-range": (
         "autoclicker.utils.parsing", "clock_time",
         "    if not (0 <= hour <= 23 and 0 <= minute <= 59):\n        return None\n", "",

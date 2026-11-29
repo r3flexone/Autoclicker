@@ -74,14 +74,20 @@ def price_anomaly(item: dict | None) -> bool:
     Alle drei Werte sind BRUTTO (so kommen sie aus der API) - hier wird nichts
     versteuert, sonst verglichen man einen Nettopreis mit einem Bruttoschnitt und
     haette bei jedem Item dieselbe kuenstliche Abweichung.
+
+    **Eine fehlende Seite ist kein Preis.** Verglichen wird nur, was im Buch
+    steht: ohne Angebot lag `sell` bei 0, und 0 gegen den Schnitt ist immer eine
+    Abweichung von 100 % - jedes Item ohne Angebot (auch eins, dessen
+    Ausreisser `corrected_top` gerade entfernt hatte) hiess "Preis untypisch" und
+    fiel aus der sauberen Liste der Konsole.
     """
     if not item:
         return False
     avg = item.get("avg", 0)
     if avg <= 0:
         return False
-    return (abs(item["buy"] - avg) / avg > MAX_AVG_DEVIATION_RATIO
-            or abs(item["sell"] - avg) / avg > MAX_AVG_DEVIATION_RATIO)
+    return any(price > 0 and abs(price - avg) / avg > MAX_AVG_DEVIATION_RATIO
+               for price in (item.get("buy", 0), item.get("sell", 0)))
 
 
 def thin_top_bid(item: dict | None, units_per_hour: float) -> bool:

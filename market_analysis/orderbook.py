@@ -156,8 +156,15 @@ NO_PATIENCE = {"price": None, "revenue": None, "gold_h": None, "markup": None,
 
 
 def patience_analysis(depth: dict | None, top_bid: float, units_per_hour: float,
-                      cost_per_unit: float) -> dict:
-    """Berechnet Preis, Ertrag und Wartezeit eines eigenen Angebots."""
+                      cost_per_unit: float, side_per_unit: float = 0.0) -> dict:
+    """Berechnet Preis, Ertrag und Wartezeit eines eigenen Angebots.
+
+    `side_per_unit` ist der Nebenertrag je Stueck (der rohe Rest beim Auto-Cook),
+    derselbe, der in `Gold/h realistisch` steckt. Ohne ihn stand cooked_piranha
+    mit Geduld bei 21.000 Gold/h und sofort bei 90.000 - das eigene Angebot sah
+    schlechter aus als der Sofortverkauf, obwohl es mehr je Stueck bringt, und mit
+    `RANKING_BASIS = "patience"` rutschte jede Auto-Cook-Kette nach hinten.
+    """
     if not depth or units_per_hour <= 0:
         return dict(NO_PATIENCE)
 
@@ -184,7 +191,7 @@ def patience_analysis(depth: dict | None, top_bid: float, units_per_hour: float,
     return {
         "price": price,
         "revenue": revenue,
-        "gold_h": units_per_hour * (revenue - cost_per_unit),
+        "gold_h": units_per_hour * (revenue + side_per_unit - cost_per_unit),
         "markup": revenue / net_bid - 1.0 if net_bid > 0 else None,
         "waiting_h": waiting,
         "per_piece": units_per_hour < 1.0,

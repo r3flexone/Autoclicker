@@ -187,6 +187,15 @@ class MarketRouteTest(unittest.TestCase):
         self.assertTrue(pricing.valid_buy_market(only_offers))
         self.assertFalse(pricing.valid_sell_market(only_offers))
 
+    def test_fehlende_seite_ist_keine_preisanomalie(self):
+        """Ohne Angebot stand `sell` auf 0 - gegen den Schnitt 100 % Abweichung, also
+        hiess jedes Item ohne Angebot "Preis untypisch". Eine vorhandene Seite, die
+        weit vom Schnitt liegt, bleibt eine Anomalie."""
+        self.assertFalse(pricing.price_anomaly({"buy": 100, "sell": 0, "avg": 100}))
+        self.assertFalse(pricing.price_anomaly({"buy": 0, "sell": 100, "avg": 100}))
+        self.assertTrue(pricing.price_anomaly({"buy": 100, "sell": 0, "avg": 300}))
+        self.assertTrue(pricing.price_anomaly({"buy": 0, "sell": 400, "avg": 100}))
+
     def test_duennes_top_gebot_verwirft_den_marktpreis_nicht(self):
         """yew_log: 6.178 Stück am besten Gebot – früher unter MIN_SELL_VOLUME=10000.
 
@@ -534,6 +543,15 @@ class OrderbookTest(unittest.TestCase):
         # Der Ertrag bleibt einer je Stunde.
         self.assertAlmostEqual(result["gold_h"],
                                0.0335 * (net_player_price(219_999_999) - 114_000_000))
+
+    def test_geduld_rechnet_den_nebenertrag_mit(self):
+        """cooked_piranha: mit Geduld 21.000 Gold/h, sofort 90.000 - der rohe Rest
+        fehlte im eigenen Angebot, obwohl er dort genauso anfaellt."""
+        depth = {"lowestSellPricesWithVolume": [{"key": 12, "value": 10}],
+                 cfg.COMPREHENSIVE_VOLUME_FIELD: 1000}
+        without = patience_analysis(depth, 11, 1943.3, 0)["gold_h"]
+        with_side = patience_analysis(depth, 11, 1943.3, 0, side_per_unit=35.0)["gold_h"]
+        self.assertAlmostEqual(with_side - without, 1943.3 * 35.0)
 
     def test_langsame_kette_misst_ohne_das_beste_gebot(self):
         """otherworldly_shield, 130 h je Stueck: ein Gebot zu 600 Mio., das naechste
@@ -1329,6 +1347,28 @@ class MeasurementRankingTest(unittest.TestCase):
         df_reason = self._measure(df_rec, df_chain, books.get)
         expected = 0.99 * (1943.3 * 11) + 0.99 * (321 * 134 + (1943.3 - 321) * 16)
         self.assertEqual(int(df_reason.loc[0, "Gold/h realistisch"]), round(expected))
+
+    def test_geduld_in_der_begruendung_traegt_den_nebenertrag(self):
+        """Dieselbe Messung von beiden Seiten: der Nebenertrag in `Gold/h mit Geduld`
+        ist derselbe wie in `Gold/h realistisch`. Ohne ihn lag die Geduld bei
+        cooked_piranha unter dem Sofortverkauf, obwohl sie je Stueck mehr bringt."""
+        df_rec, df_chain, books = self._piranha()
+        books[1]["lowestSellPricesWithVolume"] = [{"key": 13, "value": 500}]
+        row = self._measure(df_rec, df_chain, books.get).loc[0]
+        self.assertGreater(row["Gold/h mit Geduld"], row["Gold/h realistisch"])
+
+    def test_roher_fisch_ohne_gekochte_zeile_traegt_die_xp_seines_anteils(self):
+        """Steht der rohe Fisch allein (der gekochte ist unverkaeuflich), kommt nur
+        der Rest des Fangs roh an - je rohem Stueck faellt die XP eines ganzen
+        Fangs auf weniger Stueck. Mit der Rezeptmenge stand dort die Haelfte."""
+        recipes = {200: _recipe("tuna", "Fishing", 200, 9000, xp=10.0),
+                   500: _recipe("gebunden", "Cooking", 500, 3000,
+                                costs=[{"Item": 200, "Amount": 1}])}
+        df = _analysis.build_chain_df(recipes, MARKET, INFO, {200: 500})
+        row = df[df["Item"] == "tuna"].iloc[0]
+        share = 1.0 - _analysis.AUTO_COOK_CHANCE
+        self.assertAlmostEqual(row["XP_letzter_Schritt_pro_Stück"],
+                               recipes[200]["xp"] / (recipes[200]["item_amount"] * share))
 
     def test_fehlt_das_buch_des_nebenprodukts_gibt_es_keine_messung(self):
         df_rec, df_chain, books = self._piranha()
