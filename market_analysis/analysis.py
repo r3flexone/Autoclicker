@@ -1374,7 +1374,8 @@ SOURCE_ORDERBOOK = "Orderbuch"
 SOURCE_PAPER = "Papier"
 
 
-def sort_by_measurement(df_rec: pd.DataFrame, df_reason: pd.DataFrame) -> pd.DataFrame:
+def sort_by_measurement(df_rec: pd.DataFrame,
+                        df_reason: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Bringt die Empfehlung in die Reihenfolge der einen Zahl, die im Blatt steht.
 
     `Gold/h realistisch` ist bei jeder Zeile gefuellt: gemessen, wo das Orderbuch
@@ -1397,16 +1398,20 @@ def sort_by_measurement(df_rec: pd.DataFrame, df_reason: pd.DataFrame) -> pd.Dat
     `Gold/h realistisch`. Die Spalte `Gold/h realistisch` bleibt in beiden Faellen
     die Sofort-Zahl, die im Blatt steht - nur die Reihenfolge folgt der Basis.
 
-    `Rang` wird durchgezaehlt und in `df_reason` zurueckgeschrieben, damit
-    Empfehlung und Begruendung dieselbe Nummer meinen.
+    Rueckgabe: ``(Empfehlung, Begruendung)``. `Rang` wird durchgezaehlt und in
+    die Begruendung uebernommen, damit beide dieselbe Nummer meinen. Die
+    Begruendung kommt als neuer Frame zurueck, statt den uebergebenen zu
+    veraendern: hier stand ein `sort_values(..., inplace=True)`, das pandas 3.1
+    abkuendigt - und eine Funktion, die ein Argument heimlich umsortiert, sieht
+    man dem Aufruf nicht an.
     """
     if df_rec.empty:
-        return df_rec
+        return df_rec, df_reason
     out = df_rec.copy()
     if df_reason.empty:
         out["Gold/h realistisch"] = out["Gold/h"]
         out["Gold/h Quelle"] = SOURCE_PAPER
-        return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]]
+        return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]], df_reason
     measured_values = dict(zip(df_reason["Item"], df_reason["Gold/h realistisch"]))
     measurement = out["Item"].map(measured_values)
     out["Gold/h realistisch"] = measurement.fillna(out["Gold/h"])
@@ -1420,10 +1425,10 @@ def sort_by_measurement(df_rec: pd.DataFrame, df_reason: pd.DataFrame) -> pd.Dat
         "_rank_value", ascending=False, kind="stable").drop(columns=["_rank_value"]).reset_index(drop=True)
     out["Rang"] = range(1, len(out) + 1)
     ranks = dict(zip(out["Item"], out["Rang"]))
-    df_reason["Rang"] = df_reason["Item"].map(ranks).fillna(df_reason["Rang"]).astype(int)
-    df_reason.sort_values("Rang", inplace=True)
-    df_reason.reset_index(drop=True, inplace=True)
-    return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]]
+    df_reason = (df_reason.assign(Rang=df_reason["Item"].map(ranks)
+                                  .fillna(df_reason["Rang"]).astype(int))
+                 .sort_values("Rang").reset_index(drop=True))
+    return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]], df_reason
 
 
 def print_reason_highlights(df_reason: pd.DataFrame):
@@ -1854,7 +1859,7 @@ def main():
     if SHOW_REASON_ANALYSIS and not df_recommendation.empty:
         df_reason, books = build_reason_df(df_recommendation, df_chain)
     # Auch ohne Messung: die Spalte steht bei jeder Zeile, dann eben als Papier-Wert.
-    df_recommendation = sort_by_measurement(df_recommendation, df_reason)
+    df_recommendation, df_reason = sort_by_measurement(df_recommendation, df_reason)
 
     print_recommendation(df_recommendation)
     if not df_reason.empty:

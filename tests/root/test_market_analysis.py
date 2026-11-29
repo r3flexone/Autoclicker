@@ -12,6 +12,7 @@ import json
 import os
 import tempfile
 import unittest
+import warnings
 from unittest.mock import patch
 from datetime import datetime, timedelta
 
@@ -956,6 +957,16 @@ class MeasurementRankingTest(unittest.TestCase):
     Bestand ein Papaya-Feld auf Platz 1.
     """
 
+    def setUp(self):
+        # **Eine Abkuendigung von pandas ist hier ein Fehler.** `sort_by_measurement`
+        # sortierte die Begruendung mit `inplace=True`, und pandas 3.1 meldete das bei
+        # jedem Lauf - eine Warnung im Lauf liest niemand, bis die naechste Fassung
+        # das Schluesselwort entfernt und die Analyse mitten im Lauf abbricht.
+        guard = warnings.catch_warnings()
+        guard.__enter__()
+        self.addCleanup(guard.__exit__, None, None, None)
+        warnings.filterwarnings("error", message="The inplace keyword")
+
     @staticmethod
     def _chain_frame(columns):
         """Ketten-Frame fuer `build_reason_df`. `_side_items` fehlt dort nie (die
@@ -1010,7 +1021,7 @@ class MeasurementRankingTest(unittest.TestCase):
         finally:
             _analysis.fetch_orderbook_depth = old
         self.assertEqual(len(df_reason), 12)
-        out = _analysis.sort_by_measurement(df_rec, df_reason)
+        out, df_reason = _analysis.sort_by_measurement(df_rec, df_reason)
         source = dict(zip(out["Item"], out["Gold/h Quelle"]))
         self.assertEqual(sum(q == _analysis.SOURCE_ORDERBOOK for q in source.values()), 12)
         # Das Ungemessene steht trotzdem da - mit Papier-Wert und als solches markiert.
@@ -1031,7 +1042,7 @@ class MeasurementRankingTest(unittest.TestCase):
             (2, "papier", "Mining", 200, "Spieler", 0, 100, 2, 2, 1.0, None),
         ])
         df_reason = _pd.DataFrame({"Rang": [1], "Item": ["gedrueckt"], "Gold/h realistisch": [50]})
-        out = _analysis.sort_by_measurement(df_rec, df_reason)
+        out, df_reason = _analysis.sort_by_measurement(df_rec, df_reason)
         self.assertEqual(list(out["Item"]), ["papier", "gedrueckt"])
         self.assertEqual(list(out["Gold/h realistisch"]), [200, 50])
         self.assertEqual(list(out["Gold/h Quelle"]), [_analysis.SOURCE_PAPER, _analysis.SOURCE_ORDERBOOK])
@@ -1039,7 +1050,7 @@ class MeasurementRankingTest(unittest.TestCase):
 
     def test_ohne_messung_steht_der_papierwert_da(self):
         df_rec = self._recommendation([(1, "a", "Mining", 300, "Spieler", 0, 100, 3, 3, 1.0, None)])
-        out = _analysis.sort_by_measurement(df_rec, _pd.DataFrame())
+        out, _ = _analysis.sort_by_measurement(df_rec, _pd.DataFrame())
         self.assertEqual(list(out["Gold/h realistisch"]), [300])
         self.assertEqual(list(out["Gold/h Quelle"]), [_analysis.SOURCE_PAPER])
 
@@ -1140,7 +1151,7 @@ class MeasurementRankingTest(unittest.TestCase):
         ])
         df_reason = _pd.DataFrame({"Rang": [1, 2], "Item": ["zukauf", "eigen"],
                                    "Gold/h realistisch": [-1000, -500]})
-        out = _analysis.sort_by_measurement(df_rec, df_reason)
+        out, _ = _analysis.sort_by_measurement(df_rec, df_reason)
         self.assertEqual(list(out["Item"]), ["eigen", "zukauf"])
 
     def test_langsame_kette_wird_am_stueck_gemessen(self):
@@ -1173,7 +1184,7 @@ class MeasurementRankingTest(unittest.TestCase):
             _analysis.RANKING_BASIS = basis
             _analysis.fetch_orderbook_depth = fetch
             df_reason, _ = _analysis.build_reason_df(df_rec, df_chain)
-            return _analysis.sort_by_measurement(df_rec, df_reason), df_reason
+            return _analysis.sort_by_measurement(df_rec, df_reason)
         finally:
             _analysis.RANKING_BASIS, _analysis.fetch_orderbook_depth = old_basis, old_fetch
 
@@ -1261,7 +1272,7 @@ class MeasurementRankingTest(unittest.TestCase):
         finally:
             _analysis.fetch_orderbook_depth = old
         self.assertEqual(list(df_reason["Item"]), ["erreichbar"])
-        out = _analysis.sort_by_measurement(df_rec, df_reason).set_index("Item")
+        out = _analysis.sort_by_measurement(df_rec, df_reason)[0].set_index("Item")
         self.assertEqual(out.loc["gedrosselt", "Gold/h Quelle"], _analysis.SOURCE_PAPER)
         self.assertEqual(int(out.loc["gedrosselt", "Gold/h realistisch"]), 900)
 
