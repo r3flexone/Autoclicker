@@ -2228,8 +2228,12 @@ Regeln beim Erweitern:
   - **Zurück und Wieder zeigen nur ihr Symbol** (`btn icon-only`, `aria-label`);
     was zurückgenommen wird, steht weiter im Tooltip. Mit Beschriftung kosteten
     die beiden 160 px.
-  - **Unter 1500 px bleibt vom Schriftzug nur das Symbol** (`@media` in
-    `styles.css`); der Fenstertitel sagt ohnehin, wo man ist.
+  - **Unter 1700 px bleibt vom Schriftzug nur das Symbol** (`@media` in
+    `styles.css`); der Fenstertitel sagt ohnehin, wo man ist. Die Grenze lag
+    bei 1500 px, bis der zehnte Reiter („Markt“) kam: unter Windows blieben bei
+    1600 px noch 190 px frei, mit den breiteren Schriften der Linux-CI brach der
+    Kopf dort um — rot nur im Rauchtest-Job, nie lokal. **Wer einen Reiter
+    dazunimmt, rechnet mit rund 20 % breiterer Schrift unter Linux.**
 
   Gemessen unter Windows: 1280 px bei 1300 px Fensterbreite. Die
   Sequenz-Auswahl bleibt 160 px breit — schmaler schnitt sie „Rauch

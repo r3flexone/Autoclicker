@@ -222,10 +222,14 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .badge{width:30px;height:30px;display:flex;align-items:center;justify-content:center;flex:none}
 .badge img{display:block;width:100%;height:100%}
 .title{font-size:13px;letter-spacing:.15em;font-weight:700}
-/* Unter 1500 px bleibt nur das Symbol: der Schriftzug kostet 145 px, und der
+/* Unter 1700 px bleibt nur das Symbol: der Schriftzug kostet 145 px, und der
    Fenstertitel sagt ohnehin, wo man ist. Die Kopfzeile muss bei 1300 px in
-   eine Zeile passen — mit Schriftzug brach sie im Editor bis gut 1550 px um. */
-@media (max-width:1499px){.header .title{display:none}}
+   eine Zeile passen — mit Schriftzug brach sie im Editor bis gut 1550 px um.
+   Die Grenze lag bei 1500 px, bis der zehnte Reiter („Markt“) kam: unter
+   Windows blieben bei 1600 px dann noch 190 px frei, die breiteren Schriften
+   der Linux-CI brauchten mehr, und der Rauchtest dort (gemessen bei 1600 px,
+   der Standardgrösse des Fensters) brach um. */
+@media (max-width:1699px){.header .title{display:none}}
 .dirty-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
 /* Die Sequenz als EIN Bedienelement: Kuerzel, Auswahl, Ungespeichert-Punkt
    und „Neu" in einer Kachel. Die Auswahl darin traegt keinen eigenen Rahmen —
