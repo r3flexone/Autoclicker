@@ -29,7 +29,8 @@ try:
     from .config import (
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_JSON_PATH,
+        DAY_TEST_HOURS, GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS,
+        SUMMARY_JSON_PATH,
         SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
@@ -46,23 +47,27 @@ try:
     )
     from .orderbook import (
         AVERAGE_KEYS, NO_PATIENCE, bids_for_measurement, buy_levels_from_depth,
-        corrected_top, gold_at_averages, implausible_top, patience_analysis,
+        corrected_top, day_share, day_verdict, gold_at_averages, implausible_top,
+        patience_analysis,
         price_position, sell_levels_from_depth, walk_orderbook,
     )
     from .pricing import (
-        thin_top_bid, chain_reliability, effective_sell_price, gathering_gold,
+        thin_top_bid, attach_coal_drops, attach_plank_drops, chain_reliability,
+        effective_sell_price,
+        gathering_gold,
         is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
         resolve_chain,
         weighted_gold, wide_spread,
     )
-    from .recipes import build_all_recipes
+    from .recipes import apply_flax_saving, build_all_recipes
     from .extended_json import load as load_extended_json
     from . import history
 except ImportError:  # direkter Skriptstart bleibt unterstützt
     from config import (  # type: ignore
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_JSON_PATH,
+        DAY_TEST_HOURS, GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS,
+        SUMMARY_JSON_PATH,
         SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
@@ -79,16 +84,19 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
     )
     from orderbook import (  # type: ignore
         AVERAGE_KEYS, NO_PATIENCE, bids_for_measurement, buy_levels_from_depth,
-        corrected_top, gold_at_averages, implausible_top, patience_analysis,
+        corrected_top, day_share, day_verdict, gold_at_averages, implausible_top,
+        patience_analysis,
         price_position, sell_levels_from_depth, walk_orderbook,
     )
     from pricing import (  # type: ignore
-        thin_top_bid, chain_reliability, effective_sell_price, gathering_gold,
+        thin_top_bid, attach_coal_drops, attach_plank_drops, chain_reliability,
+        effective_sell_price,
+        gathering_gold,
         is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
         resolve_chain,
         weighted_gold, wide_spread,
     )
-    from recipes import build_all_recipes  # type: ignore
+    from recipes import apply_flax_saving, build_all_recipes  # type: ignore
     from extended_json import load as load_extended_json  # type: ignore
     import history  # type: ignore
 
@@ -586,6 +594,8 @@ def merge_worst_case_chain(df_chain_best: pd.DataFrame, df_chain_worst: pd.DataF
 PLAIN_COLUMN = "Gold/h ohne Ausrüstung"
 NO_STORAGE_COLUMN = "Gold/h ohne Lager"
 STORAGE_COLUMN = "Lager-Bonus/h"
+NO_TOOLS_COLUMN = "Gold/h ohne Werkzeuge"
+TOOLS_COLUMN = "Werkzeug-Bonus/h"
 
 
 def merge_chain_variant(df_chain: pd.DataFrame, df_variant: pd.DataFrame,
@@ -604,16 +614,29 @@ def merge_chain_variant(df_chain: pd.DataFrame, df_variant: pd.DataFrame,
     return df_chain.assign(**{column: df_chain["ItemID"].map(other)})
 
 
+def add_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame, without_column: str,
+              bonus_column: str) -> pd.DataFrame:
+    """Gold/h mit gegen ohne etwas, beides Papier - die Differenz als `bonus_column`."""
+    merged = merge_chain_variant(df_chain, df_without, without_column)
+    if merged.empty:
+        return merged
+    return merged.assign(**{bonus_column: merged["Gold/h (Eigenherstellung)"]
+                            - merged[without_column]})
+
+
+def add_tools_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
+    """Was die Guardian-Werkzeuge einbringen: Mallet (Planken) und Lamp (Kohle) als
+    Drops, der Brewing spoon als gesparte Zutaten - dieselbe Rechnung wie beim
+    Lager-Bonus. Fest ausgeruestet, also im Rang."""
+    return add_bonus(df_chain, df_without, NO_TOOLS_COLUMN, TOOLS_COLUMN)
+
+
 def add_storage_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
     """Was die gebauten Lager (Seed, Material) je Stunde einbringen: Gold/h mit
     gegen ohne sie, beides Papier. Das Lager spart Material - in einer Kette, die
     alles selbst farmt, heisst das weniger Sammelzeit je Stueck, beim Zukauf weniger
     Einkauf. Anders als der Trank ist es kein Verbrauchsgut: es steckt im Rang."""
-    merged = merge_chain_variant(df_chain, df_without, NO_STORAGE_COLUMN)
-    if merged.empty:
-        return merged
-    return merged.assign(**{STORAGE_COLUMN: merged["Gold/h (Eigenherstellung)"]
-                            - merged[NO_STORAGE_COLUMN]})
+    return add_bonus(df_chain, df_without, NO_STORAGE_COLUMN, STORAGE_COLUMN)
 
 
 # Ein Orderbuch je Item und Lauf. Drei Stellen fragen denselben Endpoint (Begruendung,
@@ -938,7 +961,8 @@ def build_price_sensitivity_chart(df_sens: pd.DataFrame, npc_items: list[str],
 
 RECOMMENDATION_COLUMNS = [
     "Rang", "Item", "Skills", "Gold/h realistisch", "Gold/h Quelle", "Gold/h gewichtet", "Gold/h",
-    "Trank-Bonus/h", "Lager-Bonus/h", "Gold/h ohne Ausrüstung", "Verlässlichkeit",
+    "Trank-Bonus/h", "Lager-Bonus/h", "Werkzeug-Bonus/h", "Gold/h ohne Ausrüstung",
+    "Verlässlichkeit",
     "Gold/h (ungünstigster Fall)",
     "Sek pro Stück", "Stück/h", "Gold pro Stück",
     "Verkauf an", "Erlös pro Stück", "Spieler-Gebot (brutto)", "NPC-Preis", "Vorteil",
@@ -1015,6 +1039,8 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
             # Was die Lager einbringen - steckt im Gold/h, steht zum Ablesen daneben.
             "Lager-Bonus/h": (round(r[STORAGE_COLUMN])
                               if pd.notna(r.get(STORAGE_COLUMN)) else None),
+            "Werkzeug-Bonus/h": (round(r[TOOLS_COLUMN])
+                                 if pd.notna(r.get(TOOLS_COLUMN)) else None),
             # Der Standard ohne Zeit-Ausruestung (s. merge_chain_variant) - zum
             # Vergleich, nicht fuer den Rang.
             "Gold/h ohne Ausrüstung": (round(r["Gold/h ohne Ausrüstung"])
@@ -1173,6 +1199,8 @@ REASON_COLUMNS = [
     # `gold_at_averages`). Nicht im Rang - zum Schnitt verkauft man nicht sofort.
     "Ø 1 Tag", "Ø 7 Tage", "Ø 30 Tage",
     "Gold/h zum Ø 1 Tag", "Gold/h zum Ø 7 Tage", "Gold/h zum Ø 30 Tage",
+    # 24-h-Test: eine Tagesproduktion durchs Buch (s. `_day_test`).
+    "Gold/h über 24 h", "24 h vom Tageshandel", "24 h machbar",
     "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung",
 ]
 
@@ -1253,6 +1281,27 @@ def _side_revenue(side_items) -> float | None:
             return None
         total += _book_revenue(buy_levels_from_depth(depth), units, npc)
     return total
+
+
+def _day_test(measured: list, units_h: float, npc: float, to_npc: bool, side_items,
+              side_now: float, extra_h: float, material_h: float, depth) -> dict:
+    """Der 24-h-Test: eine ganze Tagesproduktion durchs Buch, der Rest an den NPC.
+
+    Dieselbe Rechnung wie fuer `Gold/h realistisch`, nur mit 24 Stunden Menge statt
+    einer - fuer das Hauptprodukt und die Nebenprodukte. Zurueck kommt Gold je
+    Stunde, gemittelt ueber den Tag. Beim NPC ist das Buch egal: er kauft unbegrenzt.
+    """
+    hours = DAY_TEST_HOURS
+    units = units_h * hours
+    if to_npc or not measured:
+        main = npc * units_h
+    else:
+        main = _book_revenue(measured, units, npc) / hours
+    scaled = tuple((item, qty * hours, price) for item, qty, price in side_items or ())
+    side = _side_revenue(scaled) if scaled else None
+    side = side / hours if side is not None else side_now
+    return {"gold": main + side + extra_h - material_h,
+            "share": None if to_npc else day_share(depth, units)}
 
 
 AVERAGE_LABELS = {"Avg1D": "1 Tag", "Avg7D": "7 Tage", "Avg30D": "30 Tage"}
@@ -1341,7 +1390,8 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
         if side_items_of.get(item_id):
             side_yield_h = side_measured
         # Der Trank-Bonus faellt bei jedem Verkaufsweg an - auch beim NPC.
-        side_yield_h += _counted(_num(gold_per_h.get(item_id)))
+        potion_h = _counted(_num(gold_per_h.get(item_id)))
+        side_yield_h += potion_h
         levels = buy_levels_from_depth(depth) if depth else []
         if depth is not None and item_id is not None:
             books.append({"item": r["Item"], "item_id": int(item_id),
@@ -1395,6 +1445,9 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
         # Beim NPC zaehlt kein Marktschnitt: er zahlt immer denselben Preis.
         averages = (gold_at_averages(depth, units_h, material_h, side_yield_h)
                     if not to_npc else {key: (None, None) for key in AVERAGE_KEYS})
+        day = _day_test(measured, units_h, npc, to_npc, side_items_of.get(item_id),
+                        side_yield_h - potion_h, potion_h, material_h, depth)
+        now = revenue + side_yield_h - material_h
 
         rows.append({
             "Rang": 0,   # wird nach der Neusortierung vergeben
@@ -1420,6 +1473,9 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
             "Preis vs 30-Tage-Schnitt": f"{position:+.0%}" if position is not None else None,
             "Markt-Trend": trend or None,
             **_average_cells(averages),
+            "Gold/h über 24 h": round(day["gold"]),
+            "24 h vom Tageshandel": round(day["share"], 3) if day["share"] is not None else None,
+            "24 h machbar": day_verdict(day["gold"], now),
             "Gold/h realistisch": round(revenue + side_yield_h - material_h),
             "NPC-Preis": round(npc, 2) if npc else None,
             "NPC besser": bool(npc > average) if not to_npc else True,
@@ -1577,16 +1633,20 @@ SKILL_LEVEL_COLUMNS = ["Skill", "Level", "Item", "Gold/h", "Gold/h_Worst", "Gold
 
 SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Standard ohne Ausrüstung", "Mit Ausrüstung",
                    "Trank-Bonus/h", "Mit Trank", "Verkauf an", "Lager-Bonus/h",
+                   "Werkzeug-Bonus/h",
                    # Jetzt gegen den gehandelten Schnitt: Preise und was eine Stunde
                    # dazu braechte (aus der Begruendung, nur fuer gemessene Items).
                    "Gebot", "Ø Tag", "Ø Woche", "Ø Monat", "vs Ø Monat", "Trend",
-                   "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat"]
+                   "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat",
+                   "Gold/h 24 h", "24 h vom Tageshandel", "24 h machbar"]
 
 # Spalte der Zusammenfassung -> Spalte der Begruendung, aus der sie kommt.
 SUMMARY_FROM_REASON = {
     "Ø Tag": "Ø 1 Tag", "Ø Woche": "Ø 7 Tage", "Ø Monat": "Ø 30 Tage",
     "Trend": "Markt-Trend", "Gold/h Ø Tag": "Gold/h zum Ø 1 Tag",
     "Gold/h Ø Woche": "Gold/h zum Ø 7 Tage", "Gold/h Ø Monat": "Gold/h zum Ø 30 Tage",
+    "Gold/h 24 h": "Gold/h über 24 h", "24 h vom Tageshandel": "24 h vom Tageshandel",
+    "24 h machbar": "24 h machbar",
 }
 
 
@@ -1621,7 +1681,8 @@ def build_summary_df(df_rec: pd.DataFrame, when: datetime | None = None,
                "Standard ohne Ausrüstung": _rounded(r.get(PLAIN_COLUMN)),
                "Mit Ausrüstung": round(gold), "Trank-Bonus/h": round(bonus),
                "Mit Trank": round(gold + bonus), "Verkauf an": r.get("Verkauf an"),
-               "Lager-Bonus/h": _rounded(r.get("Lager-Bonus/h"))}
+               "Lager-Bonus/h": _rounded(r.get("Lager-Bonus/h")),
+               "Werkzeug-Bonus/h": _rounded(r.get("Werkzeug-Bonus/h"))}
         row.update(_summary_averages(r, measured.get(r["Item"])))
         rows.append(row)
     return pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
@@ -1671,7 +1732,8 @@ def build_history_df(df_summary: pd.DataFrame, path: str = HISTORY_PATH,
                      "Standard ohne Ausrüstung": _rounded(z["gold_h_standard"]),
                      "Mit Ausrüstung": _rounded(gold), "Trank-Bonus/h": _rounded(bonus),
                      "Mit Trank": _rounded(both), "Verkauf an": z["verkaufsweg"],
-                     "Lager-Bonus/h": _rounded(z["lager_h"])})
+                     "Lager-Bonus/h": _rounded(z["lager_h"]),
+                     "Werkzeug-Bonus/h": _rounded(z["werkzeug_h"])})
     past = pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
     if past.empty:
         return df_summary
@@ -1686,10 +1748,11 @@ SUMMARY_JSON_KEYS = {
     "Datum": "date", "Platz": "place", "Item": "item",
     "Standard ohne Ausrüstung": "standard", "Mit Ausrüstung": "gear",
     "Trank-Bonus/h": "potion", "Mit Trank": "with_potion", "Verkauf an": "sold_to",
-    "Lager-Bonus/h": "storage",
+    "Lager-Bonus/h": "storage", "Werkzeug-Bonus/h": "tools",
     "Gebot": "bid", "Ø Tag": "avg_day", "Ø Woche": "avg_week", "Ø Monat": "avg_month",
     "vs Ø Monat": "vs_month", "Trend": "trend",
     "Gold/h Ø Tag": "gold_day", "Gold/h Ø Woche": "gold_week", "Gold/h Ø Monat": "gold_month",
+    "Gold/h 24 h": "gold_24h", "24 h vom Tageshandel": "day_share", "24 h machbar": "day_verdict",
 }
 
 
@@ -1761,7 +1824,7 @@ def _write_overview(writer, df_summary: pd.DataFrame | None, df_history: pd.Data
 
 def _format_overview(ws, frame: pd.DataFrame):
     number_columns = ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h", "Mit Trank",
-                      "Lager-Bonus/h",
+                      "Lager-Bonus/h", "Werkzeug-Bonus/h", "Gold/h 24 h",
                       "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat")
     ws.freeze_panes = "A2"
     for idx, column in enumerate(frame.columns, 1):
@@ -1924,6 +1987,7 @@ def history_rows(df_chain: pd.DataFrame, df_reason: pd.DataFrame) -> list:
             "trank_h": r.get("Trank-Bonus/h"),
             "gold_h_standard": r.get(PLAIN_COLUMN),
             "lager_h": r.get(STORAGE_COLUMN),
+            "werkzeug_h": r.get(TOOLS_COLUMN),
         })
     return lines
 
@@ -2146,6 +2210,10 @@ def main():
     all_recipes_no_storage = build_all_recipes(tasks, case="best",
                                                excluded_cost_items=smelting_exclusions,
                                                without_storage=True)
+    # Ohne Guardian-Werkzeuge: kein Spoon - und unten bekommt sie keine Drops.
+    all_recipes_no_tools = build_all_recipes(tasks, case="best",
+                                             excluded_cost_items=smelting_exclusions,
+                                             without_tools=True)
     check_action_time_plausibility(all_recipes_best)
 
     # Vor jeder Rechnung: ein einzelner Eintrag weit weg vom gehandelten Schnitt
@@ -2155,6 +2223,14 @@ def main():
                     | {c["Item"] for r in all_recipes_best for c in r["costs"]})
     print_outlier_changes(drop_outlier_listings(market_map, recipe_items), item_info_map)
 
+    # Guardian's mallet und lamp: Planken beim Holzfaellen, Kohle beim Erz - in allen
+    # Varianten gleich.
+    for recipes in (all_recipes_best, all_recipes_worst, all_recipes_plain, all_recipes_no_storage):
+        attach_coal_drops(attach_plank_drops(recipes))
+    # Delicate manufacturing ist ein Konto-Upgrade: in allen Varianten gleich.
+    for recipes in (all_recipes_best, all_recipes_worst, all_recipes_plain,
+                    all_recipes_no_storage, all_recipes_no_tools):
+        apply_flax_saving(recipes, item_info_map)
     recipe_by_output_best = build_recipe_by_output(all_recipes_best)
     recipe_by_output_worst = build_recipe_by_output(all_recipes_worst)
     fish_to_cooked = build_fish_to_cooked_map(all_recipes_best, recipe_by_output_best)
@@ -2177,6 +2253,9 @@ def main():
     # Und ohne Lager-Upgrades: die Differenz ist der Lager-Bonus.
     df_chain = add_storage_bonus(df_chain, build_chain_df(
         build_recipe_by_output(all_recipes_no_storage), market_map, item_info_map,
+        fish_to_cooked))
+    df_chain = add_tools_bonus(df_chain, build_chain_df(
+        build_recipe_by_output(all_recipes_no_tools), market_map, item_info_map,
         fish_to_cooked))
 
     current_run_stats = compute_run_stats(tasks, all_recipes_best, item_info_map, market_map, df, df_chain)

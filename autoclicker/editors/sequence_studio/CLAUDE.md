@@ -1595,8 +1595,8 @@ Import-Baum getrennt. Vier Regeln:
 - **Welches Item der Verlauf zeigt, entscheidet die Brücke** (`market_data({item})`),
   nicht das Skript; die Seite zeichnet nur. Das Diagramm ist das einzige Eigene:
   Kacheln oben, je Item EIN gestapelter Balken — rosenrot bis zum Standard ohne
-  Ausrüstung, blau bis zur Zahl des Rangs (deren letztes Stück türkis: was die
-  Lager-Upgrades einbringen, sie stecken im Rang), gold der Trank obendrauf — so
+  Ausrüstung, blau bis zur Zahl des Rangs (deren letzte Stücke violett und türkis:
+  was die Guardian-Werkzeuge und die Lager-Upgrades einbringen, beide stecken im Rang), gold der Trank obendrauf — so
   gewünscht am 02.12.2026, nach einem Entwurf im Chat. Zwei getrennte Balken
   (grau / blau) waren der erste Wurf, und Grau war gewünscht weg; im selben Balken sieht man, wie viel die
   Ausrüstung ausmacht, ohne zwei Längen zu vergleichen.
@@ -1608,6 +1608,11 @@ Gebot (die Zahl des Rangs) oder Ø Tag / Woche / Monat (Was-wäre-wenn aus der A
 Trendpfeil. Die Wahl ist reiner Ansichtszustand (`marketBasis`), gerechnet wird in der
 Analyse. Den Standard ohne Ausrüstung gibt es nur zum Gebot; Zeilen ohne Schnitt (nicht
 gemessen, NPC) werden blass statt mit 0 gezeichnet.
+
+**24 h farmen** ist eine weitere Preisbasis im Umschalter (ein Tag Produktion durchs
+Buch, aus der Analyse), dazu je Zeile ✓/~/✗. **Die Achse hängt an allen Basen,
+nicht an der gewählten** — sonst skaliert sie beim Umschalten mit, und ein Balken, der
+über 24 h schrumpft, bliebe gleich lang (der Rauchtest fand das).
 
 Mit dem zehnten Reiter lief der Kopf bei 960 px in eine zweite Zeile; die
 Reiter rücken dort deshalb auf 3 px Rand zusammen.

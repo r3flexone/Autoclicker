@@ -22,6 +22,7 @@ from typing import NamedTuple
 try:
     from .config import (
         AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GATHERING_GOLD_SHARE, GOLD_ITEM_ID,
+        GUARDIAN_LAMP_COAL_CHANCE, GUARDIAN_MALLET_PLANK_CHANCE,
         GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
         THIN_BID_HOURS, net_player_price, skill_cfg,
@@ -29,6 +30,7 @@ try:
 except ImportError:  # direkter Skriptstart
     from config import (  # type: ignore
         AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GATHERING_GOLD_SHARE, GOLD_ITEM_ID,
+        GUARDIAN_LAMP_COAL_CHANCE, GUARDIAN_MALLET_PLANK_CHANCE,
         GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
         THIN_BID_HOURS, net_player_price, skill_cfg,
@@ -359,6 +361,64 @@ def _empty(costs: float = 0.0, liquidity: float = 0.0, self_sufficient: bool = F
     return Chain(0.0, costs, [], liquidity, self_sufficient, 0.0, costs_known, missing_ones)
 
 
+def attach_plank_drops(recipes: list, chance: float = GUARDIAN_MALLET_PLANK_CHANCE) -> list:
+    """Guardian's mallet: Woodcutting-Rezepte bekommen ihre Planke als Bonus-Drop.
+
+    Welche Planke zu welchem Stamm gehoert, sagen die Planken-Rezepte selbst
+    (Carpentry, Name `*_plank`, genau eine Zutat ausser Gold). Gibt dieselbe Liste
+    zurueck; jedes Woodcutting-Rezept mit Planke traegt danach
+    ``bonus_drops = ((planke, Chance je Aktion),)``. Ohne Chance aendert sich nichts.
+    """
+    if chance <= 0:
+        return recipes
+    plank_of = {}
+    for r in recipes:
+        logs = [c["Item"] for c in r["costs"] if c.get("Item") != GOLD_ITEM_ID]
+        if r["skill"] == "Carpentry" and str(r["name"]).endswith("_plank") and len(logs) == 1:
+            plank_of[logs[0]] = r["item_id"]
+    for r in recipes:
+        if r["skill"] == "Woodcutting" and r["item_id"] in plank_of:
+            r["bonus_drops"] = ((plank_of[r["item_id"]], chance),)
+    return recipes
+
+
+COAL_RECIPE = "coal_ore"
+
+
+def attach_coal_drops(recipes: list, chance: float = GUARDIAN_LAMP_COAL_CHANCE) -> list:
+    """Guardian's lamp: Erze ueber Kohle bekommen Kohle als Bonus-Drop je Aktion.
+
+    "Higher quality ore" ist hier jedes Mining-Rezept `*_ore` mit hoeherem Level als
+    `coal_ore` - Kohle selbst und die Erze darunter nicht. Kommt zu einem
+    vorhandenen Bonus-Drop dazu, statt ihn zu ersetzen.
+    """
+    if chance <= 0:
+        return recipes
+    coal = next((r for r in recipes if r["skill"] == "Mining" and r["name"] == COAL_RECIPE), None)
+    if coal is None:
+        return recipes
+    for r in recipes:
+        if (r["skill"] == "Mining" and str(r["name"]).endswith("_ore") and r is not coal
+                and (r.get("level") or 0) > (coal.get("level") or 0)):
+            r["bonus_drops"] = tuple(r.get("bonus_drops") or ()) + ((coal["item_id"], chance),)
+    return recipes
+
+
+def _bonus_drops(recipe: dict, actions_needed: float, market_map: dict,
+                 item_info_map: dict) -> tuple[float, tuple]:
+    """Was ein Rezept je Aktion zusaetzlich abwirft (`bonus_drops`), verkauft wie
+    jedes Nebenprodukt: ``(Erloes, ((Item, Stueck, NPC-Preis), ...))``. Die
+    Steuergrenze haengt an einer Stunde Drops, wie beim rohen Fisch."""
+    side_yield, side_items = 0.0, ()
+    for drop_id, chance in recipe.get("bonus_drops") or ():
+        amount = actions_needed * chance
+        per_hour = 3_600_000.0 / recipe["base_time_ms"] * chance
+        channel = effective_sell_price(drop_id, market_map, item_info_map, per_hour)
+        side_yield += channel.price * amount
+        side_items += ((drop_id, amount, channel.npc_price),)
+    return side_yield, side_items
+
+
 def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_cooked: dict,
                   item_info_map: dict | None = None, qty_needed: float = 1.0,
                   visited: set | None = None, depth: int = 0, max_depth: int = 15) -> Chain:
@@ -416,10 +476,12 @@ def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_coo
     time_ms = actions_needed * recipe["base_time_ms"]
     steps_list = [(recipe["name"], recipe["skill"], qty_needed, time_ms)]
     gold = gathering_gold(recipe["skill"], item_id, qty_needed, item_info_map)
+    # Guardian's mallet: die Planke, die beim Holzfaellen mit abfaellt.
+    side_yield, side_items = _bonus_drops(recipe, actions_needed, market_map, item_info_map)
 
     return _subchains(recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited, depth, max_depth,
-                        time_ms, steps_list, 0.0, (), gold)
+                        time_ms, steps_list, side_yield, side_items, gold)
 
 
 def _bought(item_id, market_map: dict, item_info_map: dict, qty_needed: float) -> Chain:

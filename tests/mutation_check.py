@@ -239,6 +239,31 @@ CASES = {
         "market_analysis.recipes", "normalize_recipe",
         "storage_factor=1.0 if without_storage else None", "storage_factor=None",
         "test_market_analysis.RecipeTest.test_ohne_lager_faellt_nur_das_lager_weg"),
+    "mallet-plank-drop": (
+        "market_analysis.pricing", "resolve_chain",
+        "side_yield, side_items = _bonus_drops(recipe, actions_needed, market_map, item_info_map)",
+        "side_yield, side_items = 0.0, ()",
+        "test_market_analysis.ChainTest.test_mallet_gibt_je_aktion_eine_planke_dazu"),
+    "lamp-only-above-coal": (
+        "market_analysis.pricing", "attach_coal_drops",
+        'and (r.get("level") or 0) > (coal.get("level") or 0)):', "):",
+        "test_market_analysis.ChainTest.test_lamp_gibt_kohle_bei_erz_ueber_kohle"),
+    "without-tools-no-spoon": (
+        "market_analysis.recipes", "normalize_recipe",
+        "    if without_tools and skill_name in COST_MULTIPLIER_WITHOUT_TOOLS:", "    if False:",
+        "test_market_analysis.RecipeTest.test_ohne_werkzeuge_spart_der_loeffel_nichts"),
+    "day-verdict-tight": (
+        "market_analysis.orderbook", "day_verdict",
+        'else "knapp" if share >= DAY_TEST_TIGHT else "nein"', 'else "nein"',
+        "test_market_analysis.OrderbookTest.test_24h_urteil_nach_dem_rest_vom_stundenwert"),
+    "plank-bargain": (
+        "market_analysis.recipes", "normalize_recipe",
+        '        multiplier *= _upgrade_factor(skill_name, cost.get("Item"))\n', "",
+        "test_market_analysis.RecipeTest.test_plank_bargain_streicht_das_gold_der_carpentry"),
+    "delicate-not-astronomical": (
+        "market_analysis.recipes", "apply_flax_saving",
+        ' or "astronomical" in str(r["name"])', "",
+        "test_market_analysis.RecipeTest.test_delicate_manufacturing_spart_flachs_ausser_astronomical"),
     # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
     # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
     # zaehlt als nicht erkannt.

@@ -2,13 +2,13 @@
 
 try:
     from .config import (
-        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, OUTLIER_PRICE_FACTOR,
-        net_player_price,
+        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, DAY_TEST_OK, DAY_TEST_TIGHT,
+        OUTLIER_PRICE_FACTOR, net_player_price,
     )
 except ImportError:
     from config import (  # type: ignore
-        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, OUTLIER_PRICE_FACTOR,
-        net_player_price,
+        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, DAY_TEST_OK, DAY_TEST_TIGHT,
+        OUTLIER_PRICE_FACTOR, net_player_price,
     )
 
 
@@ -197,6 +197,25 @@ def patience_analysis(depth: dict | None, top_bid: float, units_per_hour: float,
         "per_piece": units_per_hour < 1.0,
         "offers_in_book": sum(amount for _, amount in offers),
     }
+
+
+def day_verdict(gold_day: float | None, gold_now: float | None) -> str | None:
+    """Laesst sich das Item 24 h lang farmen? "ok", "knapp" oder "nein".
+
+    Gemessen am Anteil, der vom Stundenwert uebrig bleibt, wenn man eine ganze
+    Tagesproduktion durchs Buch verkauft (`DAY_TEST_OK`, `DAY_TEST_TIGHT`). Ohne
+    Messung oder bei einem Verlust schon in der ersten Stunde gibt es kein Urteil.
+    """
+    if gold_day is None or gold_now is None or gold_now <= 0:
+        return None
+    share = gold_day / gold_now
+    return "ok" if share >= DAY_TEST_OK else "knapp" if share >= DAY_TEST_TIGHT else "nein"
+
+
+def day_share(depth: dict | None, units_per_day: float) -> float | None:
+    """Wie viel einer Tagesproduktion vom Tageshandel des Items ausmacht (1,0 = alles)."""
+    volume = (depth or {}).get(COMPREHENSIVE_VOLUME_FIELD) or 0
+    return units_per_day / volume if volume > 0 and units_per_day > 0 else None
 
 
 # Tag, Woche, Monat - in dieser Reihenfolge, wie sie das Studio anbietet.

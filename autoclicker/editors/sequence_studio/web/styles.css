@@ -1770,10 +1770,11 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
    gestapelten Balken je Item (drei Stufen). Eigene Farben, denn keine der vorhandenen meint „Gold“: Rosenrot ist der
    Vergleich (ohne Ausruestung; nicht --err, es ist kein Fehler), Blau die Zahl des Rangs, Gold der Trank am Ende
    des blauen Balkens. Die gewaehlte Zeile traegt den Akzent als Rahmen. */
-:root{--mkt-standard:#E05A6D; --mkt-gear:#3B82F6; --mkt-storage:#14B8A6; --mkt-potion:#CA8A04}
+:root{--mkt-standard:#E05A6D; --mkt-gear:#3B82F6; --mkt-storage:#14B8A6; --mkt-tools:#A855F7; --mkt-potion:#CA8A04}
 .mkt-standard{background:var(--mkt-standard)}
 .mkt-gear{background:var(--mkt-gear)}
 .mkt-storage{background:var(--mkt-storage)}
+.mkt-tools{background:var(--mkt-tools)}
 .mkt-potion{background:var(--mkt-potion)}
 /* Kacheln und Diagramm liegen auf DERSELBEN rechten Kante (s. Bericht). */
 .mkt-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;
@@ -1784,11 +1785,12 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-tile-label{font-size:12px;color:var(--muted)}
 .mkt-tile-value{font-size:22px;font-weight:600;color:var(--text)}
 .mkt-tile-sub{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mkt-legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0 10px;font-size:12px;color:var(--muted)}
+.mkt-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 10px;font-size:12px;color:var(--muted)}
+.mkt-day{display:inline-flex;align-items:center}
 .mkt-legend-item{display:inline-flex;align-items:center;gap:5px}
 .mkt-swatch{width:10px;height:10px;border-radius:2px}
 .mkt-chart{--name:minmax(90px,190px);display:grid;gap:2px}
-.mkt-row{display:grid;grid-template-columns:var(--name) 1fr 64px;gap:10px;align-items:center;
+.mkt-row{display:grid;grid-template-columns:var(--name) 1fr 88px;gap:10px;align-items:center;
   width:100%;padding:5px 6px;border:1px solid transparent;border-radius:6px;
   background:transparent;text-align:left;cursor:pointer}
 .mkt-row:hover{background:var(--sub)}
@@ -1803,7 +1805,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-bar{display:flex;height:14px}
 .mkt-fill{height:100%}
 .mkt-bar .mkt-fill:last-child{border-radius:0 2px 2px 0}
-.mkt-axis{display:grid;grid-template-columns:var(--name) 1fr 64px;gap:10px;padding:0 6px;
+.mkt-axis{display:grid;grid-template-columns:var(--name) 1fr 88px;gap:10px;padding:0 6px;
   height:22px;margin-top:2px;border-top:1px solid var(--line)}
 .mkt-ticks{position:relative}
 .mkt-tick{position:absolute;top:4px;transform:translateX(-50%);font-size:11px;color:var(--dim)}
@@ -1813,9 +1815,15 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
    Schnitt (nicht gemessen) bleibt die Spalte leer, die Zeile blass. */
 .mkt-basis{display:flex;align-items:center;gap:8px;margin:4px 0 8px;max-width:420px}
 .mkt-basis .segment{flex:1}
-.mkt-badge{font-size:11px;color:var(--dim);text-align:right;white-space:nowrap}
-.mkt-badge.low{color:var(--mkt-standard)}
-.mkt-badge.high{color:var(--ok)}
+.mkt-badge{display:flex;justify-content:flex-end;gap:8px;font-size:11px;color:var(--dim);
+  white-space:nowrap}
+.mkt-badge .low{color:var(--mkt-standard)}
+.mkt-badge .high{color:var(--ok)}
+/* 24-h-Test: gruen geht, gelb knapp, rot nicht - mit Zeichen, nicht nur Farbe. */
+.mkt-day{min-width:1ch;font-weight:600}
+.mkt-day.ok{color:var(--ok)}
+.mkt-day.tight{color:var(--mkt-potion)}
+.mkt-day.no{color:var(--err)}
 .mkt-row.no-value .mkt-name{opacity:.55}
 .mkt-log{white-space:pre-wrap;word-break:break-word;font-size:11px;color:var(--muted);
   background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;
@@ -1913,6 +1921,8 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
      zweite Zeile, und das „?“ stand allein darunter. */
   .tab{padding:4px 3px;font-size:11.5px}
   .mkt-chart{--name:minmax(70px,130px)}
+  .mkt-legend{gap:2px 9px;font-size:11px}
+  .mkt-legend-item{gap:4px}
   .tab-gap{margin:0 1px}
   .seq-chip{padding-left:0}
   .seq-chip-label{display:none}

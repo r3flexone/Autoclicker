@@ -7032,11 +7032,11 @@ function marketRenderLeft() {
  * was der Trank obendrauf bringt (gold, am Ende des blauen Balkens). Eine
  * Legende fuer alle Zeilen, statt die Bedeutung in jeder Zeile zu wiederholen. */
 const MKT_PARTS = [
-  ["standard", "Standard ohne Ausrüstung", "Dieselbe Kette ohne Ausrüstung, die Zeit spart"],
-  ["gear", "Mit deiner Ausrüstung (Rang)", "Die Zahl des Rangs: durchs Orderbuch gemessen"],
-  ["storage", "davon Lager-Upgrades", "Seed und Material Storage: fest gebaut, also im Rang — "
-    + "der Teil des blauen Werts, den die Lager einbringen"],
-  ["potion", "+ Potion of Trickery (verbraucht)", "Ein Verbrauchsgut — nicht im Rang"],
+  ["standard", "Standard", "Ohne Ausrüstung: dieselbe Kette ohne Ausrüstung, die Zeit spart"],
+  ["gear", "Ausrüstung", "Mit deiner Ausrüstung — die Zahl des Rangs, durchs Orderbuch gemessen"],
+  ["tools", "Werkzeuge", "Guardian-Werkzeuge (Mallet, Lamp, Spoon) — fest ausgerüstet, im Rang"],
+  ["storage", "Lager", "Seed und Material Storage — fest gebaut, im Rang"],
+  ["potion", "Trank", "Potion of Trickery — verbraucht, NICHT im Rang"],
 ];
 
 function mktLegend() {
@@ -7069,8 +7069,11 @@ function mktShort(n) {
 /* Welcher Preis die Balken trägt: das Gebot (was man JETZT bekommt, die Zahl
  * des Rangs) oder einer der gehandelten Schnitte (was eine Stunde dazu
  * brächte — ein Was-wäre-wenn, nicht im Rang). Reiner Ansichtszustand. */
+/* Kurz beschriftet (eine Zeile auch bei 960 px); was „Jetzt“ und „24 h“ heissen,
+ * steht im Hinweis darunter und im ⓘ der Karte. */
 const MKT_BASES = [
-  ["now", "Jetzt (Gebot)", "gear", "bid"],
+  ["now", "Jetzt", "gear", "bid"],
+  ["day24", "24 h", "gold_24h", "bid"],
   ["day", "Ø Tag", "gold_day", "avg_day"],
   ["week", "Ø Woche", "gold_week", "avg_week"],
   ["month", "Ø Monat", "gold_month", "avg_month"],
@@ -7089,33 +7092,54 @@ function mktValue(z) {
 }
 
 function mktBasisSwitch(top) {
-  const any = top.some((z) => z.avg_month !== null && z.avg_month !== undefined);
+  const any = top.some((z) => (z.avg_month !== null && z.avg_month !== undefined)
+                              || (z.gold_24h !== null && z.gold_24h !== undefined));
   if (!any) return null;     // ein Lauf von vor den Schnitten: nichts umzuschalten
   return el("div", {},
     el("div", {class: "mkt-basis"},
       el("span", {class: "hint"}, "Preis:"),
       segment(MKT_BASES.map(([key, label]) => ({value: key, text: label})), marketBasis,
               (key) => { marketBasis = key; marketRenderMiddle(); })),
-    marketBasis === "now" ? null : el("p", {class: "hint mkt-which"},
-      "Was-wäre-wenn: dieselbe Stunde zum " + mktBasis()[1] + " verkauft — zum Schnitt "
-      + "verkauft man nicht sofort, der Rang bleibt beim Gebot. Den Standard gibt es "
-      + "nur zum Gebot; blasse Zeilen haben keinen Schnitt (nicht gemessen oder NPC)."));
+    marketBasis === "now" ? null : el("p", {class: "hint mkt-which",
+      title: marketBasis === "day24"
+        ? "Ein Tag Produktion durchs Orderbuch, der Rest an den NPC, je Stunde gemittelt."
+        : "Dieselbe Stunde zum Schnitt verkauft — zum Schnitt verkauft man nicht sofort. "
+          + "Blasse Zeilen: kein Schnitt (nicht gemessen oder NPC)."},
+      marketBasis === "day24" ? "Ein ganzer Tag durchs Buch — nicht im Rang."
+                              : "Was-wäre-wenn zum " + mktBasis()[1] + " — nicht im Rang."));
 }
 
 /** „−15 % ↗“: wie weit das Gebot vom Monatsschnitt weg ist, und wohin der
  *  Markt läuft (Tag gegen Woche gegen Monat). */
 const MKT_TREND = {steigend: "↗", fallend: "↘", seitwaerts: "→"};
 
+/* Der 24-h-Test als Zeichen: ✓ ein Tag geht, ~ knapp, ✗ nicht (s. DAY_TEST_* in der
+ * Analyse). Ohne Messung kein Zeichen. */
+const MKT_DAY = {ok: ["check", "ok"], knapp: ["warn", "tight"], nein: ["cross", "no"]};
+
+function mktDayMark(z) {
+  const mark = MKT_DAY[z.day_verdict];
+  if (!mark) return el("span", {class: "mkt-day"});
+  const share = z.day_share === null || z.day_share === undefined ? ""
+    : " — ein Tag Produktion sind " + Math.round(z.day_share * 100) + " % des Tageshandels";
+  return el("span", {
+    class: "mkt-day mono " + mark[1],
+    title: "24 h farmen: " + {ok: "geht", knapp: "knapp", nein: "nicht ohne Preisverfall"}[z.day_verdict]
+      + "\n" + mktGold(z.gold_24h) + " Gold/h über den Tag gegen " + mktGold(z.gear)
+      + " in der ersten Stunde" + share}, icon(mark[0], 11));
+}
+
 function mktBadge(z) {
-  if (z.vs_month === null || z.vs_month === undefined) return el("span", {class: "mkt-badge"});
+  const day = mktDayMark(z);
+  if (z.vs_month === null || z.vs_month === undefined) return el("span", {class: "mkt-badge"}, day);
   const pct = Math.round(z.vs_month * 100);
   const text = (pct > 0 ? "+" : pct < 0 ? "−" : "±") + Math.abs(pct) + " % "
     + (MKT_TREND[z.trend] || "");
-  return el("span", {
-    class: "mkt-badge mono" + (pct <= -10 ? " low" : pct >= 10 ? " high" : ""),
+  return el("span", {class: "mkt-badge"}, day, el("span", {
+    class: "mono" + (pct <= -10 ? " low" : pct >= 10 ? " high" : ""),
     title: "Gebot " + repNumber(z.bid) + " g gegen Ø Monat " + repNumber(z.avg_month)
       + " g (Ø Woche " + repNumber(z.avg_week) + ", Ø Tag " + repNumber(z.avg_day) + ")"
-      + "\nTrend: " + (z.trend || "—") + " — Tag gegen Woche gegen Monat"}, text);
+      + "\nTrend: " + (z.trend || "—") + " — Tag gegen Woche gegen Monat"}, text));
 }
 
 function mktRow(z, scale) {
@@ -7129,10 +7153,14 @@ function mktRow(z, scale) {
   // Die Lager stecken IM Wert mit Ausrüstung (sie sind fest gebaut): ihr Stück
   // ist das Ende des blauen Teils, nicht etwas obendrauf wie der Trank.
   const storage = value === null ? 0 : Math.max(0, Math.min(z.storage || 0, gear - plain));
+  // Ebenso die Guardian-Werkzeuge: was ihre Drops einbringen, steckt im Blau.
+  const tools = value === null ? 0
+    : Math.max(0, Math.min(z.tools || 0, gear - plain - storage));
   return el("button", {
     class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
     title: z.item + "\nohne Ausrüstung: " + mktGold(z.standard)
       + "\nmit Ausrüstung (jetzt): " + mktGold(z.gear) + "\ndavon Lager: " + mktPlus(z.storage)
+      + "\ndavon Guardian-Werkzeuge: " + mktPlus(z.tools)
       + "\nTrank: " + mktPlus(z.potion)
       + (z.avg_month ? "\nzum Ø Tag / Woche / Monat: " + mktGold(z.gold_day) + " / "
          + mktGold(z.gold_week) + " / " + mktGold(z.gold_month) : "")
@@ -7146,7 +7174,9 @@ function mktRow(z, scale) {
     el("span", {class: "mkt-bars"},
       el("span", {class: "mkt-bar"},
         el("span", {class: "mkt-fill mkt-standard", style: "width:" + width(plain)}),
-        el("span", {class: "mkt-fill mkt-gear", style: "width:" + width(gear - plain - storage)}),
+        el("span", {class: "mkt-fill mkt-gear",
+                    style: "width:" + width(gear - plain - storage - tools)}),
+        el("span", {class: "mkt-fill mkt-tools", style: "width:" + width(tools)}),
         el("span", {class: "mkt-fill mkt-storage", style: "width:" + width(storage)}),
         el("span", {class: "mkt-fill mkt-potion",
                     style: "width:" + width(value === null ? 0 : z.potion)}))),
@@ -7154,8 +7184,10 @@ function mktRow(z, scale) {
 }
 
 function mktChart(top) {
-  const highest = top.reduce((m, z) => Math.max(m, (mktValue(z) || 0) + (z.potion || 0),
-                                                z.standard || 0), 0) || 1;
+  // Die Achse hängt an ALLEN Preisbasen, nicht an der gewählten: sonst skaliert sie
+  // beim Umschalten mit, und ein Balken, der über 24 h schrumpft, bliebe gleich lang.
+  const highest = top.reduce((m, z) => Math.max(m, z.standard || 0,
+    ...MKT_BASES.map((b) => (z[b[2]] || 0) + (z.potion || 0))), 0) || 1;
   const step = mktStep(highest);
   const ticks = Math.ceil(highest / step);
   const scale = ticks * step;
@@ -7217,9 +7249,7 @@ function marketRenderRight() {
       "Wie sich ein Item über die gespeicherten Läufe entwickelt hat, jüngster "
       + "oben. Ältere Läufe kennen den Standard und den Trank noch nicht; dort "
       + "steht „—“. Ein Sprung kann auch eine geänderte Rechnung sein, nicht nur "
-      + "der Markt.", "market-history"),
-    el("p", {class: "hint"}, "Ein Item, alle gespeicherten Läufe: eine Zeile je Lauf. "
-      + "Wählen hier oder per Klick auf eine Zeile in der Mitte."));
+      + "der Markt.", "market-history"));
   const items = M.items || [];
   if (items.length) {
     const select = el("select", {onchange: (e) => renderMarket({item: e.target.value})},
@@ -7242,8 +7272,8 @@ function marketRenderRight() {
   const card = el("div", {class: "share-card"});
   for (const z of series) {
     card.appendChild(repRank(repBegin(z.date), mktGold(z.gear), (z.gear || 0) / highest,
-      "Platz " + z.place + " · ohne Ausrüstung " + mktGold(z.standard)
-      + " · Lager " + mktPlus(z.storage) + " · Trank " + mktPlus(z.potion)));
+      // Kurz: Platz und Standard. Die Boni stehen im Diagramm des gewählten Laufs.
+      "Platz " + z.place + " · Standard " + mktGold(z.standard)));
   }
   bodyEl.appendChild(card);
   target.appendChild(bodyEl);

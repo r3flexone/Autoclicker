@@ -34,7 +34,8 @@ def setup(with_file=True):
         top = [_row(now, 1, "cooked_anglerfish", 288872, 112660, 8502),
                # Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g, steigend.
                dict(_row(now, 2, "oak", 239043, 93227, 11053),
-                    storage=17759,
+                    storage=17759, tools=20201,
+                    gold_24h=180000, day_share=2.4, day_verdict="knapp",
                     bid=72, avg_day=99, avg_week=96, avg_month=85, vs_month=-0.1529,
                     trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178),
                _row(now, 3, "titanium_platebody", 190390, 76809, 6258, "NPC-Vendor")]
@@ -64,8 +65,12 @@ def run():
         expect(f.count(".mkt-row .mkt-bar") == 3,
                f"ein Balken je Zeile erwartet, da: {f.count('.mkt-row .mkt-bar')}")
         expect(f.count(".mkt-bar .mkt-standard") == 3 and f.count(".mkt-bar .mkt-gear") == 3
-               and f.count(".mkt-bar .mkt-storage") == 3 and f.count(".mkt-bar .mkt-potion") == 3,
-               "nicht jeder Balken traegt alle vier Stufen")
+               and f.count(".mkt-bar .mkt-storage") == 3 and f.count(".mkt-bar .mkt-tools") == 3
+               and f.count(".mkt-bar .mkt-potion") == 3,
+               "nicht jeder Balken traegt alle fuenf Stufen")
+        tools = f.page.eval_on_selector_all(
+            ".mkt-bar .mkt-tools", "els => els.map(e => e.getBoundingClientRect().width)")
+        expect(tools[1] > 0 and tools[0] == 0, f"nur oak hat einen Werkzeug-Bonus: {tools!r}")
         # Das Lager-Stueck hat nur oak (17.759) - und es steckt IM blauen Wert.
         storage = f.page.eval_on_selector_all(
             ".mkt-bar .mkt-storage", "els => els.map(e => e.getBoundingClientRect().width)")
@@ -110,7 +115,20 @@ def run():
         expect(f.count(".mkt-row.no-value") == 2,
                f"zwei Zeilen ohne Schnitt erwartet, da: {f.count('.mkt-row.no-value')}")
         f.image("markt_monat")
-        f.click_text("#mkt-middle .segment button", "Jetzt (Gebot)")
+        f.click_text("#mkt-middle .segment button", "24 h")
+        day = f.page.eval_on_selector(bar, length)
+        expect(day < before * 0.9, f"ueber 24 h muss oak kuerzer sein: {before} -> {day}")
+        expect("Ein ganzer Tag durchs Buch" in f.text("#mkt-middle"), "der Hinweis zum 24-h-Test fehlt")
+        f.image("markt_24h")
+        f.click_text("#mkt-middle .segment button", "Jetzt")
+        # Die Marke: oak ist "knapp" (~), die anderen ohne Messung ohne Zeichen.
+        expect(f.count(".mkt-day.tight") == 1
+               and f.count(".mkt-row:nth-of-type(2) .mkt-day.tight .icon-warn") == 1,
+               "die 24-h-Marke von oak fehlt")
+        # **Die Legende passt in eine Zeile** - ein Wort je Eintrag, der Rest im Tooltip.
+        rows = f.page.eval_on_selector(
+            ".mkt-legend", "e => new Set([...e.children].map(c => c.offsetTop)).size")
+        expect(rows == 1, f"die Legende bricht um: {rows} Zeilen")
         expect(f.count(".mkt-row.no-value") == 0, "zurueck beim Gebot ist keine Zeile blass")
 
         # **Ein Klick auf eine Zeile tauscht den Verlauf aus** — oak stand in

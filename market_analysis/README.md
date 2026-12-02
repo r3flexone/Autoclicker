@@ -287,7 +287,9 @@ wäre kürzer und liesse sich für den eigenen Account nicht mehr richtig einste
 
 | Upgrade | Schalter | spart | wirkt auf |
 |---|---|---|---|
-| Potion of Trickery | `POTION_OF_TRICKERY_ACTIVE` | 25 % (vorher 50 %) | Saatgut beim Farming |
+| Farming trickery (Konto-Upgrade) | `FARMING_TRICKERY_ACTIVE` | 50 % | Saatgut beim Farming – stand bis 02.12.2026 als „Potion of Trickery 25 %“ falsch da |
+| Plank bargain | `PLANK_BARGAIN_SAVE` | 100 % | Gold in allen Carpentry-Rezepten |
+| Delicate manufacturing | `DELICATE_MANUFACTURING_SAVE` | 20 % | Flachs in Stoff-Rezepten (Crafting), ausser Astronomical |
 | Potion of Trickery | `TRICKERY_GOLD_IN_GOLD_H` (aus) | 25 % Chance | Verkaufspreis (Grundwert) obendrauf beim Sammeln – immer als `Trank-Bonus/h` sichtbar |
 | Seed Storage | `SEED_STORAGE_ACTIVE` | 10 % | Saatgut beim Farming |
 | Material Storage (intern Ore Storage) | `ORE_STORAGE_ACTIVE` | 10 % | Erz-Zeilen der `*_bar`-Rezepte **und** die Stämme beim Planken-Schneiden (Carpentry-Block `planks`); Gold, Barren und Planken nie |
@@ -300,8 +302,10 @@ steckt im Gold/h und damit im Rang – anders als der Trank sind die Lager fest 
 Selbst gefarmt heisst er weniger Sammelzeit je Stück (titanium_bar: 51,8 statt 56,1 s).
 
 **Seit dem 02.12.2026 sind Seed und Material Storage eingeschaltet** – alle
-Lager-Upgrades sind gebaut. Was die Upgrades von Food-, Ammunition- und Potion-Lager
-bewirken, ist nicht erfasst: die Spiel-API nennt nur ihre Namen, nicht ihre Wirkung.
+Lager-Upgrades sind gebaut. Die übrigen Lager sind geprüft (Spieltexte, 02.12.2026) und
+ändern kein Gold/h: Food (Essen heilt 10 % mehr), Ammunition (+5 % Bogenschaden) und Key
+(10 % Schlüssel behalten) wirken nur im Kampf, Potion (Tränke halten 10 % länger) trifft
+keine Rezept-Kosten. „Seed Storage“ heisst im Spiel **Farming storage**.
 
 **Kombiniert wird multiplikativ** (`saving_factor`): zwei Upgrades, die je 10 % sparen,
 sparen zusammen 19 %, nicht 20 % – jedes greift auf das, was nach dem vorigen noch
@@ -556,6 +560,14 @@ was dieselbe Stunde zum jeweiligen Schnitt brächte (`gold_day` …, `gold_at_av
 Ein **Was-wäre-wenn**, nicht im Rang – zum Schnitt verkauft man nicht sofort; im Blatt
 „Begründung" stehen dieselben Werte als Spalten `Ø …` und `Gold/h zum Ø …`.
 
+**Der 24-h-Test** (`gold_24h`, `day_share`, `day_verdict`; im Blatt „Begründung" die Spalten
+„Gold/h über 24 h", „24 h vom Tageshandel", „24 h machbar"): eine ganze Tagesproduktion
+wird durchs Orderbuch verkauft, der Rest an den NPC, und je Stunde gemittelt. Bleiben
+davon ≥ 90 % des Stundenwerts, heisst das „ok", ab 70 % „knapp", darunter „nein"
+(`DAY_TEST_*`). Anlass war chestnut am 02.12.2026: eine Stunde ging zu 152 g weg, nach
+~8 h war der eine Käufer bedient (238.111 statt 322.155 Gold/h über den Tag). Der Rang
+bleibt bei einer Stunde.
+
 Der Reiter **„Markt"** des Sequenz-Studios zeigt sie grafisch (Kacheln, Balken je Item,
 Verlauf eines Items) und startet die Analyse auf Knopfdruck als eigenen Prozess
 (`python -m market_analysis.analysis`, Ausgabe in `output/analyse.log`). Importiert wird
@@ -591,10 +603,23 @@ Differenz steht in den `_Worst`-Spalten. Bei `titanium_bar` sind das 41 % Unters
 > Auflösen: 100 Bars schmelzen und den Verbrauch notieren. Bei titanium_bar wären es
 > 210 Erz + **630** Kohle (best) gegen 210 Erz + **900** Kohle (worst).
 
-**Planken bei Oak.** Das Detailfenster zeigt ~162 Planken je Stunde zusätzlich
-(02.12.2026). Woher, ist offen; die Analyse rechnet sie nicht mit.
+**Guardian's trowel.** Sie zeigt ein „+5 %“ bei Farming; was die 5 % sind, ist nicht
+belegt, eingerechnet ist sie nicht. **Welche Erze für die Lamp „höherwertig“ sind**, ist nur
+für Titan belegt – gerechnet wird mit allen Erzen über dem Mining-Level von Kohle.
 
 ## Geklärte Abweichungen zum Spiel
+
+**Planken beim Holzfällen sind Guardian's mallet** („10% chance to receive planks on top
+of logs“). Je **Aktion**, nicht je Stamm: oak zeigte ~162 Planken bei 1.619 Aktionen/h,
+die Analyse rechnet 161,9 – die doppelte Ausbeute des Lumberjacks verdoppelt sie nicht.
+Verkauft wird die Planke desselben Holzes als Nebenprodukt, auch durchs Orderbuch
+(`attach_plank_drops`, `GUARDIAN_MALLET_PLANK_CHANCE`). Guardian's brewing spoon spart
+10 % der Brau-Zutaten (`GUARDIAN_SPOON_INGREDIENT_SAVE`); der chisel gibt nur XP.
+Guardian's lamp gibt je Aktion 20 % Chance auf Kohle beim Erz über Kohle (titanium_ore:
++55,5 Kohle bei 278 Aktionen, `attach_coal_drops`). Was die Werkzeuge zusammen einbringen,
+steht als `Werkzeug-Bonus/h` (JSON `tools`) da – wie beim Lager-Bonus aus einer zweiten
+Rechnung ohne sie (`without_tools`: keine Drops, kein Spoon). Fest ausgerüstet, also im
+Rang; im Markt-Reiter ein violettes Stück im blauen Balken.
 
 **+4 % XP sind Resin, nicht der Normalfall.** Die Detailfenster zeigten am 02.12.2026
 auf jedem Skill ein +4 % mit skillspezifischem Symbol – das war auch die alte Lücke bei
@@ -747,7 +772,7 @@ Neues Werkzeug für einen Skill:
 
 Skill komplett ignorieren: `excluded=True`. Andere Smelting-Magic-Stufe:
 `SMELTING_MAGIC_SAVE`. Material-Ersparnisse ein- und ausschalten:
-`POTION_OF_TRICKERY_ACTIVE`, `SEED_STORAGE_ACTIVE`, `ORE_STORAGE_ACTIVE`.
+`FARMING_TRICKERY_ACTIVE`, `SEED_STORAGE_ACTIVE`, `ORE_STORAGE_ACTIVE`.
 Langzeit-Durchschnitte in den Rohdaten: `SHOW_LONGTERM_AVERAGES = True` – kostet einen
 Request pro Item, also Minuten.
 

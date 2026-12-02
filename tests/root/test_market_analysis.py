@@ -112,7 +112,7 @@ class RecipeTest(unittest.TestCase):
                                          {"Item": GOLD_ITEM_ID, "Amount": 70}]}
         cut = normalize_recipe("Carpentry", raw, block_id="planks")
         self.assertAlmostEqual(cut["costs"][0]["Amount"], cfg.ORE_STORAGE_COST_MULTIPLIER)
-        self.assertEqual(cut["costs"][1]["Amount"], 70)
+        self.assertEqual(cut["costs"][1]["Amount"], 70 * (1 - cfg.PLANK_BARGAIN_SAVE))   # Gold: Plank bargain
         self.assertLess(cfg.ORE_STORAGE_COST_MULTIPLIER, 1.0)      # das Lager ist an
         other = normalize_recipe("Carpentry", dict(raw, Name="storage_x"), block_id="storages")
         self.assertEqual(other["costs"][0]["Amount"], 1)
@@ -137,6 +137,49 @@ class RecipeTest(unittest.TestCase):
         self.assertAlmostEqual(normalize_recipe("Farming", seed, without_storage=True)["costs"][0]["Amount"],
                                cfg.COST_MULTIPLIER_WITHOUT_STORAGE["Farming"])
 
+    def test_plank_bargain_streicht_das_gold_der_carpentry(self):
+        """Spieltext: "Reduces the gold cost in all Carpentry tasks by 100%" - in
+        allen Carpentry-Rezepten, nicht nur den Planken; andere Skills zahlen weiter."""
+        raw = {"Name": "x", "BaseTime": 4000, "ItemReward": 9, "ItemAmount": 1, "ExpReward": 0,
+               "Costs": [{"Item": GOLD_ITEM_ID, "Amount": 100}]}
+        self.assertEqual(normalize_recipe("Carpentry", raw, block_id="storages")["costs"][0]["Amount"],
+                         100 * (1 - cfg.PLANK_BARGAIN_SAVE))
+        self.assertEqual(cfg.PLANK_BARGAIN_SAVE, 1.0)
+        self.assertEqual(normalize_recipe("Crafting", raw)["costs"][0]["Amount"], 100)
+
+    def test_delicate_manufacturing_spart_flachs_ausser_astronomical(self):
+        from market_analysis.recipes import apply_flax_saving
+        info = {1: {"name": "cursed_flax"}, 2: {"name": "astronomical_flax"}, 3: {"name": "thread"}}
+        def fabric(name, item):
+            return normalize_recipe("Crafting", {"Name": name, "BaseTime": 4000, "ItemReward": 9,
+                                                 "ItemAmount": 1, "ExpReward": 0,
+                                                 "Costs": [{"Item": item, "Amount": 15},
+                                                           {"Item": 3, "Amount": 2}]})
+        cursed, astro = fabric("cursed_robe", 1), fabric("astronomical_robe", 2)
+        apply_flax_saving([cursed, astro], info, save=0.20)
+        self.assertAlmostEqual(cursed["costs"][0]["Amount"], 12)
+        self.assertEqual(cursed["costs"][1]["Amount"], 2)         # kein Flachs
+        self.assertEqual(astro["costs"][0]["Amount"], 15)         # Astronomical: nein
+
+    def test_brewing_spoon_spart_zutaten(self):
+        """Guardian's brewing spoon: "Use 10% less ingredients when making potions"."""
+        potion = {"Name": "potion_x", "BaseTime": 5000, "ItemReward": 9, "ItemAmount": 1,
+                  "ExpReward": 0, "Costs": [{"Item": 1, "Amount": 4}]}
+        self.assertAlmostEqual(normalize_recipe("Brewing", potion)["costs"][0]["Amount"],
+                               4 * (1 - cfg.GUARDIAN_SPOON_INGREDIENT_SAVE))
+        self.assertGreater(cfg.GUARDIAN_SPOON_INGREDIENT_SAVE, 0)
+
+    def test_ohne_werkzeuge_spart_der_loeffel_nichts(self):
+        """Fuer den Werkzeug-Bonus wird jede Kette ohne Guardian-Werkzeuge gerechnet:
+        der Spoon spart dort nichts (seine Drops-Geschwister fehlen ganz)."""
+        potion = {"Name": "potion_x", "BaseTime": 5000, "ItemReward": 9, "ItemAmount": 1,
+                  "ExpReward": 0, "Costs": [{"Item": 1, "Amount": 4}]}
+        self.assertEqual(normalize_recipe("Brewing", potion, without_tools=True)["costs"][0]["Amount"], 4)
+        bar = {"Name": "x_bar", "BaseTime": 5000, "ItemReward": 9, "ItemAmount": 1,
+               "ExpReward": 0, "Costs": [{"Item": 1, "Amount": 3}]}
+        self.assertEqual(normalize_recipe("Smithing", bar, without_tools=True)["costs"],
+                         normalize_recipe("Smithing", bar)["costs"])     # Lager bleiben
+
     def test_brewing_hat_werkzeug(self):
         """Brewing-Ausrüstung: mit Werkzeug, nicht mehr konservativ ohne."""
         self.assertTrue(skill_cfg("Brewing").has_tool)
@@ -153,16 +196,17 @@ class SavingsTest(unittest.TestCase):
         self.assertAlmostEqual(saving_factor((False, 0.25), (True, 0.10)), 0.90)
         self.assertAlmostEqual(saving_factor((False, 0.25), (False, 0.10)), 1.0)
 
-    def test_potion_of_trickery_ist_25_prozent(self):
-        """Update 18.08.2026: 25%, vorher waren 50% fest verdrahtet."""
-        self.assertAlmostEqual(cfg.POTION_OF_TRICKERY_SAVE, 0.25)
-        only_trickery = saving_factor((True, cfg.POTION_OF_TRICKERY_SAVE))
-        self.assertAlmostEqual(only_trickery, 0.75)
+    def test_farming_trickery_ist_50_prozent(self):
+        """Spieltext 02.12.2026: "Provides a 50% chance to save your seeds". Hier
+        stand 25 % unter dem Namen des Tranks - der gibt aber Gold, keine Samen."""
+        self.assertAlmostEqual(cfg.FARMING_TRICKERY_SAVE, 0.50)
+        only_trickery = saving_factor((True, cfg.FARMING_TRICKERY_SAVE))
+        self.assertAlmostEqual(only_trickery, 0.50)
 
     def test_seed_storage_kombiniert_mit_trickery(self):
-        with_both = saving_factor((True, cfg.POTION_OF_TRICKERY_SAVE),
+        with_both = saving_factor((True, cfg.FARMING_TRICKERY_SAVE),
                                  (True, cfg.SEED_STORAGE_SAVE))
-        self.assertAlmostEqual(with_both, 0.675)
+        self.assertAlmostEqual(with_both, 0.45)
         # Und der Schalter greift wirklich am Skill.
         self.assertAlmostEqual(skill_cfg("Farming").cost_multiplier,
                                cfg.FARMING_COST_MULTIPLIER)
@@ -453,11 +497,13 @@ class ChainTest(unittest.TestCase):
         self.assertGreater(k.costs, 0.0)
 
     def test_gold_kostet_bricht_aber_die_autarkie_nicht(self):
-        recipes = {300: _recipe("plank", "Carpentry", 300, 6000,
+        # Ein Rezept, das Gold kostet, ausserhalb der Carpentry: dort spart Plank
+        # bargain das Gold seit dem 02.12.2026 ganz (s. RecipeTest).
+        recipes = {300: _recipe("ring", "Crafting", 300, 6000,
                                 costs=[{"Item": GOLD_ITEM_ID, "Amount": 250}])}
         k = pricing.resolve_chain(300, MARKET, recipes, {}, INFO)
         self.assertTrue(k.self_sufficient)
-        self.assertAlmostEqual(k.costs, 250 / (1 * 1.05))     # je Stück Ausbeute
+        self.assertAlmostEqual(k.costs, 250 / recipes[300]["item_amount"])   # je Stück Ausbeute
         self.assertEqual(k.liquidity, 0.0)       # Gold hat keinen Markt, der knapp wird
 
     def test_sammeln_bringt_gold_zum_grundwert(self):
@@ -483,6 +529,37 @@ class ChainTest(unittest.TestCase):
         k = pricing.resolve_chain(201, MARKET, self.recipes, self.fish_to_cooked, INFO)
         caught = 1 / cfg.AUTO_COOK_CHANCE            # Fische je gekochtem Stueck
         self.assertAlmostEqual(k.gathering_gold, caught * 30 * cfg.GATHERING_GOLD_SHARE)
+
+    def test_mallet_gibt_je_aktion_eine_planke_dazu(self):
+        """Guardian's mallet: 10 % Chance je AKTION auf die Planke desselben Holzes.
+        Ingame bei oak: 1.619 Aktionen/h, ~162 Planken - die doppelte Ausbeute des
+        Lumberjacks verdoppelt die Planken nicht."""
+        log = _recipe("yew_log", "Woodcutting", 100, 8000)
+        plank = _recipe("yew_plank", "Carpentry", 400, 6000,
+                        costs=[{"Item": 100, "Amount": 1}, {"Item": GOLD_ITEM_ID, "Amount": 125}])
+        other = _recipe("ignis_heartwood", "Carpentry", 500, 6000, costs=[{"Item": 100, "Amount": 3}])
+        pricing.attach_plank_drops([log, plank, other], chance=0.10)
+        self.assertEqual(log["bonus_drops"], ((400, 0.10),))
+        self.assertNotIn("bonus_drops", plank)
+        k = pricing.resolve_chain(100, MARKET, {100: log, 400: plank}, {}, INFO)
+        actions = 1 / log["item_amount"]                   # Aktionen je Stamm
+        sold = pricing.effective_sell_price(400, MARKET, INFO,
+                                            3_600_000 / log["base_time_ms"] * 0.10).price
+        self.assertAlmostEqual(k.side_yield, actions * 0.10 * sold)
+        self.assertEqual([(i, round(q, 6)) for i, q, _ in k.side_items], [(400, round(actions * 0.10, 6))])
+
+    def test_lamp_gibt_kohle_bei_erz_ueber_kohle(self):
+        """Guardian's lamp: titanium_ore zeigte ingame +55,5 Kohle bei 278 Aktionen/h
+        (20 % je Aktion). Erze unter Kohle und Kohle selbst bekommen nichts."""
+        def ore(name, item_id, level):
+            r = _recipe(name, "Mining", item_id, 12000)
+            r["level"] = level
+            return r
+        coal, iron, titan = ore("coal_ore", 31, 30), ore("iron_ore", 30, 15), ore("titanium_ore", 42, 85)
+        pricing.attach_coal_drops([coal, iron, titan], chance=0.20)
+        self.assertEqual(titan["bonus_drops"], ((31, 0.20),))
+        self.assertNotIn("bonus_drops", coal)
+        self.assertNotIn("bonus_drops", iron)
 
     def test_unbekannter_zutatenpreis_wird_gemeldet_nicht_genullt(self):
         recipes = {300: _recipe("ring", "Crafting", 300, 5000,
@@ -641,6 +718,16 @@ class OrderbookTest(unittest.TestCase):
         self.assertEqual(gold_at_averages({}, 3400, 0)["Avg1D"], (None, None))
         slow = gold_at_averages({COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 99}, 0.5, 0)["Avg1D"][1]
         self.assertAlmostEqual(slow, 0.5 * 99)       # 99 g < 100 g: steuerfrei
+
+    def test_24h_urteil_nach_dem_rest_vom_stundenwert(self):
+        from market_analysis.orderbook import day_share, day_verdict
+        self.assertEqual(day_verdict(95, 100), "ok")
+        self.assertEqual(day_verdict(80, 100), "knapp")
+        self.assertEqual(day_verdict(60, 100), "nein")
+        self.assertIsNone(day_verdict(50, -10))          # schon die erste Stunde Verlust
+        self.assertIsNone(day_verdict(None, 100))
+        self.assertAlmostEqual(day_share({cfg.COMPREHENSIVE_VOLUME_FIELD: 1000}, 2400), 2.4)
+        self.assertIsNone(day_share({}, 2400))
 
     def test_langsame_kette_misst_ohne_das_beste_gebot(self):
         """otherworldly_shield, 130 h je Stueck: ein Gebot zu 600 Mio., das naechste
@@ -840,7 +927,7 @@ class HistoryTest(unittest.TestCase):
         for name in cfg.CONFIG_HASH_KEYS:
             setattr(other, name, getattr(cfg, name, None))
         before = history.config_hash(other)
-        other.POTION_OF_TRICKERY_SAVE = 0.5
+        other.FARMING_TRICKERY_SAVE = 0.25
         self.assertNotEqual(before, history.config_hash(other))
 
     def test_orderbuch_nur_fuer_die_wichtigsten_kandidaten(self):
@@ -962,11 +1049,13 @@ class HistoryTest(unittest.TestCase):
         Historie Beiwerk ist. Alte Zeilen bleiben leer, neue tragen die Werte."""
         path = os.path.join(tempfile.mkdtemp(), "alt.sqlite")
         old_schema = history.SCHEMA.replace(
-            ",\n    trank_h     REAL,\n    gold_h_standard REAL,\n    lager_h     REAL", "")
+            ",\n    trank_h     REAL,\n    gold_h_standard REAL,\n    lager_h     REAL,"
+            "\n    werkzeug_h  REAL", "")
         old_schema = old_schema.replace(
-            "    trank_h   REAL,\n    gold_h_standard REAL,\n    lager_h   REAL,\n", "")
-        self.assertNotIn("trank_h", old_schema)
-        self.assertNotIn("lager_h", old_schema)
+            "    trank_h   REAL,\n    gold_h_standard REAL,\n    lager_h   REAL,\n"
+            "    werkzeug_h REAL,\n", "")
+        for added in ("trank_h", "lager_h", "werkzeug_h"):
+            self.assertNotIn(added, old_schema)
         import sqlite3
         raw = sqlite3.connect(path)
         raw.executescript(old_schema)
@@ -975,7 +1064,8 @@ class HistoryTest(unittest.TestCase):
         try:
             for table in ("items", "daily"):
                 columns = {z[1] for z in conn.execute(f"PRAGMA table_info({table})")}
-                self.assertLessEqual({"trank_h", "gold_h_standard", "lager_h"}, columns, table)
+                self.assertLessEqual({"trank_h", "gold_h_standard", "lager_h", "werkzeug_h"},
+                                     columns, table)
             with history.run_ctx(conn) as run_id:
                 history.write_items(conn, run_id, [self._row(trank_h=11053, gold_h_standard=93227)])
             stored = conn.execute("SELECT trank_h, gold_h_standard FROM items").fetchone()
@@ -1671,12 +1761,46 @@ class MeasurementRankingTest(unittest.TestCase):
         rec = _analysis.build_recommendation_df(df).set_index("Item")
         self.assertEqual(rec.loc["x_bar", "Lager-Bonus/h"], round(row[_analysis.STORAGE_COLUMN]))
 
+    def test_werkzeug_bonus_ist_mit_gegen_ohne_werkzeuge(self):
+        """Holzfaellen mit Mallet wirft Planken ab; ohne Werkzeuge nicht - die
+        Differenz steht als Werkzeug-Bonus da und in der Empfehlung."""
+        def chains(drops):
+            log = _recipe("yew_log", "Woodcutting", 100, 8000)
+            plank = _recipe("yew_plank", "Carpentry", 201, 6000, costs=[{"Item": 100, "Amount": 1}])
+            if drops:
+                pricing.attach_plank_drops([log, plank], chance=0.10)
+            return _analysis.build_chain_df({100: log, 201: plank}, MARKET, INFO, {})
+        df = _analysis.add_tools_bonus(chains(True), chains(False)).set_index("Item")
+        bonus = df.loc["yew_log", _analysis.TOOLS_COLUMN]
+        self.assertGreater(bonus, 0)
+        self.assertAlmostEqual(bonus, df.loc["yew_log", "Nebenertrag/h"])
+        rec = _analysis.build_recommendation_df(df.reset_index()).set_index("Item")
+        self.assertEqual(rec.loc["yew_log", "Werkzeug-Bonus/h"], round(bonus))
+
     def test_empfehlung_zeigt_den_trank_bonus(self):
         recipes = {100: _recipe("yew_log", "Woodcutting", 100, 8000)}
         df_chain = _analysis.build_chain_df(recipes, MARKET, INFO, {})
         rec = _analysis.build_recommendation_df(df_chain).iloc[0]
         self.assertEqual(rec["Trank-Bonus/h"], round(df_chain.loc[0, "Trank-Bonus/h"]))
         self.assertEqual(rec["Gold/h"], round(df_chain.loc[0, "Revenue/h"]))
+
+    def test_24h_test_verkauft_einen_ganzen_tag_durchs_buch(self):
+        """chestnut am 02.12.2026: ein Kaeufer zu 152 g fuer gut 8 Stunden Produktion,
+        darunter 90 g. Eine Stunde geht ganz zu 152 g weg, ein Tag nicht."""
+        df_rec = self._recommendation([(1, "chestnut", "Woodcutting", 15048, "Spieler", 1.0,
+                                        100.0, 150.48, 152, 1.0, None)])
+        df_chain = self._chain_frame({"Item": ["chestnut"], "ItemID": [1], "Stück/h": [100.0],
+                                      "RawMaterialCost/h": [0.0], "Nebenertrag/h": [0.0]})
+        book = {"highestBuyPricesWithVolume": [{"key": 152, "value": 800},
+                                               {"key": 90, "value": 100_000}],
+                cfg.COMPREHENSIVE_VOLUME_FIELD: 1200}
+        row = self._measure(df_rec, df_chain, lambda item_id: book).loc[0]
+        now = 100 * 152 * 0.99
+        day = (800 * 152 + 1600 * 90) * 0.99 / 24
+        self.assertEqual(row["Gold/h realistisch"], round(now))
+        self.assertEqual(row["Gold/h über 24 h"], round(day))
+        self.assertEqual(row["24 h machbar"], "knapp")              # 73 % vom Stundenwert
+        self.assertAlmostEqual(row["24 h vom Tageshandel"], 2400 / 1200)
 
     def test_roher_fisch_ohne_gekochte_zeile_traegt_die_xp_seines_anteils(self):
         """Steht der rohe Fisch allein (der gekochte ist unverkaeuflich), kommt nur
