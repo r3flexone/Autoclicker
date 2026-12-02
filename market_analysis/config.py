@@ -454,6 +454,13 @@ HISTORY_ORDERBOOK_DAYS = 30
 HISTORY_DAILY_DAYS = 365
 HISTORY_RUN_LIMIT = 100
 
+# Blaetter "Zusammenfassung" und "Verlauf": die besten N selbst farmbaren Items je
+# Lauf (Standard ohne Ausruestung, mit Ausruestung, mit Trank), und der Verlauf ueber
+# die letzten Laeufe aus der Historie. Was dort steht, wird nicht neu gerechnet -
+# es ist, was der Lauf damals gemessen hat.
+SUMMARY_TOP_N = 15
+SUMMARY_HISTORY_RUNS = 30
+
 # Diese Werte gehen in den Config-Hash jedes Laufs. Aendert sich einer, sind zwei
 # Laeufe nicht mehr vergleichbar - und man sieht in der Historie, WARUM ein Item
 # ploetzlich anders dasteht, statt es dem Markt anzulasten.

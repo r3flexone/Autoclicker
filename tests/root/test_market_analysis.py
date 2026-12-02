@@ -89,6 +89,19 @@ class RecipeTest(unittest.TestCase):
         self.assertAlmostEqual(worst["costs"][0]["Amount"], expected_best)
         self.assertAlmostEqual(worst["costs"][1]["Amount"], expected_worst_side)
 
+    def test_standard_ohne_ausruestung_behaelt_clan_und_beute(self):
+        """Der Standard laesst nur die Zeit-Ausruestung weg: oak 6 s Grundzeit ist mit
+        Ausruestung 2,22 s und ohne 6 s x 0,95 (Clan) - Ausbeute und XP bleiben."""
+        raw = {"Name": "oak", "BaseTime": 6000, "ItemReward": 1, "ItemAmount": 1,
+               "ExpReward": 17.5, "Costs": []}
+        full = normalize_recipe("Woodcutting", raw)
+        plain = normalize_recipe("Woodcutting", raw, without_equipment=True)
+        self.assertAlmostEqual(full["base_time_ms"], 6000 * 0.95 * (1 - skill_cfg("Woodcutting")
+                                                                   .equipment_speed_boost))
+        self.assertAlmostEqual(plain["base_time_ms"], 6000 * (1 - cfg.CLAN_GATHERERS_SPEED_BOOST))
+        self.assertEqual(plain["item_amount"], full["item_amount"])
+        self.assertEqual(plain["xp"], full["xp"])
+
     def test_brewing_hat_werkzeug(self):
         """Brewing-Ausrüstung: mit Werkzeug, nicht mehr konservativ ohne."""
         self.assertTrue(skill_cfg("Brewing").has_tool)
@@ -892,6 +905,57 @@ class HistoryTest(unittest.TestCase):
         self.assertIsNone(entries[1]["avg"])
         self.assertIsNone(entries[1]["warnungen"])
 
+    def test_alte_datenbank_bekommt_die_neuen_spalten(self):
+        """Eine Historie von vor Trank und Standard: `CREATE TABLE IF NOT EXISTS` legt
+        die Spalten nicht an, und jeder INSERT schlug fehl - still, weil die
+        Historie Beiwerk ist. Alte Zeilen bleiben leer, neue tragen die Werte."""
+        path = os.path.join(tempfile.mkdtemp(), "alt.sqlite")
+        old_schema = history.SCHEMA.replace(",\n    trank_h     REAL,\n    gold_h_standard REAL", "")
+        old_schema = old_schema.replace("    trank_h   REAL,\n    gold_h_standard REAL,\n", "")
+        self.assertNotIn("trank_h", old_schema)
+        import sqlite3
+        raw = sqlite3.connect(path)
+        raw.executescript(old_schema)
+        raw.close()
+        conn = history.open_db(path)
+        try:
+            for table in ("items", "daily"):
+                columns = {z[1] for z in conn.execute(f"PRAGMA table_info({table})")}
+                self.assertLessEqual({"trank_h", "gold_h_standard"}, columns, table)
+            with history.run_ctx(conn) as run_id:
+                history.write_items(conn, run_id, [self._row(trank_h=11053, gold_h_standard=93227)])
+            stored = conn.execute("SELECT trank_h, gold_h_standard FROM items").fetchone()
+            self.assertEqual(tuple(stored), (11053, 93227))
+        finally:
+            conn.close()
+
+    def test_tageswerte_behalten_trank_und_standard(self):
+        old = datetime.now() - timedelta(days=cfg.HISTORY_DETAIL_DAYS + 5)
+        with history.run_ctx(self.conn, timestamp=old) as run_id:
+            history.write_items(self.conn, run_id, [self._row(trank_h=100, gold_h_standard=400)])
+        history.tidy_up(self.conn)
+        day = history.trend_rows(self.conn, "oak")[0]
+        self.assertEqual((day["quelle"], day["trank_h"], day["gold_h_standard"]), ("tag", 100, 400))
+
+    def test_verlauf_zeigt_die_selbst_farmbaren_je_lauf(self):
+        """Juengster Lauf zuerst, je Lauf nach Rang; eine Kette mit Zukauf faellt
+        heraus, und der Platz zaehlt unter den selbst farmbaren."""
+        earlier = datetime.now() - timedelta(hours=3)
+        with history.run_ctx(self.conn, timestamp=earlier) as run_id:
+            history.write_items(self.conn, run_id, [self._row("oak", rang=1, gold_h_real=200)])
+        with history.run_ctx(self.conn) as run_id:
+            history.write_items(self.conn, run_id, [
+                self._row("otherworldly_bar", rang=1, warnungen=f"Absatz knapp, {history.PURCHASE_WARNING}"),
+                self._row("anglerfish", rang=2),
+                self._row("oak", rang=3),
+                self._row("pine", rang=4),
+                self._row("ungemessen", rang=None)])
+        rows = history.summary_rows(self.conn, runs=5, top=2)
+        self.assertEqual([(z["item"], z["platz"]) for z in rows],
+                         [("anglerfish", 1), ("oak", 2), ("oak", 1)])
+        self.assertEqual(rows[2]["gold_h_real"], 200)
+        self.assertEqual(len(history.summary_rows(self.conn, runs=1, top=10)), 3)
+
     def test_verlauf_kappt_bei_limit_zeilen(self):
         for _ in range(4):
             with history.run_ctx(self.conn) as run_id:
@@ -1419,6 +1483,75 @@ class MeasurementRankingTest(unittest.TestCase):
                                               "Nebenertrag/h": [0.0], "Trank-Bonus/h": [bonus]})
                 measured = self._measure(df_rec, df_chain, lambda item_id: book).loc[0]
                 self.assertEqual(measured["Gold/h realistisch"], round(units * 76 * 0.99 + added))
+
+    def test_empfehlung_zeigt_den_standard_ohne_ausruestung(self):
+        """Der Standard steht neben Gold/h und aendert den Rang nicht: ohne
+        Ausruestung dauert jede Aktion laenger, eine Kette ohne Kosten bringt also
+        im selben Verhaeltnis weniger."""
+        raw = {"Name": "yew_log", "BaseTime": 8000, "ItemReward": 100, "ItemAmount": 1,
+               "ExpReward": 0, "Costs": []}
+        full = {100: normalize_recipe("Woodcutting", raw)}
+        plain = {100: normalize_recipe("Woodcutting", raw, without_equipment=True)}
+        df_chain = _analysis.merge_plain_chain(
+            _analysis.build_chain_df(full, MARKET, INFO, {}),
+            _analysis.build_chain_df(plain, MARKET, INFO, {}))
+        ratio = plain[100]["base_time_ms"] / full[100]["base_time_ms"]
+        self.assertGreater(ratio, 2.0)            # 61 % Ausruestung: ~2,6x so lang
+        self.assertAlmostEqual(df_chain.loc[0, _analysis.PLAIN_COLUMN],
+                               df_chain.loc[0, "Gold/h (Eigenherstellung)"] / ratio, delta=1.0)
+        rec = _analysis.build_recommendation_df(df_chain).iloc[0]
+        self.assertEqual(rec["Gold/h ohne Ausrüstung"], round(df_chain.loc[0, _analysis.PLAIN_COLUMN]))
+        self.assertEqual(rec["Gold/h"], round(df_chain.loc[0, "Gold/h (Eigenherstellung)"]))
+
+    def _overview_rec(self):
+        rec = self._recommendation([
+            (1, "otherworldly_bar", "Mining -> Smithing", 1_800_000, "Spieler", 0, 0.03, 1, 1, 0.3, None),
+            (2, "anglerfish", "Fishing", 288_872, "Spieler", 0, 340, 688, 695, 1.0, None),
+            (3, "oak", "Woodcutting", 239_043, "Spieler", 15, 3400, 70, 71, 1.0, None)])
+        rec["Gold/h realistisch"] = rec["Gold/h"]
+        rec["Alles selbst farmbar"] = [False, True, True]
+        rec["Trank-Bonus/h"] = [10_698.0, 8_502.0, 11_053.0]
+        rec[_analysis.PLAIN_COLUMN] = [699_509, 112_660, 93_227]
+        return rec
+
+    def test_zusammenfassung_zeigt_die_drei_stufen_der_selbst_farmbaren(self):
+        out = _analysis.build_summary_df(self._overview_rec(), when=datetime(2026, 12, 2, 20, 0))
+        self.assertEqual(list(out["Item"]), ["anglerfish", "oak"])
+        self.assertEqual(list(out["Platz"]), [1, 2])
+        oak = out.iloc[1]
+        self.assertEqual((oak["Standard ohne Ausrüstung"], oak["Mit Ausrüstung"],
+                          oak["Trank-Bonus/h"], oak["Mit Trank"]), (93_227, 239_043, 11_053, 250_096))
+        self.assertEqual(oak["Datum"], "2026-12-02 20:00")
+
+    def test_verlauf_haengt_die_gespeicherten_laeufe_unter_den_aktuellen(self):
+        """Gelesen wird vor dem Schreiben der Historie: der aktuelle Lauf kommt aus
+        der Zusammenfassung, die alten aus der Datenbank - keiner doppelt, und ein
+        Lauf von vor dem Trank traegt dort nichts statt 0."""
+        path = os.path.join(tempfile.mkdtemp(), "verlauf.sqlite")
+        conn = history.open_db(path)
+        try:
+            with history.run_ctx(conn, timestamp=datetime(2026, 12, 1, 9, 30)) as run_id:
+                history.write_items(conn, run_id, [{"item": "oak", "rang": 1, "gold_h": 230_000,
+                                                    "gold_h_real": 228_000, "verkaufsweg": "Spieler"}])
+        finally:
+            conn.close()
+        summary = _analysis.build_summary_df(self._overview_rec(), when=datetime(2026, 12, 2, 20, 0))
+        out = _analysis.build_history_df(summary, path=path)
+        self.assertEqual(list(out["Datum"]), ["2026-12-02 20:00"] * 2 + ["2026-12-01 09:30"])
+        old = out.iloc[2]
+        self.assertEqual(old["Mit Ausrüstung"], 228_000)
+        self.assertTrue(_pd.isna(old["Trank-Bonus/h"]) and _pd.isna(old["Mit Trank"]))
+
+    def test_excel_beginnt_mit_zusammenfassung_und_verlauf(self):
+        summary = _analysis.build_summary_df(self._overview_rec())
+        path = os.path.join(tempfile.mkdtemp(), "test.xlsx")
+        df = _analysis.build_single_step_df([_recipe("yew_log", "Woodcutting", 100, 8000)], MARKET, INFO)
+        _analysis.export_excel(df, _pd.DataFrame(), path, df_summary=summary, df_history=summary)
+        from openpyxl import load_workbook
+        book = load_workbook(path)
+        self.assertEqual(book.sheetnames[:2], ["Zusammenfassung", "Verlauf"])
+        self.assertEqual(len(book["Zusammenfassung"]._charts), 1)
+        self.assertTrue(book["Verlauf"].auto_filter.ref)
 
     def test_empfehlung_zeigt_den_trank_bonus(self):
         recipes = {100: _recipe("yew_log", "Woodcutting", 100, 8000)}

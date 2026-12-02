@@ -55,8 +55,15 @@ def cost_factor(cfg, is_bar_smelt: bool, index: int, item_id, case: str,
 
 
 def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
-                     excluded_cost_items: frozenset = frozenset()) -> dict | None:
-    """Normalisiert einen API-Rezepteintrag mit den konfigurierten Accountwerten."""
+                     excluded_cost_items: frozenset = frozenset(),
+                     without_equipment: bool = False) -> dict | None:
+    """Normalisiert einen API-Rezepteintrag mit den konfigurierten Accountwerten.
+
+    `without_equipment` rechnet den Standard ohne Ausruestung, die Zeit spart
+    (Kleidung, Schmuck, Werkzeug: `equipment_speed_boost`). Alles andere bleibt -
+    Clan-Bonus, Handschuhe, Verdopplungs-Perks, Ersparnisse: das sind Upgrades,
+    keine Ausruestung, und Handschuhe geben Beute statt Zeit.
+    """
     if raw_recipe.get("Disabled", False) or is_raid_recipe(raw_recipe.get("Name", "")):
         return None
 
@@ -68,7 +75,8 @@ def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
 
     cfg = skill_cfg(skill_name)
     clan_boost = CLAN_GATHERERS_SPEED_BOOST if cfg.is_gathering else 0.0
-    speed_factor = (1.0 - clan_boost) * (1.0 - cfg.equipment_speed_boost)
+    equipment = 0.0 if without_equipment else cfg.equipment_speed_boost
+    speed_factor = (1.0 - clan_boost) * (1.0 - equipment)
     if speed_factor <= 0:
         raise ValueError(
             f"Skill '{skill_name}': equipment_speed_boost={cfg.equipment_speed_boost} "
@@ -108,7 +116,8 @@ def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
 
 
 def build_all_recipes(tasks: dict, case: str = "best",
-                      excluded_cost_items: frozenset = frozenset()) -> list:
+                      excluded_cost_items: frozenset = frozenset(),
+                      without_equipment: bool = False) -> list:
     """Normalisiert alle Rezepte und meldet unbekannte API-Skills."""
     recipes = []
     unknown_skills = []
@@ -122,10 +131,11 @@ def build_all_recipes(tasks: dict, case: str = "best",
                 normalized = normalize_recipe(
                     skill_name, raw_recipe, case=case,
                     excluded_cost_items=excluded_cost_items,
+                    without_equipment=without_equipment,
                 )
                 if normalized is not None:
                     recipes.append(normalized)
-    if unknown_skills and case == "best":
+    if unknown_skills and case == "best" and not without_equipment:
         print("⚠ Skills aus der API ohne Eintrag in SKILLS: "
               f"{sorted(unknown_skills)} - sie laufen ohne Boosts mit.")
     return recipes

@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS items (
     gold_h_real REAL,
     verkaufsweg TEXT,
     rang        INTEGER,
-    warnungen   TEXT
+    warnungen   TEXT,
+    trank_h     REAL,
+    gold_h_standard REAL
 );
 
 CREATE TABLE IF NOT EXISTS orderbook (
@@ -91,6 +93,8 @@ CREATE TABLE IF NOT EXISTS daily (
     kosten_h  REAL,
     gold_h    REAL,
     gold_h_real REAL,
+    trank_h   REAL,
+    gold_h_standard REAL,
     PRIMARY KEY (tag, item)
 );
 
@@ -102,7 +106,20 @@ CREATE INDEX IF NOT EXISTS idx_daily_item ON daily(item);
 
 ITEM_COLUMNS = ("item", "item_id", "skill", "bid", "ask", "avg", "bid_vol", "ask_vol",
                 "npc_preis", "kosten_h", "gold_h", "gold_h_real", "verkaufsweg",
-                "rang", "warnungen")
+                "rang", "warnungen", "trank_h", "gold_h_standard")
+
+# Spalten, die nach dem ersten Schema dazukamen: `CREATE TABLE IF NOT EXISTS` legt sie
+# in einer vorhandenen Datei nicht an, `open_db` haengt sie an (s. `_add_missing`).
+# Alte Zeilen tragen dort NULL - "damals nicht erfasst", keine 0.
+ADDED_COLUMNS = {
+    "items": (("trank_h", "REAL"), ("gold_h_standard", "REAL")),
+    "daily": (("trank_h", "REAL"), ("gold_h_standard", "REAL")),
+}
+
+# Der Warnungstext einer Kette, die Zutaten kauft. Die Zusammenfassung zeigt nur
+# selbst farmbare Items und erkennt die anderen an genau diesem Text - deshalb steht
+# er hier und nicht in der Analyse, die ihn schreibt.
+PURCHASE_WARNING = "Zutat muss gekauft werden"
 
 
 # ---------------------------------------------------------------
@@ -171,8 +188,23 @@ def open_db(path: str | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _add_missing(conn)
     conn.commit()
     return conn
+
+
+def _add_missing(conn: sqlite3.Connection) -> None:
+    """Spalten aus `ADDED_COLUMNS` an eine Datenbank von davor anhaengen.
+
+    Kein Umrechnen, keine Kopie: die Spalte kommt dazu, alte Zeilen bleiben NULL.
+    Ohne das schlug jeder Lauf auf einer bestehenden Historie beim INSERT fehl -
+    die Historie ist Beiwerk und haette das still verschluckt.
+    """
+    for table, columns in ADDED_COLUMNS.items():
+        present = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, kind in columns:
+            if name not in present:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
 
 @contextmanager
@@ -282,10 +314,11 @@ def condense_until(conn: sqlite3.Connection, limit_day: str) -> int:
     """
     cur = conn.execute("""
         INSERT OR REPLACE INTO daily
-            (tag, item, item_id, laeufe, bid, ask, npc_preis, kosten_h, gold_h, gold_h_real)
+            (tag, item, item_id, laeufe, bid, ask, npc_preis, kosten_h, gold_h, gold_h_real,
+             trank_h, gold_h_standard)
         SELECT tag, item, MAX(item_id), COUNT(*),
                AVG(bid), AVG(ask), AVG(npc_preis), AVG(kosten_h),
-               AVG(gold_h), AVG(gold_h_real)
+               AVG(gold_h), AVG(gold_h_real), AVG(trank_h), AVG(gold_h_standard)
         FROM items WHERE tag < ? GROUP BY tag, item
     """, (limit_day,))
     return cur.rowcount
@@ -321,9 +354,11 @@ def trend_rows(conn: sqlite3.Connection, item: str, limit: int = 30) -> list:
     Bestpreisen, Skill, Rang, Warnungen ...). Die Tageswerte kennen davon nur Gebot,
     Angebot, NPC-Preis, Kosten und Gold/h (`condense_until`) - der Rest steht dort als
     NULL, damit beide Sorten Zeilen dieselben Schluessel haben."""
-    daily_columns = ("bid", "ask", "npc_preis", "kosten_h", "gold_h", "gold_h_real")
+    daily_columns = ("bid", "ask", "npc_preis", "kosten_h", "gold_h", "gold_h_real",
+                     "trank_h", "gold_h_standard")
     columns = ("skill", "bid", "ask", "avg", "bid_vol", "ask_vol", "npc_preis", "kosten_h",
-               "gold_h", "gold_h_real", "verkaufsweg", "rang", "warnungen")
+               "gold_h", "gold_h_real", "verkaufsweg", "rang", "warnungen",
+               "trank_h", "gold_h_standard")
     from_items = ", ".join(columns)
     from_daily = ", ".join(c if c in daily_columns else f"NULL AS {c}" for c in columns)
     lines = conn.execute(f"""
@@ -335,6 +370,34 @@ def trend_rows(conn: sqlite3.Connection, item: str, limit: int = 30) -> list:
         ORDER BY tag DESC LIMIT ?
     """, (item, item, max(1, limit))).fetchall()
     return [dict(z) for z in lines]
+
+
+def summary_rows(conn: sqlite3.Connection, runs: int, top: int) -> list:
+    """Die besten `top` selbst farmbaren Items je Lauf, fuer die letzten `runs` Laeufe.
+
+    Juengster Lauf zuerst, innerhalb eines Laufs nach Rang. "Selbst farmbar" heisst:
+    ohne `PURCHASE_WARNING` - eine Kette mit Zukauf steht in der Empfehlung, gehoert
+    aber nicht in eine Uebersicht, die "was farme ich" beantwortet (otherworldly_bar
+    mit 0,03 Stueck je Stunde stuende sonst bei jedem Lauf ganz oben). Gezaehlt wird
+    der Platz unter den selbst farmbaren, nicht der Rang der Empfehlung.
+    Nur Laeufe mit Detailzeilen: was schon zu Tageswerten verdichtet ist, hat
+    keinen Rang mehr.
+    """
+    run_ids = [z["id"] for z in conn.execute(
+        "SELECT id FROM runs WHERE id IN (SELECT DISTINCT run_id FROM items) "
+        "ORDER BY id DESC LIMIT ?", (max(1, runs),))]
+    lines = []
+    for run_id in run_ids:
+        rows = conn.execute("""
+            SELECT r.ts, i.item, i.skill, i.gold_h_standard, i.gold_h_real, i.gold_h,
+                   i.trank_h, i.verkaufsweg
+            FROM items i JOIN runs r ON r.id = i.run_id
+            WHERE i.run_id = ? AND i.rang IS NOT NULL
+              AND instr(COALESCE(i.warnungen, ''), ?) = 0
+            ORDER BY i.rang LIMIT ?
+        """, (run_id, PURCHASE_WARNING, max(1, top))).fetchall()
+        lines.extend(dict(z, platz=n) for n, z in enumerate(rows, 1))
+    return lines
 
 
 def last_runs(conn: sqlite3.Connection, count: int = 5) -> list:

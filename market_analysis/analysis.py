@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 import requests
+from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -28,7 +29,7 @@ try:
     from .config import (
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH,
+        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
@@ -60,7 +61,7 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
     from config import (  # type: ignore
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH,
+        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
@@ -580,6 +581,23 @@ def merge_worst_case_chain(df_chain_best: pd.DataFrame, df_chain_worst: pd.DataF
     return merged
 
 
+PLAIN_COLUMN = "Gold/h ohne Ausrüstung"
+
+
+def merge_plain_chain(df_chain: pd.DataFrame, df_plain: pd.DataFrame) -> pd.DataFrame:
+    """Haengt den Standard an: Gold/h derselben Kette ohne Ausruestung, die Zeit spart.
+
+    Gerechnet wie das Papier-Gold/h, nur mit langsameren Aktionen (s.
+    `normalize_recipe(without_equipment=True)`), und nicht durchs Orderbuch gemessen -
+    ein Vergleichswert ("was bringt das ohne meine Ausruestung?"), kein Rang.
+    """
+    if df_chain.empty:
+        return df_chain
+    plain = (df_plain.set_index("ItemID")["Gold/h (Eigenherstellung)"]
+             if not df_plain.empty else pd.Series(dtype="float64"))
+    return df_chain.assign(**{PLAIN_COLUMN: df_chain["ItemID"].map(plain)})
+
+
 # Ein Orderbuch je Item und Lauf. Drei Stellen fragen denselben Endpoint (Begruendung,
 # Preis-Sensitivitaet, Langzeit-Schnitte), und die zehn Items der Sensitivitaet sind
 # immer auch unter den gemessenen - ohne Zwischenspeicher wurden sie doppelt geholt.
@@ -902,7 +920,7 @@ def build_price_sensitivity_chart(df_sens: pd.DataFrame, npc_items: list[str],
 
 RECOMMENDATION_COLUMNS = [
     "Rang", "Item", "Skills", "Gold/h realistisch", "Gold/h Quelle", "Gold/h gewichtet", "Gold/h",
-    "Trank-Bonus/h", "Verlässlichkeit",
+    "Trank-Bonus/h", "Gold/h ohne Ausrüstung", "Verlässlichkeit",
     "Gold/h (ungünstigster Fall)",
     "Sek pro Stück", "Stück/h", "Gold pro Stück",
     "Verkauf an", "Erlös pro Stück", "Spieler-Gebot (brutto)", "NPC-Preis", "Vorteil",
@@ -964,7 +982,7 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
         if r.get("PriceAnomaly"):
             warn.append("Preis untypisch")
         if not r.get("FullySelfSufficient"):
-            warn.append("Zutat muss gekauft werden")
+            warn.append(history.PURCHASE_WARNING)
 
         worst = r.get("Gold/h (Eigenherstellung)_Worst")
         rows.append({
@@ -976,6 +994,10 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
             # Was Potion of Trickery dazu brächte - zählt nur mit
             # TRICKERY_GOLD_IN_GOLD_H schon im Gold/h.
             "Trank-Bonus/h": round(_num(r.get("Trank-Bonus/h"))) or None,
+            # Der Standard ohne Zeit-Ausruestung (s. merge_plain_chain) - zum
+            # Vergleich, nicht fuer den Rang.
+            "Gold/h ohne Ausrüstung": (round(r["Gold/h ohne Ausrüstung"])
+                                      if pd.notna(r.get("Gold/h ohne Ausrüstung")) else None),
             "Verlässlichkeit": round(factor, 3),
             "Gold/h (ungünstigster Fall)": round(worst) if pd.notna(worst) else None,
             "Sek pro Stück": round(r["TimePerItem_sec"], 2),
@@ -1507,11 +1529,133 @@ SKILL_LEVEL_COLUMNS = ["Skill", "Level", "Item", "Gold/h", "Gold/h_Worst", "Gold
                         "XP/h", "SoldToNPC", "NPCPreis", "ItemID"]
 
 
+# ---------------------------------------------------------------
+# Zusammenfassung und Verlauf: das Wichtigste je Lauf, ueber die Zeit
+# ---------------------------------------------------------------
+
+SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Standard ohne Ausrüstung", "Mit Ausrüstung",
+                   "Trank-Bonus/h", "Mit Trank", "Verkauf an"]
+
+
+def build_summary_df(df_rec: pd.DataFrame, when: datetime | None = None,
+                     top: int = SUMMARY_TOP_N) -> pd.DataFrame:
+    """Die besten `top` selbst farmbaren Items DIESES Laufs, in drei Stufen.
+
+    `Mit Ausrüstung` ist die Zahl, nach der gerankt wird (`Gold/h realistisch`),
+    `Standard ohne Ausrüstung` der Vergleich ohne Zeit-Ausruestung, `Mit Trank`
+    dieselbe Zahl plus Potion of Trickery. Ketten mit Zukauf fehlen: die
+    Uebersicht beantwortet "was farme ich", und otherworldly_bar mit 0,03 Stueck
+    je Stunde stuende sonst immer oben. Dieselbe Regel wie im Verlauf
+    (`history.summary_rows`), damit beide Blaetter dieselben Zeilen meinen.
+    """
+    if df_rec.empty or "Alles selbst farmbar" not in df_rec.columns:
+        return pd.DataFrame(columns=SUMMARY_COLUMNS)
+    own = df_rec[df_rec["Alles selbst farmbar"].astype(bool)].head(top)
+    stamp = (when or datetime.now()).strftime("%Y-%m-%d %H:%M")
+    rows = []
+    for n, (_, r) in enumerate(own.iterrows(), 1):
+        gold = _num(r.get("Gold/h realistisch"))
+        bonus = _num(r.get("Trank-Bonus/h"))
+        rows.append({"Datum": stamp, "Platz": n, "Item": r["Item"],
+                     "Standard ohne Ausrüstung": _rounded(r.get(PLAIN_COLUMN)),
+                     "Mit Ausrüstung": round(gold), "Trank-Bonus/h": round(bonus),
+                     "Mit Trank": round(gold + bonus), "Verkauf an": r.get("Verkauf an")})
+    return pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
+
+
+def build_history_df(df_summary: pd.DataFrame, path: str = HISTORY_PATH,
+                     runs: int = SUMMARY_HISTORY_RUNS, top: int = SUMMARY_TOP_N) -> pd.DataFrame:
+    """Der Verlauf: dieser Lauf oben, darunter die gespeicherten aus der Historie.
+
+    Gelesen wird VOR dem Schreiben der Historie (die kommt ganz am Ende, s. main) -
+    der aktuelle Lauf steht also noch nicht in der Datenbank und kommt aus
+    `df_summary`, sonst stuende er doppelt da. Laeufe von vor diesen Spalten tragen
+    beim Standard und beim Trank nichts: damals nicht erfasst, nicht 0.
+    """
+    try:
+        conn = history.open_db(path)
+        try:
+            stored = history.summary_rows(conn, max(1, runs - 1), top)
+        finally:
+            conn.close()
+    except Exception as e:      # noqa: BLE001 - der Verlauf ist Beiwerk
+        print(f"⚠ Verlauf konnte nicht gelesen werden: {e}")
+        stored = []
+    rows = []
+    for z in stored:
+        gold = z["gold_h_real"] if z["gold_h_real"] is not None else z["gold_h"]
+        bonus = z["trank_h"]
+        both = gold + bonus if gold is not None and bonus is not None else None
+        rows.append({"Datum": str(z["ts"]).replace("T", " ")[:16], "Platz": z["platz"],
+                     "Item": z["item"],
+                     "Standard ohne Ausrüstung": _rounded(z["gold_h_standard"]),
+                     "Mit Ausrüstung": _rounded(gold), "Trank-Bonus/h": _rounded(bonus),
+                     "Mit Trank": _rounded(both), "Verkauf an": z["verkaufsweg"]})
+    past = pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
+    if past.empty:
+        return df_summary
+    if df_summary.empty:
+        return past
+    return pd.concat([df_summary, past], ignore_index=True)
+
+
+def _rounded(value):
+    """Gerundet, aber leer bleibt leer - eine 0 waere eine Behauptung."""
+    return None if value is None or pd.isna(value) else round(value)
+
+
+def _write_overview(writer, df_summary: pd.DataFrame | None, df_history: pd.DataFrame | None):
+    """Blaetter "Zusammenfassung" (mit Balkendiagramm) und "Verlauf" (mit Filter)."""
+    for name, frame in (("Zusammenfassung", df_summary), ("Verlauf", df_history)):
+        if frame is None or frame.empty:
+            continue
+        frame.to_excel(writer, sheet_name=name, index=False)
+        ws = writer.sheets[name]
+        _format_overview(ws, frame)
+        if name == "Verlauf":
+            ws.auto_filter.ref = ws.dimensions
+        else:
+            _add_overview_chart(ws, frame)
+
+
+def _format_overview(ws, frame: pd.DataFrame):
+    number_columns = ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h", "Mit Trank")
+    ws.freeze_panes = "A2"
+    for idx, column in enumerate(frame.columns, 1):
+        letter = get_column_letter(idx)
+        ws[f"{letter}1"].font = HIGHLIGHT_HEADER_FONT
+        ws.column_dimensions[letter].width = 22 if column == "Item" else max(10, len(str(column)) + 2)
+        if column in number_columns:
+            for row in range(2, ws.max_row + 1):
+                ws[f"{letter}{row}"].number_format = "#,##0"
+
+
+def _add_overview_chart(ws, frame: pd.DataFrame):
+    """Drei Balken je Item: Standard, mit Ausruestung, mit Trank - Platz 1 oben."""
+    columns = list(frame.columns)
+    chart = BarChart()
+    chart.type = "bar"
+    chart.title = "Gold/h: Standard, mit Ausrüstung, mit Trank"
+    chart.height, chart.width = 14, 24
+    for column in ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Mit Trank"):
+        col = columns.index(column) + 1
+        chart.add_data(Reference(ws, min_col=col, min_row=1, max_row=ws.max_row),
+                       titles_from_data=True)
+    item_col = columns.index("Item") + 1
+    chart.set_categories(Reference(ws, min_col=item_col, min_row=2, max_row=ws.max_row))
+    chart.x_axis.scaling.orientation = "maxMin"
+    ws.add_chart(chart, f"{get_column_letter(len(columns) + 2)}2")
+
+
 def export_excel(df: pd.DataFrame, df_chain: pd.DataFrame, path: str,
                  df_sensitivity: pd.DataFrame | None = None,
                  df_recommendation: pd.DataFrame | None = None,
-                 df_reason: pd.DataFrame | None = None):
+                 df_reason: pd.DataFrame | None = None,
+                 df_summary: pd.DataFrame | None = None,
+                 df_history: pd.DataFrame | None = None):
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        # Ganz vorn das Wichtigste dieses Laufs und sein Verlauf ueber die Zeit.
+        _write_overview(writer, df_summary, df_history)
         # Empfehlung zuerst: beantwortet die Frage "was farmen, an wen verkaufen?"
         if df_recommendation is not None and not df_recommendation.empty:
             df_recommendation.to_excel(writer, sheet_name="Empfehlung", index=False)
@@ -1616,7 +1760,7 @@ def history_rows(df_chain: pd.DataFrame, df_reason: pd.DataFrame) -> list:
             (r.get("PriceAnomaly"), "Preisanomalie"),
             (r.get("SpreadWarning"), "Spread"),
             (not r.get("KostenVollstaendig", True), "Zutatenpreis unbekannt"),
-            (not r.get("FullySelfSufficient"), "Zutat muss gekauft werden"),
+            (not r.get("FullySelfSufficient"), history.PURCHASE_WARNING),
         ) if bool(flag)]
         lines.append({
             "item": name,
@@ -1634,6 +1778,8 @@ def history_rows(df_chain: pd.DataFrame, df_reason: pd.DataFrame) -> list:
             "verkaufsweg": "NPC-Vendor" if bool(r.get("SoldToNPC")) else "Spieler",
             "rang": ranks.get(name),
             "warnungen": ", ".join(warnings_list),
+            "trank_h": r.get("Trank-Bonus/h"),
+            "gold_h_standard": r.get(PLAIN_COLUMN),
         })
     return lines
 
@@ -1851,6 +1997,8 @@ def main():
     smelting_exclusions = resolve_smelting_magic_exclusions(item_info_map)
     all_recipes_best = build_all_recipes(tasks, case="best", excluded_cost_items=smelting_exclusions)
     all_recipes_worst = build_all_recipes(tasks, case="worst", excluded_cost_items=smelting_exclusions)
+    all_recipes_plain = build_all_recipes(tasks, case="best", excluded_cost_items=smelting_exclusions,
+                                          without_equipment=True)
     check_action_time_plausibility(all_recipes_best)
 
     # Vor jeder Rechnung: ein einzelner Eintrag weit weg vom gehandelten Schnitt
@@ -1876,6 +2024,9 @@ def main():
     df_chain_best = build_chain_df(recipe_by_output_best, market_map, item_info_map, fish_to_cooked)
     df_chain_worst = build_chain_df(recipe_by_output_worst, market_map, item_info_map, fish_to_cooked)
     df_chain = merge_worst_case_chain(df_chain_best, df_chain_worst)
+    # Der Standard ohne Zeit-Ausruestung, als Vergleichsspalte.
+    df_chain = merge_plain_chain(df_chain, build_chain_df(
+        build_recipe_by_output(all_recipes_plain), market_map, item_info_map, fish_to_cooked))
 
     current_run_stats = compute_run_stats(tasks, all_recipes_best, item_info_map, market_map, df, df_chain)
     print_run_sanity_check(current_run_stats, previous_run_stats)
@@ -1903,16 +2054,23 @@ def main():
         df_sensitivity, npc_items = build_price_sensitivity_data(df_chain)
         build_price_sensitivity_chart(df_sensitivity, npc_items)
 
+    # Das Wichtigste dieses Laufs, und der Verlauf aus der Historie darunter.
+    df_summary = build_summary_df(df_recommendation)
+    df_history = build_history_df(df_summary) if HISTORY_ENABLED else df_summary
+
     export_path = EXPORT_PATH
     try:
-        export_excel(df, df_chain, export_path, df_sensitivity, df_recommendation, df_reason)
+        export_excel(df, df_chain, export_path, df_sensitivity, df_recommendation, df_reason,
+                     df_summary, df_history)
     except PermissionError:
         print(f"⚠ '{export_path}' ist gesperrt (meist: Datei ist noch in Excel geoeffnet).")
         fallback_path = f"{EXPORT_PATH.removesuffix('.xlsx')}_{datetime.now():%Y%m%d_%H%M%S}.xlsx"
         print(f"  Schliesse die Datei in Excel fuer den Standardnamen - speichere stattdessen unter: {fallback_path}")
-        export_excel(df, df_chain, fallback_path, df_sensitivity, df_recommendation, df_reason)
+        export_excel(df, df_chain, fallback_path, df_sensitivity, df_recommendation, df_reason,
+                     df_summary, df_history)
         export_path = fallback_path
-    sheets = "Empfehlung, Begruendung, Ketten, Realistisch_Farmbar, Nach_Skill_Level, Rohdaten"
+    sheets = ("Zusammenfassung, Verlauf, Empfehlung, Begruendung, Ketten, Realistisch_Farmbar, "
+              "Nach_Skill_Level, Rohdaten")
     if not df_sensitivity.empty:
         sheets += ", Preis_Sensitivitaet"
     print(f"\nExcel gespeichert: {export_path} (Sheets: {sheets})")

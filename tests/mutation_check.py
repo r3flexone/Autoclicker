@@ -214,6 +214,19 @@ CASES = {
         "market_analysis.pricing", "_fishing_with_auto_cook",
         "actions_needed * per_action, item_info_map)", "qty_needed, item_info_map)",
         "test_market_analysis.ChainTest.test_gold_beute_beim_fisch_zaehlt_den_ganzen_fang"),
+    "plain-keeps-clan": (
+        "market_analysis.recipes", "normalize_recipe",
+        "speed_factor = (1.0 - clan_boost) * (1.0 - equipment)",
+        "speed_factor = 1.0 - equipment",
+        "test_market_analysis.RecipeTest.test_standard_ohne_ausruestung_behaelt_clan_und_beute"),
+    "history-add-missing-columns": (
+        "market_analysis.history", "_add_missing",
+        "            if name not in present:", "            if False:",
+        "test_market_analysis.HistoryTest.test_alte_datenbank_bekommt_die_neuen_spalten"),
+    "summary-skips-purchase": (
+        "market_analysis.history", "summary_rows",
+        "AND instr(COALESCE(i.warnungen, ''), ?) = 0", "AND instr(COALESCE(i.warnungen, ''), ?) >= 0",
+        "test_market_analysis.HistoryTest.test_verlauf_zeigt_die_selbst_farmbaren_je_lauf"),
     # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
     # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
     # zaehlt als nicht erkannt.

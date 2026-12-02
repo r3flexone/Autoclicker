@@ -47,6 +47,8 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 
 | Sheet | Bedeutung |
 |---|---|
+| **Zusammenfassung** | **Das Wichtigste auf einen Blick:** die besten `SUMMARY_TOP_N` (15) selbst farmbaren Items dieses Laufs in drei Stufen – Standard ohne Ausrüstung, mit Ausrüstung (die Zahl des Rangs), mit Trank – samt Balkendiagramm |
+| **Verlauf** | Dieselbe Übersicht für die letzten `SUMMARY_HISTORY_RUNS` (30) Läufe untereinander, jüngster oben, mit Filter (s. „Historie") |
 | **Empfehlung** | **Die Antwort:** was bringt am meisten Gold pro Zeit, und geht es an Spieler oder NPC. Eine Zeile pro Item, nach `Gold/h realistisch` sortiert (s. „Wonach die Empfehlung sortiert ist") |
 | **Begruendung** | **Warum** ist ein Item gut oder nicht: eine Stunde Produktion durch die echten Kaufgebot-Stufen im Player Shop gerechnet – für die besten `REASON_CANDIDATES` (30) der Papier-Liste |
 | **Ketten** | Alles selbst gefarmt, nichts zugekauft. **Das ist die Zahl, die zählt.** |
@@ -65,6 +67,8 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 | `Gold/h Quelle` | `Orderbuch` (gemessen, gelb) oder `Papier` (nicht gemessen, grau und kursiv) |
 | `Gold/h gewichtet` | `Gold/h` mal Verlässlichkeit – der Sortierwert für Items **ohne** Messung |
 | `Gold/h` | der echte Ertrag pro Stunde, alles selbst gefarmt |
+| `Trank-Bonus/h` | was Potion of Trickery beim Sammeln dazubrächte – nicht im Rang (s. „Geklärte Abweichungen") |
+| `Gold/h ohne Ausrüstung` | der Standard: dieselbe Kette ohne Ausrüstung, die Zeit spart (Kleidung, Schmuck, Werkzeug). Clan-Bonus, Handschuhe und Perks bleiben. Papier-Wert, nicht gemessen, nicht im Rang |
 | `Verlässlichkeit` | 1,0 = planbar farmbar, kleiner = Nachschub nur zufällig oder ein Teil des Erlöses geht an den Zukauf |
 | `Gold/h (ungünstigster Fall)` | wie `Gold/h`, aber mit dem schlechteren Fall der Smelting-Magic-Reichweite (s. „Offene Punkte") |
 | `Hinweis` | warum abgewertet wurde |
@@ -308,8 +312,9 @@ Diese Perks geben **25 % XP für die zusätzlich erbeutete Ware** zurück – ge
 Fisherman/Lumberjack sonst unterschlagen. Schalter: `extra_yield_xp=True` beim jeweiligen
 Skill in `SKILLS`, Anteil über `EXTRA_YIELD_XP_SHARE`.
 
-**Standardmässig aus**, weil es ein eigener Kauf ist – wer The fisherman hat, hat nicht
-zwangsläufig auch Better fisherman. Der Zuschlag hängt am `yield_multiplier`, nicht an den
+Ein eigener Kauf – wer The fisherman hat, hat nicht zwangsläufig auch Better
+fisherman. **In diesem Account sind beide an** (Fishing, Woodcutting): das Spiel zeigt
+das +25 % am 02.12.2026 in den Detailfenstern von oak und sea_serpent. Der Zuschlag hängt am `yield_multiplier`, nicht an den
 Handschuhen (der Perk ist laut Wiki an The fisherman/The lumberjack gekoppelt):
 
 | Skill | `yield_multiplier` | XP-Faktor mit Schalter |
@@ -459,7 +464,7 @@ Ordner beantworten keine einzige Frage, ohne dass man sie alle öffnet.
 | Tabelle | Inhalt |
 |---|---|
 | `runs` | ein Eintrag je Lauf: Zeitpunkt, Codeversion, Config-Hash, Anzahl Items |
-| `items` | je Item und Lauf: Gebot, Angebot, gehandelter Tagesschnitt (`avg`), Volumen an beiden Bestpreisen, NPC-Preis, Kosten, Gold/h, gemessenes Gold/h, Verkaufsweg, Rang, Warnungen |
+| `items` | je Item und Lauf: Gebot, Angebot, gehandelter Tagesschnitt (`avg`), Volumen an beiden Bestpreisen, NPC-Preis, Kosten, Gold/h, gemessenes Gold/h, Verkaufsweg, Rang, Warnungen, Trank-Bonus (`trank_h`) und Standard ohne Ausrüstung (`gold_h_standard`) |
 | `orderbook` | Gebots- und Angebotsstufen – nur für die `HISTORY_ORDERBOOK_TOP_N` besten Kandidaten |
 | `daily` | verdichtete Tageswerte, wenn die Detailzeilen zu alt geworden sind |
 
@@ -494,6 +499,28 @@ er älter ist als die Detailfrist — dann ist er schon zu Tageswerten verdichte
 Gebot und Angebot. Für „war das letzte Woche auch so?" ist der Schnitt aber die
 Zahl, die zählt: ein Gebot zeigt, was gerade oben steht, der Schnitt, was gehandelt
 wurde.
+
+**`trank_h` und `gold_h_standard` sind erst seit dem 02.12.2026 gefüllt.** Eine
+Datenbank von davor bekommt die Spalten beim Öffnen angehängt (`_add_missing`), alte
+Zeilen bleiben dort leer – „damals nicht erfasst", nicht 0.
+
+### Das Blatt „Verlauf"
+
+Die Historie zum Nachschauen in Excel, ohne SQL: je Lauf die besten `SUMMARY_TOP_N`
+selbst farmbaren Items mit Datum, Platz, Standard ohne Ausrüstung, mit Ausrüstung,
+Trank-Bonus und mit Trank – jüngster Lauf oben, mit Filter (z. B. auf ein Item, um
+seinen Verlauf zu sehen). Das Blatt wird bei jedem Lauf neu aus der Datenbank gebaut,
+die Excel-Datei darf also weiter überschrieben werden.
+
+- **Der aktuelle Lauf kommt aus dem Lauf selbst, die alten aus der Datenbank** – die
+  Historie wird erst nach dem Export geschrieben (nur erfolgreiche Läufe, s. o.), sonst
+  stünde er doppelt da.
+- **Ketten mit Zukauf fehlen**, in der Zusammenfassung wie im Verlauf: beide beantworten
+  „was farme ich", und otherworldly_bar mit 0,03 Stück je Stunde stünde sonst immer oben.
+  Der Platz zählt unter den selbst farmbaren, nicht der Rang der Empfehlung.
+- **Ein alter Lauf zeigt die Zahl von damals.** Seine Werte sind mit dem Code und der
+  Config jenes Tages entstanden (Codeversion und Config-Hash stehen in `runs`) – ein
+  Sprung im Verlauf kann also auch eine geänderte Rechnung sein, nicht nur der Markt.
 
 Das Orderbuch kostet **keinen zusätzlichen Request**: gespeichert wird, was das Sheet
 „Begruendung" ohnehin schon abgerufen hat. Abschalten mit `HISTORY_ENABLED = False`;
