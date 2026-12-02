@@ -54,31 +54,54 @@ class BridgeMarketMixin:
         self._market_finished: Optional[float] = None
         # Welches Item der Verlauf zeigt. "" heisst: das beste des letzten Laufs.
         self._market_item: str = ""
+        # Welcher Lauf in der Mitte steht (sein Datum). "" heisst: der letzte.
+        self._market_choice: str = ""
 
     # ------------------------------------------------------------ Momentaufnahme
 
     def market_data(self, data: Optional[dict] = None) -> dict:
-        """Alles, was der Reiter zeichnet. Eigener Gegenstand → über `ask()`."""
+        """Alles, was der Reiter zeichnet. Eigener Gegenstand → über `ask()`.
+
+        `{"run": Datum}` wählt den Lauf, der in der Mitte steht (`""` = der
+        letzte), `{"item": Name}` das Item, dessen Verlauf rechts steht.
+        """
         if isinstance(data, dict) and "item" in data:
             self._market_item = str(data.get("item") or "")
+        if isinstance(data, dict) and "run" in data:
+            self._market_choice = str(data.get("run") or "")
+            # Ein anderer Lauf: rechts sein bestes Item, nicht das zuletzt gewählte
+            # eines anderen Laufs — es sei denn, dieselbe Anfrage nennt eines.
+            if "item" not in data:
+                self._market_item = ""
+        # Zuerst der Prozess: ist er gerade fertig geworden, springt die Mitte
+        # auf den neuen Lauf — sonst stünde nach „Analyse starten“ der alte da.
+        run = self._market_run_state()
         summary, error = self._market_read()
-        top = summary.get("top", [])
+        latest = summary.get("top", [])
         history = summary.get("history", [])
+        runs = self._market_runs(summary.get("created", ""), latest, history)
+        if self._market_choice not in {r["date"] for r in runs[1:]}:
+            self._market_choice = ""
+        top = latest if not self._market_choice else sorted(
+            (z for z in history if z.get("date") == self._market_choice),
+            key=lambda z: z.get("place") or 0)
         items = self._market_items(top, history)
         if self._market_item not in items:
             self._market_item = items[0] if items else ""
         return {
             "file": MARKET_SUMMARY_FILE,
-            "available": bool(top or history),
+            "available": bool(latest or history),
             "error": error,
             "created": summary.get("created", ""),
             "top": top,
+            "runs_list": runs,
+            "selected_run": self._market_choice,
             "items": items,
             "item": self._market_item,
             # Juengster Lauf oben — dieselbe Richtung wie im Blatt „Verlauf“.
             "series": [z for z in history if z.get("item") == self._market_item],
             "runs": len({z.get("date") for z in history}),
-            "run": self._market_run_state(),
+            "run": run,
         }
 
     def market_run(self, data: Optional[dict] = None) -> dict:
@@ -134,6 +157,31 @@ class BridgeMarketMixin:
         }, ""
 
     @staticmethod
+    def _market_runs(created: str, latest: list, history: list) -> list:
+        """Die Läufe zum Anklicken, jüngster oben: Datum, wie viele Items, das beste.
+
+        Der erste Eintrag ist immer der letzte Lauf (Datum `""` heisst „der
+        letzte“ — so bleibt die Wahl nach einem neuen Lauf nicht am alten hängen).
+        Ältere kommen aus dem Verlauf; ihre Zeilen sind die Zusammenfassung von
+        damals, also genau das, was die Mitte für sie zeichnet.
+        """
+        def entry(date, rows):
+            best = min(rows, key=lambda z: z.get("place") or 0) if rows else {}
+            return {"date": date, "items": len(rows), "best": best.get("item", ""),
+                    "gear": best.get("gear")}
+        # Der letzte Lauf steht im Verlauf unter dem Datum SEINER Zeilen, und das
+        # kann eine Minute vor `created` liegen (die Datei wird am Ende geschrieben).
+        own = str(latest[0].get("date") or created) if latest else created
+        out = [dict(entry(own, latest), date="", stamp=own)] if latest else []
+        by_date: dict = {}
+        for z in history:
+            by_date.setdefault(str(z.get("date") or ""), []).append(z)
+        for date, rows in by_date.items():
+            if date and date != own:
+                out.append(dict(entry(date, rows), stamp=date))
+        return out
+
+    @staticmethod
     def _market_items(top: list, history: list) -> list:
         """Die Items für die Auswahl des Verlaufs: erst die des letzten Laufs in
         seiner Reihenfolge, danach, was nur früher einmal oben stand (A–Z)."""
@@ -154,6 +202,8 @@ class BridgeMarketMixin:
         code = proc.poll()
         if code is not None and self._market_finished is None:
             self._market_finished = time.time()
+            # Ein neuer Lauf: die Mitte zeigt ihn, nicht den zuvor gewählten alten.
+            self._market_choice = ""
         end = self._market_finished or time.time()
         tail = self._market_tail()
         hint = _INSTALL_HINT if code and any(_MISSING_PACKAGE in z for z in tail) else ""

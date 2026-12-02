@@ -75,6 +75,22 @@ try:
     check("ein Item, das es nicht gibt, fällt aufs beste zurück",
           _b.market_data({"item": "weg"})["item"] == "anglerfish")
 
+    # ------------------------------------------------------------ Läufe wählen
+    _runs = _b.market_data({"run": ""})["runs_list"]
+    check("die Läufe: der letzte zuerst, dann die älteren, keiner doppelt",
+          [(r["date"], r["stamp"]) for r in _runs]
+          == [("", "2026-12-02 20:25"), ("2026-10-04 02:07", "2026-10-04 02:07"),
+              ("2026-09-13 10:43", "2026-09-13 10:43")])
+    check("und jeder nennt sein bestes Item",
+          [r["best"] for r in _runs] == ["anglerfish", "oak", "pine"])
+    _z = _b.market_data({"run": "2026-10-04 02:07"})
+    check("ein älterer Lauf zeigt in der Mitte seine Zeilen von damals",
+          _z["selected_run"] == "2026-10-04 02:07"
+          and [(z["item"], z["gear"]) for z in _z["top"]] == [("oak", 319845)])
+    check("und der Verlauf folgt seinem besten Item", _z["item"] == "oak")
+    check("ein Lauf, den es nicht gibt, fällt auf den letzten zurück",
+          _b.market_data({"run": "1999-01-01 00:00"})["selected_run"] == "")
+
     _file.write_text("{halb", encoding="utf-8")
     _z = _b.market_data()
     check("eine kaputte Datei wird gemeldet, nicht als leer verschwiegen",
@@ -124,9 +140,21 @@ try:
         _proc = _Proc()
         _z = _b.market_run()
         check("nach dem Ende geht ein neuer Start", len(_calls) == 2 and _z["run"]["running"])
+        # Wer gerade einen alten Lauf ansieht, bekommt nach dem Ende den neuen —
+        # sonst stünde nach „Analyse starten“ das Alte da.
+        _file.write_text(json.dumps({"created": "2026-12-03 08:00",
+                                     "top": [_row("2026-12-03 08:00", 1, "oak", 250000, 95000, 11000)],
+                                     "history": [_row("2026-12-03 08:00", 1, "oak", 250000, 95000, 11000),
+                                                 _row("2026-10-04 02:07", 1, "oak", 319845)]}),
+                         encoding="utf-8")
+        check("während des Laufs bleibt die Wahl stehen",
+              _b.market_data({"run": "2026-10-04 02:07"})["selected_run"] == "2026-10-04 02:07")
         _proc.code = 0
-        _run = _b.market_data()["run"]
+        _z = _b.market_data()
+        _run = _z["run"]
         check("ein sauberes Ende ist ok und ohne Hinweis", _run["ok"] is True and _run["hint"] == "")
+        check("und die Mitte springt auf den neuen Lauf",
+              _z["selected_run"] == "" and _z["top"][0]["gear"] == 250000)
     finally:
         _bm.subprocess.Popen = _old_popen
 finally:

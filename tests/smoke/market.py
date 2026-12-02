@@ -8,6 +8,7 @@ Gestartet wird die Analyse hier nicht — das wäre ein echter Netzzugriff.
 """
 
 import json
+import time
 from pathlib import Path
 
 from ._bridge import Window, main, make_expect, sandbox
@@ -82,7 +83,7 @@ def run():
         expect("VERLAUF" in right and right.count("Platz") == 1,
                f"rechts gehoert der Verlauf des Besten (ein Lauf): {right[:200]!r}")
         left = f.text("#mkt-left")
-        expect("Analyse starten" in left and "2026-12-02 20:25" in left,
+        expect("Analyse starten" in left and "Letzter Lauf · 02.12.26 20:25" in left,
                f"links fehlen Start und Stand: {left[:200]!r}")
         f.image("markt")
 
@@ -94,8 +95,51 @@ def run():
         expect(right.count("Platz") == 3, f"der Verlauf von oak fehlt: {right[:300]!r}")
         expect(f.page.eval_on_selector("#mkt-right select", "e => e.value") == "oak",
                "die Auswahl rechts folgt dem Klick nicht")
+        expect("VERLAUF VON OAK" in right, f"der Titel nennt das Item nicht: {right[:80]!r}")
         f.image("markt_verlauf")
+
+        # **Ein Klick auf einen Lauf links zeigt dessen Auswertung.** Drei Läufe:
+        # der letzte und zwei ältere (nur oak bzw. oak stand oben).
+        expect(f.count("#mkt-left .rep-session") == 3,
+               f"3 Läufe erwartet, da: {f.count('#mkt-left .rep-session')}")
+        f.click("#mkt-left .rep-session:nth-of-type(2)")
+        middle = f.text("#mkt-middle")
+        expect("Lauf vom 04.10.26 02:07" in middle and f.count(".mkt-row") == 1,
+               f"der ältere Lauf steht nicht in der Mitte: {middle[:300]!r}")
+        expect("ohne Standard und Trank" in middle,
+               "ein Lauf von vor der Erfassung muss das sagen")
+        expect(f.count("#mkt-left .rep-session.on") == 1, "genau ein Lauf muss gewählt sein")
+        f.image("markt_alter_lauf")
+        f.click("#mkt-left .rep-session:nth-of-type(1)")
+        expect(f.count(".mkt-row") == 3, "zurück auf den letzten Lauf fehlen die Zeilen")
         error.extend(f.error)
+
+    # **Durchgelaufen ist grün und ohne Ausgabe**; abgebrochen zeigt die Zeilen.
+    from autoclicker.editors.sequence_studio.bridge_market import MARKET_LOG_FILE
+
+    class _Done:
+        def __init__(self, code):
+            self.code = code
+
+        def poll(self):
+            return self.code
+
+    for code, label in ((0, "fertig"), (1, "abgebrochen")):
+        b = setup()
+        Path(MARKET_LOG_FILE).write_text("⚠ 49 Items mit LiquidityWarning\nMarktwerte gespeichert\n",
+                                         encoding="utf-8")
+        # Sechs Sekunden Laufzeit, wie ein echter Lauf mit warmem Netz.
+        b._market_proc, b._market_started = _Done(code), time.time() - 6
+        with Window(b) as f:
+            f.tab("market")
+            if code == 0:
+                expect(f.count("#mkt-left .mkt-done") == 1, "die grüne Meldung fehlt")
+                expect(f.count("#mkt-left .mkt-log") == 0, "nach dem Ende darf keine Ausgabe stehen")
+            else:
+                expect(f.count("#mkt-left .mkt-done") == 0, "ein Abbruch ist nicht grün")
+                expect(f.count("#mkt-left .mkt-log") == 1, "ein Abbruch muss seine Zeilen zeigen")
+            f.image("markt_" + label)
+            error.extend(f.error)
 
     # Ohne Datei: ein Leerzustand, der den Start anbietet — kein leerer Reiter.
     with Window(setup(with_file=False)) as f:

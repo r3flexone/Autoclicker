@@ -6988,19 +6988,43 @@ function marketRenderLeft() {
     icon("play"), run.running ? "Läuft … " + repDuration(run.seconds) : "Analyse starten"));
   target.replaceChildren(head);
 
-  const bodyEl = el("div", {class: "section growing"});
-  bodyEl.appendChild(el("p", {class: "hint"}, M.created
-    ? "Stand: " + M.created + " · " + countText(M.runs, "Lauf", "Läufe") + " im Verlauf"
-    : "Noch kein Stand — die Analyse ist noch nie gelaufen."));
-  if (run.started && !run.running) {
-    bodyEl.appendChild(el("p", {class: "hint" + (run.ok ? "" : " warning")}, run.ok
-      ? "Fertig nach " + repDuration(run.seconds) + "."
-      : "Abgebrochen nach " + repDuration(run.seconds) + " — die letzten Zeilen stehen darunter."));
+  // Was der letzte Start ergeben hat. **Durchgelaufen ist grün und ohne
+  // Ausgabe** — die Zeilen der Analyse braucht man nur, solange sie läuft
+  // oder wenn sie abgebrochen ist; danach waren sie eine Wand aus ⚠/ℹ, unter
+  // der „Fertig“ kaum zu sehen war.
+  if (run.started && !run.running && run.ok) {
+    head.appendChild(el("div", {class: "tools-success mkt-done"}, toolsIcon("ok"),
+      el("div", {}, el("b", {}, "Analyse durchgelaufen"),
+        el("span", {}, "nach " + repDuration(run.seconds) + " — die Mitte zeigt den neuen Lauf."))));
+  } else if (run.started && !run.running) {
+    head.appendChild(el("p", {class: "hint warning"},
+      "Abgebrochen nach " + repDuration(run.seconds) + " — die letzten Zeilen stehen darunter."));
   }
-  if (run.hint) bodyEl.appendChild(el("p", {class: "hint warning"}, run.hint));
-  if (run.tail && run.tail.length)
-    bodyEl.appendChild(el("pre", {class: "mkt-log mono"}, run.tail.join("\n")));
-  if (M.error) bodyEl.appendChild(el("p", {class: "hint warning"}, M.error));
+  if (run.hint) head.appendChild(el("p", {class: "hint warning"}, run.hint));
+  if (run.tail && run.tail.length && (run.running || run.ok === false))
+    head.appendChild(el("pre", {class: "mkt-log mono"}, run.tail.join("\n")));
+  if (M.error) head.appendChild(el("p", {class: "hint warning"}, M.error));
+
+  // Die Läufe zum Anklicken — derselbe Baustein wie die Sitzungen im Bericht.
+  const bodyEl = el("div", {class: "section growing"},
+    heading("LÄUFE",
+      "Jeder gespeicherte Lauf der Analyse, jüngster oben. Ein Klick zeigt in der "
+      + "Mitte, was er damals ergeben hat. Ältere Läufe kennen den Standard und den "
+      + "Trank noch nicht.", "market-runs"));
+  const runs = M.runs_list || [];
+  if (!runs.length) {
+    bodyEl.appendChild(el("p", {class: "hint"}, "Noch kein Lauf — die Analyse ist noch nie gelaufen."));
+  }
+  for (const r of runs) {
+    const on = (M.selected_run || "") === r.date;
+    bodyEl.appendChild(el("button", {
+      class: "rep-session" + (on ? " on" : ""),
+      onclick: () => renderMarket({run: r.date})},
+      el("span", {class: "rep-session-title"},
+        (r.date ? "" : "Letzter Lauf · ") + repBegin(r.stamp)),
+      el("span", {class: "rep-session-bottom"},
+        r.best ? "1. " + r.best + " · " + mktGold(r.gear) : countText(r.items, "Item", "Items"))));
+  }
   target.appendChild(bodyEl);
 }
 
@@ -7100,7 +7124,7 @@ function marketRenderMiddle() {
     mktTile("Standard (bestes)", mktGold(plain.standard), plain.item),
     mktTile("Mit Ausrüstung", mktGold(best.gear), best.item),
     mktTile("Mit Trank (bestes)", mktGold(potion.with_potion),
-            potion.item + " " + mktPlus(potion.potion)),
+            potion.item + (potion.potion === null || potion.potion === undefined ? "" : " " + mktPlus(potion.potion))),
     mktTile("Grösster Trank-Bonus", mktPlus(bonus.potion), bonus.item)));
 
   const card = el("div", {class: "share-card mkt-card"},
@@ -7108,18 +7132,28 @@ function marketRenderMiddle() {
       "Die besten selbst farmbaren Items des letzten Laufs, sortiert nach der "
       + "Zahl des Rangs (mit Ausrüstung, durchs Orderbuch gemessen). Ketten mit "
       + "Zukauf fehlen. Ein Klick auf eine Zeile zeigt rechts ihren Verlauf.", "market-top"),
+    // Welcher Lauf hier steht — sonst sieht ein alter aus wie der heutige.
+    el("p", {class: "hint mkt-which"},
+      (M.selected_run ? "Lauf vom " + repBegin(M.selected_run)
+                      : "Letzter Lauf vom " + repBegin((top[0] && top[0].date) || M.created))
+      + (top.some((z) => z.standard !== null && z.standard !== undefined) ? "."
+         : " — damals ohne Standard und Trank erfasst.")),
     mktLegend(), mktChart(top));
   target.appendChild(card);
 }
 
 function marketRenderRight() {
   const target = $("mkt-right");
+  // Der Name steht im Titel: „VERLAUF“ allein liess offen, WESSEN Verlauf
+  // das ist — gefragt am 02.12.2026.
   const head = el("div", {class: "section sticky"},
-    heading("VERLAUF",
+    heading(M.item ? "VERLAUF VON " + M.item.toUpperCase() : "VERLAUF",
       "Wie sich ein Item über die gespeicherten Läufe entwickelt hat, jüngster "
       + "oben. Ältere Läufe kennen den Standard und den Trank noch nicht; dort "
       + "steht „—“. Ein Sprung kann auch eine geänderte Rechnung sein, nicht nur "
-      + "der Markt.", "market-history"));
+      + "der Markt.", "market-history"),
+    el("p", {class: "hint"}, "Ein Item, alle gespeicherten Läufe: eine Zeile je Lauf. "
+      + "Wählen hier oder per Klick auf eine Zeile in der Mitte."));
   const items = M.items || [];
   if (items.length) {
     const select = el("select", {onchange: (e) => renderMarket({item: e.target.value})},
