@@ -7034,6 +7034,8 @@ function marketRenderLeft() {
 const MKT_PARTS = [
   ["standard", "Standard ohne Ausrüstung", "Dieselbe Kette ohne Ausrüstung, die Zeit spart"],
   ["gear", "Mit deiner Ausrüstung (Rang)", "Die Zahl des Rangs: durchs Orderbuch gemessen"],
+  ["storage", "davon Lager-Upgrades", "Seed und Material Storage: fest gebaut, also im Rang — "
+    + "der Teil des blauen Werts, den die Lager einbringen"],
   ["potion", "+ Potion of Trickery (verbraucht)", "Ein Verbrauchsgut — nicht im Rang"],
 ];
 
@@ -7124,22 +7126,28 @@ function mktRow(z, scale) {
   // Fehlt er (Lauf von davor), ist der ganze Balken blau.
   const gear = value || 0;
   const plain = now ? Math.min(z.standard || 0, gear) : 0;
+  // Die Lager stecken IM Wert mit Ausrüstung (sie sind fest gebaut): ihr Stück
+  // ist das Ende des blauen Teils, nicht etwas obendrauf wie der Trank.
+  const storage = value === null ? 0 : Math.max(0, Math.min(z.storage || 0, gear - plain));
   return el("button", {
     class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
     title: z.item + "\nohne Ausrüstung: " + mktGold(z.standard)
-      + "\nmit Ausrüstung (jetzt): " + mktGold(z.gear) + "\nTrank: " + mktPlus(z.potion)
+      + "\nmit Ausrüstung (jetzt): " + mktGold(z.gear) + "\ndavon Lager: " + mktPlus(z.storage)
+      + "\nTrank: " + mktPlus(z.potion)
       + (z.avg_month ? "\nzum Ø Tag / Woche / Monat: " + mktGold(z.gold_day) + " / "
          + mktGold(z.gold_week) + " / " + mktGold(z.gold_month) : "")
       + (z.sold_to ? "\nVerkauf an: " + z.sold_to : "") + "\n\nKlick: Verlauf zeigen",
     onclick: () => renderMarket({item: z.item})},
     el("span", {class: "mkt-name"}, z.item + (z.sold_to === "NPC-Vendor" ? " (NPC)" : "")),
-    // EIN Balken je Item, gestapelt: rot bis zum Standard, blau bis zur Zahl
-    // mit Ausrüstung, gold der Trank obendrauf. Die ganze Länge ist also „mit
-    // Ausrüstung und Trank“, und wo das Rot endet, steht der Standard.
+    // EIN Balken je Item, gestapelt: rot bis zum Standard, blau und türkis bis
+    // zur Zahl mit Ausrüstung (türkis ist der Teil, den die Lager einbringen),
+    // gold der Trank obendrauf. Die ganze Länge ist also „mit Ausrüstung und
+    // Trank“, und wo das Rot endet, steht der Standard.
     el("span", {class: "mkt-bars"},
       el("span", {class: "mkt-bar"},
         el("span", {class: "mkt-fill mkt-standard", style: "width:" + width(plain)}),
-        el("span", {class: "mkt-fill mkt-gear", style: "width:" + width(gear - plain)}),
+        el("span", {class: "mkt-fill mkt-gear", style: "width:" + width(gear - plain - storage)}),
+        el("span", {class: "mkt-fill mkt-storage", style: "width:" + width(storage)}),
         el("span", {class: "mkt-fill mkt-potion",
                     style: "width:" + width(value === null ? 0 : z.potion)}))),
     mktBadge(z));
@@ -7235,7 +7243,7 @@ function marketRenderRight() {
   for (const z of series) {
     card.appendChild(repRank(repBegin(z.date), mktGold(z.gear), (z.gear || 0) / highest,
       "Platz " + z.place + " · ohne Ausrüstung " + mktGold(z.standard)
-      + " · Trank " + mktPlus(z.potion)));
+      + " · Lager " + mktPlus(z.storage) + " · Trank " + mktPlus(z.potion)));
   }
   bodyEl.appendChild(card);
   target.appendChild(bodyEl);

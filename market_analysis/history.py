@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS items (
     rang        INTEGER,
     warnungen   TEXT,
     trank_h     REAL,
-    gold_h_standard REAL
+    gold_h_standard REAL,
+    lager_h     REAL
 );
 
 CREATE TABLE IF NOT EXISTS orderbook (
@@ -95,6 +96,7 @@ CREATE TABLE IF NOT EXISTS daily (
     gold_h_real REAL,
     trank_h   REAL,
     gold_h_standard REAL,
+    lager_h   REAL,
     PRIMARY KEY (tag, item)
 );
 
@@ -106,14 +108,14 @@ CREATE INDEX IF NOT EXISTS idx_daily_item ON daily(item);
 
 ITEM_COLUMNS = ("item", "item_id", "skill", "bid", "ask", "avg", "bid_vol", "ask_vol",
                 "npc_preis", "kosten_h", "gold_h", "gold_h_real", "verkaufsweg",
-                "rang", "warnungen", "trank_h", "gold_h_standard")
+                "rang", "warnungen", "trank_h", "gold_h_standard", "lager_h")
 
 # Spalten, die nach dem ersten Schema dazukamen: `CREATE TABLE IF NOT EXISTS` legt sie
 # in einer vorhandenen Datei nicht an, `open_db` haengt sie an (s. `_add_missing`).
 # Alte Zeilen tragen dort NULL - "damals nicht erfasst", keine 0.
 ADDED_COLUMNS = {
-    "items": (("trank_h", "REAL"), ("gold_h_standard", "REAL")),
-    "daily": (("trank_h", "REAL"), ("gold_h_standard", "REAL")),
+    "items": (("trank_h", "REAL"), ("gold_h_standard", "REAL"), ("lager_h", "REAL")),
+    "daily": (("trank_h", "REAL"), ("gold_h_standard", "REAL"), ("lager_h", "REAL")),
 }
 
 # Der Warnungstext einer Kette, die Zutaten kauft. Die Zusammenfassung zeigt nur
@@ -315,10 +317,11 @@ def condense_until(conn: sqlite3.Connection, limit_day: str) -> int:
     cur = conn.execute("""
         INSERT OR REPLACE INTO daily
             (tag, item, item_id, laeufe, bid, ask, npc_preis, kosten_h, gold_h, gold_h_real,
-             trank_h, gold_h_standard)
+             trank_h, gold_h_standard, lager_h)
         SELECT tag, item, MAX(item_id), COUNT(*),
                AVG(bid), AVG(ask), AVG(npc_preis), AVG(kosten_h),
-               AVG(gold_h), AVG(gold_h_real), AVG(trank_h), AVG(gold_h_standard)
+               AVG(gold_h), AVG(gold_h_real), AVG(trank_h), AVG(gold_h_standard),
+               AVG(lager_h)
         FROM items WHERE tag < ? GROUP BY tag, item
     """, (limit_day,))
     return cur.rowcount
@@ -355,10 +358,10 @@ def trend_rows(conn: sqlite3.Connection, item: str, limit: int = 30) -> list:
     Angebot, NPC-Preis, Kosten und Gold/h (`condense_until`) - der Rest steht dort als
     NULL, damit beide Sorten Zeilen dieselben Schluessel haben."""
     daily_columns = ("bid", "ask", "npc_preis", "kosten_h", "gold_h", "gold_h_real",
-                     "trank_h", "gold_h_standard")
+                     "trank_h", "gold_h_standard", "lager_h")
     columns = ("skill", "bid", "ask", "avg", "bid_vol", "ask_vol", "npc_preis", "kosten_h",
                "gold_h", "gold_h_real", "verkaufsweg", "rang", "warnungen",
-               "trank_h", "gold_h_standard")
+               "trank_h", "gold_h_standard", "lager_h")
     from_items = ", ".join(columns)
     from_daily = ", ".join(c if c in daily_columns else f"NULL AS {c}" for c in columns)
     lines = conn.execute(f"""
@@ -390,7 +393,7 @@ def summary_rows(conn: sqlite3.Connection, runs: int, top: int) -> list:
     for run_id in run_ids:
         rows = conn.execute("""
             SELECT r.ts, i.item, i.skill, i.gold_h_standard, i.gold_h_real, i.gold_h,
-                   i.trank_h, i.verkaufsweg
+                   i.trank_h, i.lager_h, i.verkaufsweg
             FROM items i JOIN runs r ON r.id = i.run_id
             WHERE i.run_id = ? AND i.rang IS NOT NULL
               AND instr(COALESCE(i.warnungen, ''), ?) = 0

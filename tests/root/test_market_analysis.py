@@ -102,6 +102,41 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(plain["item_amount"], full["item_amount"])
         self.assertEqual(plain["xp"], full["xp"])
 
+    def test_material_lager_spart_staemme_beim_planken_schneiden(self):
+        """Spieltext (02.12.2026): "When smelting ore or making planks from logs, ore
+        and logs ... have a 10% chance of not being consumed. Bars and planks are
+        never saved." Gespart wird die Stamm-Zeile der Planken - nicht das Gold,
+        und nicht die Planken, die ein Moebel verbraucht."""
+        raw = {"Name": "oak_plank", "BaseTime": 4000, "ItemReward": 2, "ItemAmount": 1,
+               "ExpReward": 0, "Costs": [{"Item": 1, "Amount": 1},
+                                         {"Item": GOLD_ITEM_ID, "Amount": 70}]}
+        cut = normalize_recipe("Carpentry", raw, block_id="planks")
+        self.assertAlmostEqual(cut["costs"][0]["Amount"], cfg.ORE_STORAGE_COST_MULTIPLIER)
+        self.assertEqual(cut["costs"][1]["Amount"], 70)
+        self.assertLess(cfg.ORE_STORAGE_COST_MULTIPLIER, 1.0)      # das Lager ist an
+        other = normalize_recipe("Carpentry", dict(raw, Name="storage_x"), block_id="storages")
+        self.assertEqual(other["costs"][0]["Amount"], 1)
+
+    def test_ohne_lager_faellt_nur_das_lager_weg(self):
+        """Fuer den Lager-Bonus wird jede Kette ein zweites Mal ohne Seed und
+        Material Storage gerechnet - Smelting Magic und Trickery bleiben."""
+        bar = {"Name": "titanium_bar", "BaseTime": 30000, "ItemReward": 2, "ItemAmount": 1,
+               "ExpReward": 0, "Costs": [{"Item": 10, "Amount": 3}, {"Item": 11, "Amount": 9}]}
+        with_store = normalize_recipe("Smithing", bar)
+        without = normalize_recipe("Smithing", bar, without_storage=True)
+        self.assertAlmostEqual(with_store["costs"][0]["Amount"], 3 * cfg.SMITHING_SMELTING_COST_MULTIPLIER)
+        self.assertAlmostEqual(without["costs"][0]["Amount"], 3 * cfg.SMELTING_ONLY_COST_MULTIPLIER)
+        self.assertAlmostEqual(without["costs"][1]["Amount"], 9 * cfg.SMELTING_ONLY_COST_MULTIPLIER)
+        self.assertLess(with_store["costs"][0]["Amount"], without["costs"][0]["Amount"])
+        plank = {"Name": "oak_plank", "BaseTime": 4000, "ItemReward": 3, "ItemAmount": 1,
+                 "ExpReward": 0, "Costs": [{"Item": 1, "Amount": 1}]}
+        self.assertEqual(normalize_recipe("Carpentry", plank, block_id="planks",
+                                          without_storage=True)["costs"][0]["Amount"], 1)
+        seed = {"Name": "potato", "BaseTime": 4000, "ItemReward": 4, "ItemAmount": 1,
+                "ExpReward": 0, "Costs": [{"Item": 5, "Amount": 1}]}
+        self.assertAlmostEqual(normalize_recipe("Farming", seed, without_storage=True)["costs"][0]["Amount"],
+                               cfg.COST_MULTIPLIER_WITHOUT_STORAGE["Farming"])
+
     def test_brewing_hat_werkzeug(self):
         """Brewing-Ausrüstung: mit Werkzeug, nicht mehr konservativ ohne."""
         self.assertTrue(skill_cfg("Brewing").has_tool)
@@ -926,9 +961,12 @@ class HistoryTest(unittest.TestCase):
         die Spalten nicht an, und jeder INSERT schlug fehl - still, weil die
         Historie Beiwerk ist. Alte Zeilen bleiben leer, neue tragen die Werte."""
         path = os.path.join(tempfile.mkdtemp(), "alt.sqlite")
-        old_schema = history.SCHEMA.replace(",\n    trank_h     REAL,\n    gold_h_standard REAL", "")
-        old_schema = old_schema.replace("    trank_h   REAL,\n    gold_h_standard REAL,\n", "")
+        old_schema = history.SCHEMA.replace(
+            ",\n    trank_h     REAL,\n    gold_h_standard REAL,\n    lager_h     REAL", "")
+        old_schema = old_schema.replace(
+            "    trank_h   REAL,\n    gold_h_standard REAL,\n    lager_h   REAL,\n", "")
         self.assertNotIn("trank_h", old_schema)
+        self.assertNotIn("lager_h", old_schema)
         import sqlite3
         raw = sqlite3.connect(path)
         raw.executescript(old_schema)
@@ -937,7 +975,7 @@ class HistoryTest(unittest.TestCase):
         try:
             for table in ("items", "daily"):
                 columns = {z[1] for z in conn.execute(f"PRAGMA table_info({table})")}
-                self.assertLessEqual({"trank_h", "gold_h_standard"}, columns, table)
+                self.assertLessEqual({"trank_h", "gold_h_standard", "lager_h"}, columns, table)
             with history.run_ctx(conn) as run_id:
                 history.write_items(conn, run_id, [self._row(trank_h=11053, gold_h_standard=93227)])
             stored = conn.execute("SELECT trank_h, gold_h_standard FROM items").fetchone()
@@ -1508,7 +1546,7 @@ class MeasurementRankingTest(unittest.TestCase):
                "ExpReward": 0, "Costs": []}
         full = {100: normalize_recipe("Woodcutting", raw)}
         plain = {100: normalize_recipe("Woodcutting", raw, without_equipment=True)}
-        df_chain = _analysis.merge_plain_chain(
+        df_chain = _analysis.merge_chain_variant(
             _analysis.build_chain_df(full, MARKET, INFO, {}),
             _analysis.build_chain_df(plain, MARKET, INFO, {}))
         ratio = plain[100]["base_time_ms"] / full[100]["base_time_ms"]
@@ -1613,6 +1651,25 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertEqual(book.sheetnames[:2], ["Zusammenfassung", "Verlauf"])
         self.assertEqual(len(book["Zusammenfassung"]._charts), 1)
         self.assertTrue(book["Verlauf"].auto_filter.ref)
+
+    def test_lager_bonus_ist_mit_gegen_ohne_lager(self):
+        """Eine Kette, die Erz schmilzt: mit Lager braucht sie weniger Erz, also
+        weniger Minen-Zeit je Barren - der Unterschied steht als Lager-Bonus da."""
+        ore = {"Name": "ore", "BaseTime": 10000, "ItemReward": 100, "ItemAmount": 1,
+               "ExpReward": 0, "Costs": []}
+        bar = {"Name": "x_bar", "BaseTime": 10000, "ItemReward": 201, "ItemAmount": 1,
+               "ExpReward": 0, "Costs": [{"Item": 100, "Amount": 3}]}
+        def chains(**kw):
+            r = {100: normalize_recipe("Mining", ore, **kw),
+                 201: normalize_recipe("Smithing", bar, **kw)}
+            return _analysis.build_chain_df(r, MARKET, INFO, {})
+        df = _analysis.add_storage_bonus(chains(), chains(without_storage=True))
+        row = df.set_index("Item").loc["x_bar"]
+        self.assertGreater(row[_analysis.STORAGE_COLUMN], 0)
+        self.assertAlmostEqual(row[_analysis.STORAGE_COLUMN],
+                               row["Gold/h (Eigenherstellung)"] - row[_analysis.NO_STORAGE_COLUMN])
+        rec = _analysis.build_recommendation_df(df).set_index("Item")
+        self.assertEqual(rec.loc["x_bar", "Lager-Bonus/h"], round(row[_analysis.STORAGE_COLUMN]))
 
     def test_empfehlung_zeigt_den_trank_bonus(self):
         recipes = {100: _recipe("yew_log", "Woodcutting", 100, 8000)}

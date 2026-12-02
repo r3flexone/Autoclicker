@@ -34,6 +34,7 @@ def setup(with_file=True):
         top = [_row(now, 1, "cooked_anglerfish", 288872, 112660, 8502),
                # Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g, steigend.
                dict(_row(now, 2, "oak", 239043, 93227, 11053),
+                    storage=17759,
                     bid=72, avg_day=99, avg_week=96, avg_month=85, vs_month=-0.1529,
                     trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178),
                _row(now, 3, "titanium_platebody", 190390, 76809, 6258, "NPC-Vendor")]
@@ -63,8 +64,13 @@ def run():
         expect(f.count(".mkt-row .mkt-bar") == 3,
                f"ein Balken je Zeile erwartet, da: {f.count('.mkt-row .mkt-bar')}")
         expect(f.count(".mkt-bar .mkt-standard") == 3 and f.count(".mkt-bar .mkt-gear") == 3
-               and f.count(".mkt-bar .mkt-potion") == 3,
-               "nicht jeder Balken traegt alle drei Stufen")
+               and f.count(".mkt-bar .mkt-storage") == 3 and f.count(".mkt-bar .mkt-potion") == 3,
+               "nicht jeder Balken traegt alle vier Stufen")
+        # Das Lager-Stueck hat nur oak (17.759) - und es steckt IM blauen Wert.
+        storage = f.page.eval_on_selector_all(
+            ".mkt-bar .mkt-storage", "els => els.map(e => e.getBoundingClientRect().width)")
+        expect(storage[1] > 0 and storage[0] == 0 and storage[2] == 0,
+               f"nur oak hat einen Lager-Bonus: {storage!r}")
         # Wo das Grau endet, steht der Standard: beim Besten 112.660 von 297.374
         # (gold am Ende) - also deutlich vor der Mitte des Balkens.
         share = f.page.eval_on_selector(

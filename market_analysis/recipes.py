@@ -1,15 +1,19 @@
 """Reine Rezept-Normalisierung ohne Netzwerk-, pandas- oder Excel-Abhängigkeit."""
 
+from dataclasses import replace
+
 try:  # Paketimport (`python -m market_analysis.analysis`)
     from .config import (
-        CLAN_GATHERERS_SPEED_BOOST, DAILY_XP_BOOST, EXTRA_YIELD_XP_SHARE,
-        GLOVES_DOUBLE_CHANCE, ORE_STORAGE_COST_MULTIPLIER, SKILLS,
+        CLAN_GATHERERS_SPEED_BOOST, COST_MULTIPLIER_WITHOUT_STORAGE, DAILY_XP_BOOST,
+        EXTRA_YIELD_XP_SHARE, GLOVES_DOUBLE_CHANCE, GOLD_ITEM_ID,
+        ORE_STORAGE_COST_MULTIPLIER, SKILLS, SMELTING_ONLY_COST_MULTIPLIER,
         SMITHING_SMELTING_COST_MULTIPLIER, XP_BOOST_TOTAL, skill_cfg,
     )
 except ImportError:  # Direkter Skriptstart (`python market_analysis/analysis.py`)
     from config import (  # type: ignore
-        CLAN_GATHERERS_SPEED_BOOST, DAILY_XP_BOOST, EXTRA_YIELD_XP_SHARE,
-        GLOVES_DOUBLE_CHANCE, ORE_STORAGE_COST_MULTIPLIER, SKILLS,
+        CLAN_GATHERERS_SPEED_BOOST, COST_MULTIPLIER_WITHOUT_STORAGE, DAILY_XP_BOOST,
+        EXTRA_YIELD_XP_SHARE, GLOVES_DOUBLE_CHANCE, GOLD_ITEM_ID,
+        ORE_STORAGE_COST_MULTIPLIER, SKILLS, SMELTING_ONLY_COST_MULTIPLIER,
         SMITHING_SMELTING_COST_MULTIPLIER, XP_BOOST_TOTAL, skill_cfg,
     )
 
@@ -22,10 +26,21 @@ def _is_smelting_magic_recipe(skill_name: str, recipe_name: str) -> bool:
     return skill_name == "Smithing" and recipe_name.endswith("_bar")
 
 
+# Der Block der Carpentry-Aufgaben, in dem aus Staemmen Planken werden (`CustomId`
+# der API). Nur dort spart das Material-Lager - "Bars and planks are never saved",
+# also nicht die Moebel und Lager, die Planken verbrauchen.
+PLANK_BLOCK = "planks"
+
+
+def _is_log_cut(skill_name: str, block_id: str) -> bool:
+    return skill_name == "Carpentry" and block_id == PLANK_BLOCK
+
+
 def cost_factor(cfg, is_bar_smelt: bool, index: int, item_id, case: str,
                   excluded_cost_items: frozenset,
                   smelt_factor: float | None = None,
-                  storage_factor: float | None = None) -> float:
+                  storage_factor: float | None = None,
+                  is_log_cut: bool = False) -> float:
     """Anteil einer Kostenzeile, der nach allen Ersparnissen uebrig bleibt.
 
     Eigene Funktion, weil hier drei Upgrades aufeinandertreffen und die Reihenfolge
@@ -39,14 +54,19 @@ def cost_factor(cfg, is_bar_smelt: bool, index: int, item_id, case: str,
     Ausserhalb des Schmelzens zaehlt `cfg.cost_multiplier` (beim Farming: Potion of
     Trickery + Seed Storage, s. FARMING_COST_MULTIPLIER).
 
+    Beim Planken-Schneiden (`is_log_cut`) spart dasselbe Lager die Staemme - nur
+    die, das Gold fuer Naegel und Leim ist kein Material aus dem Lager.
+
     Die beiden Faktoren sind uebergebbar, damit ein Test die Regel mit eingeschalteten
     Upgrades messen kann. Ohne das prueft er nur, dass zwei ausgeschaltete Upgrades
     beide 1.0 ergeben - und das haelt auch, wenn die Regel falsch ist.
     """
+    storage = ORE_STORAGE_COST_MULTIPLIER if storage_factor is None else storage_factor
+    if is_log_cut:
+        return cfg.cost_multiplier if item_id == GOLD_ITEM_ID else storage * cfg.cost_multiplier
     if not is_bar_smelt:
         return cfg.cost_multiplier
     smelting = SMITHING_SMELTING_COST_MULTIPLIER if smelt_factor is None else smelt_factor
-    storage = ORE_STORAGE_COST_MULTIPLIER if storage_factor is None else storage_factor
     if item_id in excluded_cost_items:
         return storage
     if case == "best" or index == 0:
@@ -56,13 +76,17 @@ def cost_factor(cfg, is_bar_smelt: bool, index: int, item_id, case: str,
 
 def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
                      excluded_cost_items: frozenset = frozenset(),
-                     without_equipment: bool = False) -> dict | None:
+                     without_equipment: bool = False, block_id: str = "",
+                     without_storage: bool = False) -> dict | None:
     """Normalisiert einen API-Rezepteintrag mit den konfigurierten Accountwerten.
 
     `without_equipment` rechnet den Standard ohne Ausruestung, die Zeit spart
     (Kleidung, Schmuck, Werkzeug: `equipment_speed_boost`). Alles andere bleibt -
     Clan-Bonus, Handschuhe, Verdopplungs-Perks, Ersparnisse: das sind Upgrades,
     keine Ausruestung, und Handschuhe geben Beute statt Zeit.
+
+    `without_storage` rechnet ohne Seed und Material Storage - alles andere
+    bleibt (Smelting Magic, Trickery). Die Differenz ist der Lager-Bonus.
     """
     if raw_recipe.get("Disabled", False) or is_raid_recipe(raw_recipe.get("Name", "")):
         return None
@@ -74,6 +98,8 @@ def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
         return None
 
     cfg = skill_cfg(skill_name)
+    if without_storage and skill_name in COST_MULTIPLIER_WITHOUT_STORAGE:
+        cfg = replace(cfg, cost_multiplier=COST_MULTIPLIER_WITHOUT_STORAGE[skill_name])
     clan_boost = CLAN_GATHERERS_SPEED_BOOST if cfg.is_gathering else 0.0
     equipment = 0.0 if without_equipment else cfg.equipment_speed_boost
     speed_factor = (1.0 - clan_boost) * (1.0 - equipment)
@@ -91,10 +117,13 @@ def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
 
     is_bar_smelt = _is_smelting_magic_recipe(
         skill_name, raw_recipe.get("Name", ""))
+    is_log_cut = _is_log_cut(skill_name, block_id)
     costs = []
     for index, cost in enumerate(raw_recipe.get("Costs") or []):
-        multiplier = cost_factor(cfg, is_bar_smelt, index, cost.get("Item"),
-                                   case, excluded_cost_items)
+        multiplier = cost_factor(
+            cfg, is_bar_smelt, index, cost.get("Item"), case, excluded_cost_items,
+            smelt_factor=SMELTING_ONLY_COST_MULTIPLIER if without_storage else None,
+            storage_factor=1.0 if without_storage else None, is_log_cut=is_log_cut)
         costs.append({
             "Item": cost.get("Item"),
             "Amount": cost.get("Amount", 0) * multiplier,
@@ -117,7 +146,8 @@ def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
 
 def build_all_recipes(tasks: dict, case: str = "best",
                       excluded_cost_items: frozenset = frozenset(),
-                      without_equipment: bool = False) -> list:
+                      without_equipment: bool = False,
+                      without_storage: bool = False) -> list:
     """Normalisiert alle Rezepte und meldet unbekannte API-Skills."""
     recipes = []
     unknown_skills = []
@@ -132,10 +162,12 @@ def build_all_recipes(tasks: dict, case: str = "best",
                     skill_name, raw_recipe, case=case,
                     excluded_cost_items=excluded_cost_items,
                     without_equipment=without_equipment,
+                    block_id=str(block.get("CustomId") or ""),
+                    without_storage=without_storage,
                 )
                 if normalized is not None:
                     recipes.append(normalized)
-    if unknown_skills and case == "best" and not without_equipment:
+    if unknown_skills and case == "best" and not (without_equipment or without_storage):
         print("⚠ Skills aus der API ohne Eintrag in SKILLS: "
               f"{sorted(unknown_skills)} - sie laufen ohne Boosts mit.")
     return recipes

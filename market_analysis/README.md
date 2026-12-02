@@ -290,8 +290,18 @@ wäre kürzer und liesse sich für den eigenen Account nicht mehr richtig einste
 | Potion of Trickery | `POTION_OF_TRICKERY_ACTIVE` | 25 % (vorher 50 %) | Saatgut beim Farming |
 | Potion of Trickery | `TRICKERY_GOLD_IN_GOLD_H` (aus) | 25 % Chance | Verkaufspreis (Grundwert) obendrauf beim Sammeln – immer als `Trank-Bonus/h` sichtbar |
 | Seed Storage | `SEED_STORAGE_ACTIVE` | 10 % | Saatgut beim Farming |
-| Ore Storage | `ORE_STORAGE_ACTIVE` | 10 % | Erz-Zeile der `*_bar`-Rezepte |
+| Material Storage (intern Ore Storage) | `ORE_STORAGE_ACTIVE` | 10 % | Erz-Zeilen der `*_bar`-Rezepte **und** die Stämme beim Planken-Schneiden (Carpentry-Block `planks`); Gold, Barren und Planken nie |
 | Smelting Magic | `SMELTING_MAGIC_ACTIVE` | 30 % | Erz-Zeile der `*_bar`-Rezepte |
+
+**Was die Lager einbringen, steht als eigene Zahl da** (`Lager-Bonus/h` in Empfehlung,
+Zusammenfassung und Historie, `storage` in der JSON): jede Kette wird ein zweites Mal ohne
+Seed und Material Storage gerechnet (`without_storage`), die Differenz ist der Bonus. Er
+steckt im Gold/h und damit im Rang – anders als der Trank sind die Lager fest gebaut.
+Selbst gefarmt heisst er weniger Sammelzeit je Stück (titanium_bar: 51,8 statt 56,1 s).
+
+**Seit dem 02.12.2026 sind Seed und Material Storage eingeschaltet** – alle
+Lager-Upgrades sind gebaut. Was die Upgrades von Food-, Ammunition- und Potion-Lager
+bewirken, ist nicht erfasst: die Spiel-API nennt nur ihre Namen, nicht ihre Wirkung.
 
 **Kombiniert wird multiplikativ** (`saving_factor`): zwei Upgrades, die je 10 % sparen,
 sparen zusammen 19 %, nicht 20 % – jedes greift auf das, was nach dem vorigen noch

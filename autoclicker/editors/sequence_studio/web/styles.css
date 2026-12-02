@@ -1770,9 +1770,10 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
    gestapelten Balken je Item (drei Stufen). Eigene Farben, denn keine der vorhandenen meint „Gold“: Rosenrot ist der
    Vergleich (ohne Ausruestung; nicht --err, es ist kein Fehler), Blau die Zahl des Rangs, Gold der Trank am Ende
    des blauen Balkens. Die gewaehlte Zeile traegt den Akzent als Rahmen. */
-:root{--mkt-standard:#E05A6D; --mkt-gear:#3B82F6; --mkt-potion:#CA8A04}
+:root{--mkt-standard:#E05A6D; --mkt-gear:#3B82F6; --mkt-storage:#14B8A6; --mkt-potion:#CA8A04}
 .mkt-standard{background:var(--mkt-standard)}
 .mkt-gear{background:var(--mkt-gear)}
+.mkt-storage{background:var(--mkt-storage)}
 .mkt-potion{background:var(--mkt-potion)}
 /* Kacheln und Diagramm liegen auf DERSELBEN rechten Kante (s. Bericht). */
 .mkt-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;

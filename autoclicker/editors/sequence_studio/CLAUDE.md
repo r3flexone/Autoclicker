@@ -1595,7 +1595,8 @@ Import-Baum getrennt. Vier Regeln:
 - **Welches Item der Verlauf zeigt, entscheidet die Brücke** (`market_data({item})`),
   nicht das Skript; die Seite zeichnet nur. Das Diagramm ist das einzige Eigene:
   Kacheln oben, je Item EIN gestapelter Balken — rosenrot bis zum Standard ohne
-  Ausrüstung, blau bis zur Zahl des Rangs, gold der Trank obendrauf — so
+  Ausrüstung, blau bis zur Zahl des Rangs (deren letztes Stück türkis: was die
+  Lager-Upgrades einbringen, sie stecken im Rang), gold der Trank obendrauf — so
   gewünscht am 02.12.2026, nach einem Entwurf im Chat. Zwei getrennte Balken
   (grau / blau) waren der erste Wurf, und Grau war gewünscht weg; im selben Balken sieht man, wie viel die
   Ausrüstung ausmacht, ohne zwei Längen zu vergleichen.

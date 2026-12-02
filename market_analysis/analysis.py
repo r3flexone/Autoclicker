@@ -584,20 +584,36 @@ def merge_worst_case_chain(df_chain_best: pd.DataFrame, df_chain_worst: pd.DataF
 
 
 PLAIN_COLUMN = "Gold/h ohne Ausrüstung"
+NO_STORAGE_COLUMN = "Gold/h ohne Lager"
+STORAGE_COLUMN = "Lager-Bonus/h"
 
 
-def merge_plain_chain(df_chain: pd.DataFrame, df_plain: pd.DataFrame) -> pd.DataFrame:
-    """Haengt den Standard an: Gold/h derselben Kette ohne Ausruestung, die Zeit spart.
+def merge_chain_variant(df_chain: pd.DataFrame, df_variant: pd.DataFrame,
+                        column: str = PLAIN_COLUMN) -> pd.DataFrame:
+    """Haengt Gold/h derselben Kette unter anderen Annahmen als Spalte `column` an.
 
-    Gerechnet wie das Papier-Gold/h, nur mit langsameren Aktionen (s.
-    `normalize_recipe(without_equipment=True)`), und nicht durchs Orderbuch gemessen -
-    ein Vergleichswert ("was bringt das ohne meine Ausruestung?"), kein Rang.
+    Zwei Varianten gibt es: ohne Ausruestung, die Zeit spart (der Standard,
+    `normalize_recipe(without_equipment=True)`), und ohne Lager-Upgrades
+    (`without_storage=True`). Gerechnet wie das Papier-Gold/h und nicht durchs
+    Orderbuch gemessen - ein Vergleichswert, kein Rang.
     """
     if df_chain.empty:
         return df_chain
-    plain = (df_plain.set_index("ItemID")["Gold/h (Eigenherstellung)"]
-             if not df_plain.empty else pd.Series(dtype="float64"))
-    return df_chain.assign(**{PLAIN_COLUMN: df_chain["ItemID"].map(plain)})
+    other = (df_variant.set_index("ItemID")["Gold/h (Eigenherstellung)"]
+             if not df_variant.empty else pd.Series(dtype="float64"))
+    return df_chain.assign(**{column: df_chain["ItemID"].map(other)})
+
+
+def add_storage_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
+    """Was die gebauten Lager (Seed, Material) je Stunde einbringen: Gold/h mit
+    gegen ohne sie, beides Papier. Das Lager spart Material - in einer Kette, die
+    alles selbst farmt, heisst das weniger Sammelzeit je Stueck, beim Zukauf weniger
+    Einkauf. Anders als der Trank ist es kein Verbrauchsgut: es steckt im Rang."""
+    merged = merge_chain_variant(df_chain, df_without, NO_STORAGE_COLUMN)
+    if merged.empty:
+        return merged
+    return merged.assign(**{STORAGE_COLUMN: merged["Gold/h (Eigenherstellung)"]
+                            - merged[NO_STORAGE_COLUMN]})
 
 
 # Ein Orderbuch je Item und Lauf. Drei Stellen fragen denselben Endpoint (Begruendung,
@@ -922,7 +938,7 @@ def build_price_sensitivity_chart(df_sens: pd.DataFrame, npc_items: list[str],
 
 RECOMMENDATION_COLUMNS = [
     "Rang", "Item", "Skills", "Gold/h realistisch", "Gold/h Quelle", "Gold/h gewichtet", "Gold/h",
-    "Trank-Bonus/h", "Gold/h ohne Ausrüstung", "Verlässlichkeit",
+    "Trank-Bonus/h", "Lager-Bonus/h", "Gold/h ohne Ausrüstung", "Verlässlichkeit",
     "Gold/h (ungünstigster Fall)",
     "Sek pro Stück", "Stück/h", "Gold pro Stück",
     "Verkauf an", "Erlös pro Stück", "Spieler-Gebot (brutto)", "NPC-Preis", "Vorteil",
@@ -996,7 +1012,10 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
             # Was Potion of Trickery dazu brächte - zählt nur mit
             # TRICKERY_GOLD_IN_GOLD_H schon im Gold/h.
             "Trank-Bonus/h": round(_num(r.get("Trank-Bonus/h"))) or None,
-            # Der Standard ohne Zeit-Ausruestung (s. merge_plain_chain) - zum
+            # Was die Lager einbringen - steckt im Gold/h, steht zum Ablesen daneben.
+            "Lager-Bonus/h": (round(r[STORAGE_COLUMN])
+                              if pd.notna(r.get(STORAGE_COLUMN)) else None),
+            # Der Standard ohne Zeit-Ausruestung (s. merge_chain_variant) - zum
             # Vergleich, nicht fuer den Rang.
             "Gold/h ohne Ausrüstung": (round(r["Gold/h ohne Ausrüstung"])
                                       if pd.notna(r.get("Gold/h ohne Ausrüstung")) else None),
@@ -1557,7 +1576,7 @@ SKILL_LEVEL_COLUMNS = ["Skill", "Level", "Item", "Gold/h", "Gold/h_Worst", "Gold
 # ---------------------------------------------------------------
 
 SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Standard ohne Ausrüstung", "Mit Ausrüstung",
-                   "Trank-Bonus/h", "Mit Trank", "Verkauf an",
+                   "Trank-Bonus/h", "Mit Trank", "Verkauf an", "Lager-Bonus/h",
                    # Jetzt gegen den gehandelten Schnitt: Preise und was eine Stunde
                    # dazu braechte (aus der Begruendung, nur fuer gemessene Items).
                    "Gebot", "Ø Tag", "Ø Woche", "Ø Monat", "vs Ø Monat", "Trend",
@@ -1601,7 +1620,8 @@ def build_summary_df(df_rec: pd.DataFrame, when: datetime | None = None,
         row = {"Datum": stamp, "Platz": n, "Item": r["Item"],
                "Standard ohne Ausrüstung": _rounded(r.get(PLAIN_COLUMN)),
                "Mit Ausrüstung": round(gold), "Trank-Bonus/h": round(bonus),
-               "Mit Trank": round(gold + bonus), "Verkauf an": r.get("Verkauf an")}
+               "Mit Trank": round(gold + bonus), "Verkauf an": r.get("Verkauf an"),
+               "Lager-Bonus/h": _rounded(r.get("Lager-Bonus/h"))}
         row.update(_summary_averages(r, measured.get(r["Item"])))
         rows.append(row)
     return pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
@@ -1650,7 +1670,8 @@ def build_history_df(df_summary: pd.DataFrame, path: str = HISTORY_PATH,
                      "Item": z["item"],
                      "Standard ohne Ausrüstung": _rounded(z["gold_h_standard"]),
                      "Mit Ausrüstung": _rounded(gold), "Trank-Bonus/h": _rounded(bonus),
-                     "Mit Trank": _rounded(both), "Verkauf an": z["verkaufsweg"]})
+                     "Mit Trank": _rounded(both), "Verkauf an": z["verkaufsweg"],
+                     "Lager-Bonus/h": _rounded(z["lager_h"])})
     past = pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
     if past.empty:
         return df_summary
@@ -1665,6 +1686,7 @@ SUMMARY_JSON_KEYS = {
     "Datum": "date", "Platz": "place", "Item": "item",
     "Standard ohne Ausrüstung": "standard", "Mit Ausrüstung": "gear",
     "Trank-Bonus/h": "potion", "Mit Trank": "with_potion", "Verkauf an": "sold_to",
+    "Lager-Bonus/h": "storage",
     "Gebot": "bid", "Ø Tag": "avg_day", "Ø Woche": "avg_week", "Ø Monat": "avg_month",
     "vs Ø Monat": "vs_month", "Trend": "trend",
     "Gold/h Ø Tag": "gold_day", "Gold/h Ø Woche": "gold_week", "Gold/h Ø Monat": "gold_month",
@@ -1739,6 +1761,7 @@ def _write_overview(writer, df_summary: pd.DataFrame | None, df_history: pd.Data
 
 def _format_overview(ws, frame: pd.DataFrame):
     number_columns = ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h", "Mit Trank",
+                      "Lager-Bonus/h",
                       "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat")
     ws.freeze_panes = "A2"
     for idx, column in enumerate(frame.columns, 1):
@@ -1900,6 +1923,7 @@ def history_rows(df_chain: pd.DataFrame, df_reason: pd.DataFrame) -> list:
             "warnungen": ", ".join(warnings_list),
             "trank_h": r.get("Trank-Bonus/h"),
             "gold_h_standard": r.get(PLAIN_COLUMN),
+            "lager_h": r.get(STORAGE_COLUMN),
         })
     return lines
 
@@ -2119,6 +2143,9 @@ def main():
     all_recipes_worst = build_all_recipes(tasks, case="worst", excluded_cost_items=smelting_exclusions)
     all_recipes_plain = build_all_recipes(tasks, case="best", excluded_cost_items=smelting_exclusions,
                                           without_equipment=True)
+    all_recipes_no_storage = build_all_recipes(tasks, case="best",
+                                               excluded_cost_items=smelting_exclusions,
+                                               without_storage=True)
     check_action_time_plausibility(all_recipes_best)
 
     # Vor jeder Rechnung: ein einzelner Eintrag weit weg vom gehandelten Schnitt
@@ -2145,8 +2172,12 @@ def main():
     df_chain_worst = build_chain_df(recipe_by_output_worst, market_map, item_info_map, fish_to_cooked)
     df_chain = merge_worst_case_chain(df_chain_best, df_chain_worst)
     # Der Standard ohne Zeit-Ausruestung, als Vergleichsspalte.
-    df_chain = merge_plain_chain(df_chain, build_chain_df(
+    df_chain = merge_chain_variant(df_chain, build_chain_df(
         build_recipe_by_output(all_recipes_plain), market_map, item_info_map, fish_to_cooked))
+    # Und ohne Lager-Upgrades: die Differenz ist der Lager-Bonus.
+    df_chain = add_storage_bonus(df_chain, build_chain_df(
+        build_recipe_by_output(all_recipes_no_storage), market_map, item_info_map,
+        fish_to_cooked))
 
     current_run_stats = compute_run_stats(tasks, all_recipes_best, item_info_map, market_map, df, df_chain)
     print_run_sanity_check(current_run_stats, previous_run_stats)

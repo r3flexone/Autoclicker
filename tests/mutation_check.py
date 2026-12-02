@@ -231,6 +231,14 @@ CASES = {
         "market_analysis.orderbook", "gold_at_averages",
         "+ side_per_hour - cost_per_hour)", "- cost_per_hour)",
         "test_market_analysis.OrderbookTest.test_gold_zum_schnitt_rechnet_wie_das_gebot"),
+    "material-storage-logs": (
+        "market_analysis.recipes", "cost_factor",
+        "    if is_log_cut:\n", "    if False:\n",
+        "test_market_analysis.RecipeTest.test_material_lager_spart_staemme_beim_planken_schneiden"),
+    "without-storage-keeps-smelting": (
+        "market_analysis.recipes", "normalize_recipe",
+        "storage_factor=1.0 if without_storage else None", "storage_factor=None",
+        "test_market_analysis.RecipeTest.test_ohne_lager_faellt_nur_das_lager_weg"),
     # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
     # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
     # zaehlt als nicht erkannt.

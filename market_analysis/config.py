@@ -108,13 +108,21 @@ POTION_OF_TRICKERY_SAVE = 0.25
 
 # Seed Storage (18.08.2026): 10% Samen gespart. Wirkt auf dieselben Kosten wie
 # Trickery, also multiplikativ dazu -> mit beiden bleiben 67,5% der Samen uebrig.
-SEED_STORAGE_ACTIVE = False
+# Eingeschaltet am 02.12.2026: alle Lager-Upgrades sind gebaut.
+SEED_STORAGE_ACTIVE = True
 SEED_STORAGE_SAVE = 0.10
 
 # Ore Storage (18.08.2026): 10% Erz gespart. Wirkt auf die Erz-Zeile der
 # *_bar-Rezepte, also auf dieselbe Zeile wie Smelting Magic - und damit ebenfalls
 # multiplikativ: 30% + 10% ergeben 37%, nicht 40%.
-ORE_STORAGE_ACTIVE = False
+#
+# Im Spiel heisst es "Upgraded Material storage" (intern `orestorage`) und spart
+# AUCH die Staemme beim Planken-Schneiden: "When smelting ore or making planks from
+# logs, ore and logs taken from the Upgraded Material storage have a 10% chance of
+# not being consumed. Bars and planks are never saved." (Spieltext, 02.12.2026).
+# Fuer die Staemme s. `cost_factor` in recipes.py (Block "planks" der Carpentry).
+# Eingeschaltet am 02.12.2026: alle Lager-Upgrades sind gebaut.
+ORE_STORAGE_ACTIVE = True
 ORE_STORAGE_SAVE = 0.10
 
 # Kostenanteil, der beim Farming uebrig bleibt (Saatgut).
@@ -233,6 +241,14 @@ SMITHING_SMELTING_COST_MULTIPLIER = saving_factor(
 # auf die Smelting Magic moeglicherweise gar nicht wirkt. Das Lager ist ein eigenes
 # Upgrade; dass der Perk eine Zeile auslaesst, macht das Lager dort nicht unwirksam.
 ORE_STORAGE_COST_MULTIPLIER = saving_factor((ORE_STORAGE_ACTIVE, ORE_STORAGE_SAVE))
+
+# Dieselben Kostenfaktoren OHNE die Lager (Seed und Material Storage) - fuer die
+# Spalte "Lager-Bonus/h": was die gebauten Lager einbringen. Gerechnet wird dafuer
+# jede Kette ein zweites Mal mit diesen Faktoren (`without_storage` in recipes.py).
+SMELTING_ONLY_COST_MULTIPLIER = saving_factor((SMELTING_MAGIC_ACTIVE, SMELTING_MAGIC_SAVE))
+COST_MULTIPLIER_WITHOUT_STORAGE = {
+    "Farming": saving_factor((POTION_OF_TRICKERY_ACTIVE, POTION_OF_TRICKERY_SAVE)),
+}
 
 # Zutaten, auf die der Perk laut Wiki NICHT wirkt. Abgleich ueber den Item-Namen, damit
 # auch otherworldly_bar erfasst wird (enthaelt Astronomical ore, heisst aber nicht so).
