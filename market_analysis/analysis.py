@@ -45,9 +45,9 @@ try:
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from .orderbook import (
-        NO_PATIENCE, bids_for_measurement, buy_levels_from_depth, corrected_top,
-        implausible_top, patience_analysis, price_position, sell_levels_from_depth,
-        walk_orderbook,
+        AVERAGE_KEYS, NO_PATIENCE, bids_for_measurement, buy_levels_from_depth,
+        corrected_top, gold_at_averages, implausible_top, patience_analysis,
+        price_position, sell_levels_from_depth, walk_orderbook,
     )
     from .pricing import (
         thin_top_bid, chain_reliability, effective_sell_price, gathering_gold,
@@ -78,9 +78,9 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from orderbook import (  # type: ignore
-        NO_PATIENCE, bids_for_measurement, buy_levels_from_depth, corrected_top,
-        implausible_top, patience_analysis, price_position, sell_levels_from_depth,
-        walk_orderbook,
+        AVERAGE_KEYS, NO_PATIENCE, bids_for_measurement, buy_levels_from_depth,
+        corrected_top, gold_at_averages, implausible_top, patience_analysis,
+        price_position, sell_levels_from_depth, walk_orderbook,
     )
     from pricing import (  # type: ignore
         thin_top_bid, chain_reliability, effective_sell_price, gathering_gold,
@@ -1150,6 +1150,10 @@ REASON_COLUMNS = [
     "Ansetzbarer Preis", "Erlös dabei (netto)", "Gold/h mit Geduld",
     "Aufschlag vs Sofort", "Wartezeit (h)", "Angebot im Buch",
     "Preis vs 30-Tage-Schnitt", "Markt-Trend",
+    # Was-waere-wenn: dieselbe Stunde zum gehandelten Schnitt verkauft (s.
+    # `gold_at_averages`). Nicht im Rang - zum Schnitt verkauft man nicht sofort.
+    "Ø 1 Tag", "Ø 7 Tage", "Ø 30 Tage",
+    "Gold/h zum Ø 1 Tag", "Gold/h zum Ø 7 Tage", "Gold/h zum Ø 30 Tage",
     "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung",
 ]
 
@@ -1230,6 +1234,19 @@ def _side_revenue(side_items) -> float | None:
             return None
         total += _book_revenue(buy_levels_from_depth(depth), units, npc)
     return total
+
+
+AVERAGE_LABELS = {"Avg1D": "1 Tag", "Avg7D": "7 Tage", "Avg30D": "30 Tage"}
+
+
+def _average_cells(averages: dict) -> dict:
+    """Die Spalten "Ø …" und "Gold/h zum Ø …" einer Begruendungs-Zeile."""
+    cells = {}
+    for key, label in AVERAGE_LABELS.items():
+        price, gold = averages.get(key, (None, None))
+        cells[f"Ø {label}"] = round(price, 2) if price is not None else None
+        cells[f"Gold/h zum Ø {label}"] = round(gold) if gold is not None else None
+    return cells
 
 
 def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.DataFrame, list]:
@@ -1356,6 +1373,9 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
         side_per_unit = (side_yield_h / units_h) if units_h > 0 else 0.0
         patience = (patience_analysis(depth, top_price, units_h, costs_per_unit, side_per_unit)
                     if not to_npc else NO_PATIENCE)
+        # Beim NPC zaehlt kein Marktschnitt: er zahlt immer denselben Preis.
+        averages = (gold_at_averages(depth, units_h, material_h, side_yield_h)
+                    if not to_npc else {key: (None, None) for key in AVERAGE_KEYS})
 
         rows.append({
             "Rang": 0,   # wird nach der Neusortierung vergeben
@@ -1380,6 +1400,7 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
                                 if patience["offers_in_book"] is not None else None),
             "Preis vs 30-Tage-Schnitt": f"{position:+.0%}" if position is not None else None,
             "Markt-Trend": trend or None,
+            **_average_cells(averages),
             "Gold/h realistisch": round(revenue + side_yield_h - material_h),
             "NPC-Preis": round(npc, 2) if npc else None,
             "NPC besser": bool(npc > average) if not to_npc else True,
@@ -1536,11 +1557,23 @@ SKILL_LEVEL_COLUMNS = ["Skill", "Level", "Item", "Gold/h", "Gold/h_Worst", "Gold
 # ---------------------------------------------------------------
 
 SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Standard ohne Ausrüstung", "Mit Ausrüstung",
-                   "Trank-Bonus/h", "Mit Trank", "Verkauf an"]
+                   "Trank-Bonus/h", "Mit Trank", "Verkauf an",
+                   # Jetzt gegen den gehandelten Schnitt: Preise und was eine Stunde
+                   # dazu braechte (aus der Begruendung, nur fuer gemessene Items).
+                   "Gebot", "Ø Tag", "Ø Woche", "Ø Monat", "vs Ø Monat", "Trend",
+                   "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat"]
+
+# Spalte der Zusammenfassung -> Spalte der Begruendung, aus der sie kommt.
+SUMMARY_FROM_REASON = {
+    "Ø Tag": "Ø 1 Tag", "Ø Woche": "Ø 7 Tage", "Ø Monat": "Ø 30 Tage",
+    "Trend": "Markt-Trend", "Gold/h Ø Tag": "Gold/h zum Ø 1 Tag",
+    "Gold/h Ø Woche": "Gold/h zum Ø 7 Tage", "Gold/h Ø Monat": "Gold/h zum Ø 30 Tage",
+}
 
 
 def build_summary_df(df_rec: pd.DataFrame, when: datetime | None = None,
-                     top: int = SUMMARY_TOP_N) -> pd.DataFrame:
+                     top: int = SUMMARY_TOP_N,
+                     df_reason: pd.DataFrame | None = None) -> pd.DataFrame:
     """Die besten `top` selbst farmbaren Items DIESES Laufs, in drei Stufen.
 
     `Mit Ausrüstung` ist die Zahl, nach der gerankt wird (`Gold/h realistisch`),
@@ -1549,20 +1582,45 @@ def build_summary_df(df_rec: pd.DataFrame, when: datetime | None = None,
     Uebersicht beantwortet "was farme ich", und otherworldly_bar mit 0,03 Stueck
     je Stunde stuende sonst immer oben. Dieselbe Regel wie im Verlauf
     (`history.summary_rows`), damit beide Blaetter dieselben Zeilen meinen.
+
+    Aus der Begruendung (`df_reason`) kommen Gebot gegen Schnitt: die drei
+    gehandelten Schnitte, wie weit das Gebot unter dem Monatsschnitt liegt, der
+    Trend - und was eine Stunde zum jeweiligen Schnitt braechte. Ein Item ohne
+    Messung hat das nicht (leer, nicht 0).
     """
     if df_rec.empty or "Alles selbst farmbar" not in df_rec.columns:
         return pd.DataFrame(columns=SUMMARY_COLUMNS)
     own = df_rec[df_rec["Alles selbst farmbar"].astype(bool)].head(top)
     stamp = (when or datetime.now()).strftime("%Y-%m-%d %H:%M")
+    measured = ({z["Item"]: z for z in df_reason.to_dict("records")}
+                if df_reason is not None and not df_reason.empty else {})
     rows = []
     for n, (_, r) in enumerate(own.iterrows(), 1):
         gold = _num(r.get("Gold/h realistisch"))
         bonus = _num(r.get("Trank-Bonus/h"))
-        rows.append({"Datum": stamp, "Platz": n, "Item": r["Item"],
-                     "Standard ohne Ausrüstung": _rounded(r.get(PLAIN_COLUMN)),
-                     "Mit Ausrüstung": round(gold), "Trank-Bonus/h": round(bonus),
-                     "Mit Trank": round(gold + bonus), "Verkauf an": r.get("Verkauf an")})
+        row = {"Datum": stamp, "Platz": n, "Item": r["Item"],
+               "Standard ohne Ausrüstung": _rounded(r.get(PLAIN_COLUMN)),
+               "Mit Ausrüstung": round(gold), "Trank-Bonus/h": round(bonus),
+               "Mit Trank": round(gold + bonus), "Verkauf an": r.get("Verkauf an")}
+        row.update(_summary_averages(r, measured.get(r["Item"])))
+        rows.append(row)
     return pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
+
+
+def _summary_averages(rec_row, reason_row) -> dict:
+    """Gebot, Schnitte, Abstand zum Monat, Trend und Gold/h zum Schnitt einer Zeile."""
+    bid = rec_row.get("Spieler-Gebot (brutto)")
+    out = {"Gebot": None if bid is None or pd.isna(bid) else bid}
+    if reason_row is None:
+        return out
+    for column, source in SUMMARY_FROM_REASON.items():
+        value = reason_row.get(source)
+        out[column] = None if value is None or (not isinstance(value, str) and pd.isna(value)) else value
+    month = out.get("Ø Monat")
+    # Brutto gegen brutto, wie `price_position`: die Schnitte kennen keine Steuer.
+    out["vs Ø Monat"] = (round(out["Gebot"] / month - 1.0, 4)
+                         if out["Gebot"] and month else None)
+    return out
 
 
 def build_history_df(df_summary: pd.DataFrame, path: str = HISTORY_PATH,
@@ -1607,6 +1665,9 @@ SUMMARY_JSON_KEYS = {
     "Datum": "date", "Platz": "place", "Item": "item",
     "Standard ohne Ausrüstung": "standard", "Mit Ausrüstung": "gear",
     "Trank-Bonus/h": "potion", "Mit Trank": "with_potion", "Verkauf an": "sold_to",
+    "Gebot": "bid", "Ø Tag": "avg_day", "Ø Woche": "avg_week", "Ø Monat": "avg_month",
+    "vs Ø Monat": "vs_month", "Trend": "trend",
+    "Gold/h Ø Tag": "gold_day", "Gold/h Ø Woche": "gold_week", "Gold/h Ø Monat": "gold_month",
 }
 
 
@@ -1677,7 +1738,8 @@ def _write_overview(writer, df_summary: pd.DataFrame | None, df_history: pd.Data
 
 
 def _format_overview(ws, frame: pd.DataFrame):
-    number_columns = ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h", "Mit Trank")
+    number_columns = ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h", "Mit Trank",
+                      "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat")
     ws.freeze_panes = "A2"
     for idx, column in enumerate(frame.columns, 1):
         letter = get_column_letter(idx)
@@ -2113,7 +2175,7 @@ def main():
         build_price_sensitivity_chart(df_sensitivity, npc_items)
 
     # Das Wichtigste dieses Laufs, und der Verlauf aus der Historie darunter.
-    df_summary = build_summary_df(df_recommendation)
+    df_summary = build_summary_df(df_recommendation, df_reason=df_reason)
     df_history = build_history_df(df_summary) if HISTORY_ENABLED else df_summary
 
     export_path = EXPORT_PATH

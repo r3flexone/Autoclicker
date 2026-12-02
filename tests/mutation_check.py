@@ -227,6 +227,10 @@ CASES = {
         "market_analysis.history", "summary_rows",
         "AND instr(COALESCE(i.warnungen, ''), ?) = 0", "AND instr(COALESCE(i.warnungen, ''), ?) >= 0",
         "test_market_analysis.HistoryTest.test_verlauf_zeigt_die_selbst_farmbaren_je_lauf"),
+    "gold-at-average-side-yield": (
+        "market_analysis.orderbook", "gold_at_averages",
+        "+ side_per_hour - cost_per_hour)", "- cost_per_hour)",
+        "test_market_analysis.OrderbookTest.test_gold_zum_schnitt_rechnet_wie_das_gebot"),
     # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
     # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
     # zaehlt als nicht erkannt.

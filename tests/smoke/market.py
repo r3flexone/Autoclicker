@@ -32,7 +32,10 @@ def setup(with_file=True):
     if with_file:
         now = "2026-12-02 20:25"
         top = [_row(now, 1, "cooked_anglerfish", 288872, 112660, 8502),
-               _row(now, 2, "oak", 239043, 93227, 11053),
+               # Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g, steigend.
+               dict(_row(now, 2, "oak", 239043, 93227, 11053),
+                    bid=72, avg_day=99, avg_week=96, avg_month=85, vs_month=-0.1529,
+                    trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178),
                _row(now, 3, "titanium_platebody", 190390, 76809, 6258, "NPC-Vendor")]
         history = top + [_row("2026-10-04 02:07", 1, "oak", 319845),
                          _row("2026-09-13 10:43", 1, "oak", 356880)]
@@ -85,7 +88,24 @@ def run():
         left = f.text("#mkt-left")
         expect("Analyse starten" in left and "Letzter Lauf · 02.12.26 20:25" in left,
                f"links fehlen Start und Stand: {left[:200]!r}")
+        expect("−15 % ↗" in f.text(".mkt-row:nth-of-type(2)"),
+               f"die Marke Gebot gegen Monatsschnitt fehlt: {f.text('.mkt-row:nth-of-type(2)')!r}")
         f.image("markt")
+
+        # **Umschalten auf den Monatsschnitt verlaengert oak** (286.178 statt
+        # 239.043) — und ohne Schnitt (nicht gemessen) wird eine Zeile blass.
+        bar = ".mkt-row:nth-of-type(2) .mkt-bar"
+        length = ("b => [...b.children].reduce((s, c) => s + c.getBoundingClientRect().width, 0)")
+        before = f.page.eval_on_selector(bar, length)
+        f.click_text("#mkt-middle .segment button", "Ø Monat")
+        after = f.page.eval_on_selector(bar, length)
+        expect(after > before * 1.1, f"zum Monatsschnitt muss oak laenger sein: {before} -> {after}")
+        expect("Was-wäre-wenn" in f.text("#mkt-middle"), "der Hinweis aufs Was-wäre-wenn fehlt")
+        expect(f.count(".mkt-row.no-value") == 2,
+               f"zwei Zeilen ohne Schnitt erwartet, da: {f.count('.mkt-row.no-value')}")
+        f.image("markt_monat")
+        f.click_text("#mkt-middle .segment button", "Jetzt (Gebot)")
+        expect(f.count(".mkt-row.no-value") == 0, "zurueck beim Gebot ist keine Zeile blass")
 
         # **Ein Klick auf eine Zeile tauscht den Verlauf aus** — oak stand in
         # drei Laeufen oben.

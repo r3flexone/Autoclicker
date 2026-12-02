@@ -199,6 +199,33 @@ def patience_analysis(depth: dict | None, top_bid: float, units_per_hour: float,
     }
 
 
+# Tag, Woche, Monat - in dieser Reihenfolge, wie sie das Studio anbietet.
+AVERAGE_KEYS = ("Avg1D", "Avg7D", "Avg30D")
+
+
+def gold_at_averages(depth: dict | None, units_per_hour: float, cost_per_hour: float,
+                     side_per_hour: float = 0.0) -> dict:
+    """Was eine Stunde brächte, wenn man zum 1-, 7- und 30-Tage-Schnitt verkaufte.
+
+    ``{"Avg1D": (Preis, Gold/h), ...}``; ohne Schnitt (kein Handel) ``(None, None)``.
+    Dieselbe Rechnung wie fürs Gebot - gleiche Menge, gleiche Kosten, gleiche
+    Steuer auf ein Angebot von einer Stunde (mindestens ein Stück), gleicher
+    Nebenertrag -, nur der Preis ist ein anderer. Ein **Was-wäre-wenn**: zum
+    Schnitt wird nicht sofort verkauft, und wie tief das Buch dort ist, sagt er
+    nicht. Er beantwortet die Frage "ist das Gebot gerade ungewöhnlich niedrig".
+    """
+    out = {}
+    lot = max(units_per_hour, 1.0)
+    for key in AVERAGE_KEYS:
+        price = float((depth or {}).get(COMPREHENSIVE_AVG_FIELDS[key]) or 0)
+        if price > 0 and units_per_hour > 0:
+            out[key] = (price, units_per_hour * net_player_price(price, lot)
+                        + side_per_hour - cost_per_hour)
+        else:
+            out[key] = (None, None)
+    return out
+
+
 def price_position(reference: float, depth: dict | None) -> tuple[float | None, str]:
     """Position gegen 30-Tage-Schnitt und vorsichtiger 1/7/30-Tage-Trend.
 

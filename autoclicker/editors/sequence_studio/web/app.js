@@ -7064,16 +7064,72 @@ function mktShort(n) {
   return n >= 1e6 ? repNumber(n / 1e6, 1) + "M" : n >= 1e3 ? repNumber(n / 1e3) + "k" : repNumber(n);
 }
 
+/* Welcher Preis die Balken trägt: das Gebot (was man JETZT bekommt, die Zahl
+ * des Rangs) oder einer der gehandelten Schnitte (was eine Stunde dazu
+ * brächte — ein Was-wäre-wenn, nicht im Rang). Reiner Ansichtszustand. */
+const MKT_BASES = [
+  ["now", "Jetzt (Gebot)", "gear", "bid"],
+  ["day", "Ø Tag", "gold_day", "avg_day"],
+  ["week", "Ø Woche", "gold_week", "avg_week"],
+  ["month", "Ø Monat", "gold_month", "avg_month"],
+];
+let marketBasis = "now";
+
+function mktBasis() {
+  return MKT_BASES.find((b) => b[0] === marketBasis) || MKT_BASES[0];
+}
+
+/** Gold/h einer Zeile zur gewählten Preisbasis — `null`, wenn es dafür keinen
+ *  Schnitt gibt (Item nicht gemessen, NPC-Verkauf, Lauf von davor). */
+function mktValue(z) {
+  const v = z[mktBasis()[2]];
+  return v === null || v === undefined ? null : v;
+}
+
+function mktBasisSwitch(top) {
+  const any = top.some((z) => z.avg_month !== null && z.avg_month !== undefined);
+  if (!any) return null;     // ein Lauf von vor den Schnitten: nichts umzuschalten
+  return el("div", {},
+    el("div", {class: "mkt-basis"},
+      el("span", {class: "hint"}, "Preis:"),
+      segment(MKT_BASES.map(([key, label]) => ({value: key, text: label})), marketBasis,
+              (key) => { marketBasis = key; marketRenderMiddle(); })),
+    marketBasis === "now" ? null : el("p", {class: "hint mkt-which"},
+      "Was-wäre-wenn: dieselbe Stunde zum " + mktBasis()[1] + " verkauft — zum Schnitt "
+      + "verkauft man nicht sofort, der Rang bleibt beim Gebot. Den Standard gibt es "
+      + "nur zum Gebot; blasse Zeilen haben keinen Schnitt (nicht gemessen oder NPC)."));
+}
+
+/** „−15 % ↗“: wie weit das Gebot vom Monatsschnitt weg ist, und wohin der
+ *  Markt läuft (Tag gegen Woche gegen Monat). */
+const MKT_TREND = {steigend: "↗", fallend: "↘", seitwaerts: "→"};
+
+function mktBadge(z) {
+  if (z.vs_month === null || z.vs_month === undefined) return el("span", {class: "mkt-badge"});
+  const pct = Math.round(z.vs_month * 100);
+  const text = (pct > 0 ? "+" : pct < 0 ? "−" : "±") + Math.abs(pct) + " % "
+    + (MKT_TREND[z.trend] || "");
+  return el("span", {
+    class: "mkt-badge mono" + (pct <= -10 ? " low" : pct >= 10 ? " high" : ""),
+    title: "Gebot " + repNumber(z.bid) + " g gegen Ø Monat " + repNumber(z.avg_month)
+      + " g (Ø Woche " + repNumber(z.avg_week) + ", Ø Tag " + repNumber(z.avg_day) + ")"
+      + "\nTrend: " + (z.trend || "—") + " — Tag gegen Woche gegen Monat"}, text);
+}
+
 function mktRow(z, scale) {
   const width = (n) => Math.max(0, (n || 0) / scale * 100).toFixed(2) + "%";
-  // Der Standard liegt unter der Zahl mit Ausrüstung; fehlt er (Lauf von
-  // davor), ist der ganze Balken blau.
-  const gear = z.gear || 0;
-  const plain = Math.min(z.standard || 0, gear);
+  const now = marketBasis === "now";
+  const value = mktValue(z);
+  // Der Standard ist zum GEBOT gerechnet; er steht deshalb nur bei „Jetzt“.
+  // Fehlt er (Lauf von davor), ist der ganze Balken blau.
+  const gear = value || 0;
+  const plain = now ? Math.min(z.standard || 0, gear) : 0;
   return el("button", {
-    class: "mkt-row" + (z.item === M.item ? " on" : ""),
+    class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
     title: z.item + "\nohne Ausrüstung: " + mktGold(z.standard)
-      + "\nmit Ausrüstung: " + mktGold(z.gear) + "\nTrank: " + mktPlus(z.potion)
+      + "\nmit Ausrüstung (jetzt): " + mktGold(z.gear) + "\nTrank: " + mktPlus(z.potion)
+      + (z.avg_month ? "\nzum Ø Tag / Woche / Monat: " + mktGold(z.gold_day) + " / "
+         + mktGold(z.gold_week) + " / " + mktGold(z.gold_month) : "")
       + (z.sold_to ? "\nVerkauf an: " + z.sold_to : "") + "\n\nKlick: Verlauf zeigen",
     onclick: () => renderMarket({item: z.item})},
     el("span", {class: "mkt-name"}, z.item + (z.sold_to === "NPC-Vendor" ? " (NPC)" : "")),
@@ -7084,11 +7140,13 @@ function mktRow(z, scale) {
       el("span", {class: "mkt-bar"},
         el("span", {class: "mkt-fill mkt-standard", style: "width:" + width(plain)}),
         el("span", {class: "mkt-fill mkt-gear", style: "width:" + width(gear - plain)}),
-        el("span", {class: "mkt-fill mkt-potion", style: "width:" + width(z.potion)}))));
+        el("span", {class: "mkt-fill mkt-potion",
+                    style: "width:" + width(value === null ? 0 : z.potion)}))),
+    mktBadge(z));
 }
 
 function mktChart(top) {
-  const highest = top.reduce((m, z) => Math.max(m, (z.gear || 0) + (z.potion || 0),
+  const highest = top.reduce((m, z) => Math.max(m, (mktValue(z) || 0) + (z.potion || 0),
                                                 z.standard || 0), 0) || 1;
   const step = mktStep(highest);
   const ticks = Math.ceil(highest / step);
@@ -7099,7 +7157,7 @@ function mktChart(top) {
   for (let i = 0; i <= ticks; i++)
     axis.appendChild(el("span", {class: "mkt-tick mono", style: "left:" + (i / ticks * 100) + "%"},
       mktShort(i * step)));
-  chart.appendChild(el("div", {class: "mkt-axis"}, el("span"), axis));
+  chart.appendChild(el("div", {class: "mkt-axis"}, el("span"), axis, el("span")));
   return chart;
 }
 
@@ -7138,7 +7196,7 @@ function marketRenderMiddle() {
                       : "Letzter Lauf vom " + repBegin((top[0] && top[0].date) || M.created))
       + (top.some((z) => z.standard !== null && z.standard !== undefined) ? "."
          : " — damals ohne Standard und Trank erfasst.")),
-    mktLegend(), mktChart(top));
+    mktBasisSwitch(top), mktLegend(), mktChart(top));
   target.appendChild(card);
 }
 

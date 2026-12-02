@@ -22,7 +22,7 @@ from market_analysis.config import (
     COMPREHENSIVE_AVG_FIELDS, GOLD_ITEM_ID, net_player_price, saving_factor,
 )
 from market_analysis.orderbook import (
-    bids_for_measurement, buy_levels_from_depth, corrected_top, implausible_top,
+    bids_for_measurement, buy_levels_from_depth, corrected_top, gold_at_averages, implausible_top,
     patience_analysis, price_position, sell_levels_from_depth, walk_orderbook,
 )
 from market_analysis.recipes import cost_factor, normalize_recipe, skill_cfg
@@ -590,6 +590,22 @@ class OrderbookTest(unittest.TestCase):
         without = patience_analysis(depth, 11, 1943.3, 0)["gold_h"]
         with_side = patience_analysis(depth, 11, 1943.3, 0, side_per_unit=35.0)["gold_h"]
         self.assertAlmostEqual(with_side - without, 1943.3 * 35.0)
+
+    def test_gold_zum_schnitt_rechnet_wie_das_gebot(self):
+        """Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g. Dieselbe Stunde
+        zum Schnitt verkauft - gleiche Menge, gleiche Steuer, gleiche Kosten und
+        gleicher Nebenertrag, nur der Preis ist ein anderer."""
+        depth = {COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 99, COMPREHENSIVE_AVG_FIELDS["Avg7D"]: 96,
+                 COMPREHENSIVE_AVG_FIELDS["Avg30D"]: 85}
+        out = gold_at_averages(depth, 3400.0, 1000.0, side_per_hour=500.0)
+        self.assertEqual(list(out), ["Avg1D", "Avg7D", "Avg30D"])
+        for key, price in (("Avg1D", 99), ("Avg7D", 96), ("Avg30D", 85)):
+            self.assertEqual(out[key][0], price)
+            self.assertAlmostEqual(out[key][1], 3400 * net_player_price(price, 3400) + 500 - 1000)
+        # Kein Handel, kein Schnitt - und eine langsame Kette bietet ein ganzes Stueck an.
+        self.assertEqual(gold_at_averages({}, 3400, 0)["Avg1D"], (None, None))
+        slow = gold_at_averages({COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 99}, 0.5, 0)["Avg1D"][1]
+        self.assertAlmostEqual(slow, 0.5 * 99)       # 99 g < 100 g: steuerfrei
 
     def test_langsame_kette_misst_ohne_das_beste_gebot(self):
         """otherworldly_shield, 130 h je Stueck: ein Gebot zu 600 Mio., das naechste
@@ -1542,6 +1558,21 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertEqual(old["Mit Ausrüstung"], 228_000)
         self.assertTrue(_pd.isna(old["Trank-Bonus/h"]) and _pd.isna(old["Mit Trank"]))
 
+    def test_zusammenfassung_traegt_gebot_gegen_schnitt(self):
+        """Gebot, die drei Schnitte, Abstand zum Monat, Trend und Gold/h zum Schnitt
+        kommen aus der Begruendung - ein Item ohne Messung bleibt dort leer."""
+        reason = _pd.DataFrame([{"Item": "oak", "Ø 1 Tag": 99.0, "Ø 7 Tage": 96.0,
+                                 "Ø 30 Tage": 85.0, "Markt-Trend": "steigend",
+                                 "Gold/h zum Ø 1 Tag": 333_313, "Gold/h zum Ø 7 Tage": 323_213,
+                                 "Gold/h zum Ø 30 Tage": 286_178}])
+        out = _analysis.build_summary_df(self._overview_rec(), df_reason=reason).set_index("Item")
+        oak = out.loc["oak"]
+        self.assertEqual((oak["Gebot"], oak["Ø Tag"], oak["Ø Woche"], oak["Ø Monat"], oak["Trend"]),
+                         (71, 99.0, 96.0, 85.0, "steigend"))
+        self.assertAlmostEqual(oak["vs Ø Monat"], 71 / 85 - 1, places=4)
+        self.assertEqual(oak["Gold/h Ø Monat"], 286_178)
+        self.assertTrue(_pd.isna(out.loc["anglerfish", "Ø Monat"]))
+
     def test_zusammenfassung_als_json_fuers_studio(self):
         """Dieselben Zeilen wie die Blaetter, mit Schluesseln, die das Studio liest
         (`bridge_market.py`): leer bleibt `null`, Gold ist eine ganze Zahl."""
@@ -1561,9 +1592,12 @@ class MeasurementRankingTest(unittest.TestCase):
         data = json.loads(open(target, encoding="utf-8").read())
         self.assertEqual(count, 2)
         self.assertEqual(data["created"], "2026-12-02 20:00")
-        self.assertEqual(data["top"][1], {"date": "2026-12-02 20:00", "place": 2, "item": "oak",
-                                          "standard": 93_227, "gear": 239_043, "potion": 11_053,
-                                          "with_potion": 250_096, "sold_to": "Spieler"})
+        expected = {"date": "2026-12-02 20:00", "place": 2, "item": "oak",
+                    "standard": 93_227, "gear": 239_043, "potion": 11_053,
+                    "with_potion": 250_096, "sold_to": "Spieler"}
+        self.assertEqual({k: data["top"][1][k] for k in expected}, expected)
+        # Ohne Begruendung keine Schnitte: leer, nicht 0.
+        self.assertIsNone(data["top"][1]["avg_month"])
         old = data["history"][-1]
         self.assertEqual((old["item"], old["gear"], old["potion"], old["standard"]),
                          ("oak", 228_000, None, None))

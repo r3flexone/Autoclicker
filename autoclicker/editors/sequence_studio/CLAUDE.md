@@ -1600,6 +1600,14 @@ Import-Baum getrennt. Vier Regeln:
   (grau / blau) waren der erste Wurf, und Grau war gewünscht weg; im selben Balken sieht man, wie viel die
   Ausrüstung ausmacht, ohne zwei Längen zu vergleichen.
 
+**Jetzt gegen Schnitt** (gewünscht am 02.12.2026: „beides, was ich gerade bekomme und
+was mit dem Durchschnitt“): ein Umschalter über dem Diagramm wählt die Preisbasis —
+Gebot (die Zahl des Rangs) oder Ø Tag / Woche / Monat (Was-wäre-wenn aus der Analyse,
+`gold_at_averages`) —, und je Zeile steht der Abstand des Gebots zum Monatsschnitt mit
+Trendpfeil. Die Wahl ist reiner Ansichtszustand (`marketBasis`), gerechnet wird in der
+Analyse. Den Standard ohne Ausrüstung gibt es nur zum Gebot; Zeilen ohne Schnitt (nicht
+gemessen, NPC) werden blass statt mit 0 gezeichnet.
+
 Mit dem zehnten Reiter lief der Kopf bei 960 px in eine zweite Zeile; die
 Reiter rücken dort deshalb auf 3 px Rand zusammen.
 

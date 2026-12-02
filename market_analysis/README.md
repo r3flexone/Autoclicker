@@ -538,6 +538,14 @@ history.last_runs(conn, 5)        # wann, mit welchem Code, welcher Config
 Neben der Excel-Datei entsteht `output/zusammenfassung.json`: dieselben Zeilen wie die
 Blätter „Zusammenfassung" und „Verlauf", mit englischen Schlüsseln (`date`, `place`,
 `item`, `standard`, `gear`, `potion`, `with_potion`, `sold_to`) – leer bleibt `null`.
+Seit dem 02.12.2026 trägt jede gemessene Zeile dazu **Gebot gegen Schnitt**: die drei
+gehandelten Schnitte (`avg_day`, `avg_week`, `avg_month`), wie weit das Gebot unter oder
+über dem Monatsschnitt liegt (`vs_month`), den Trend (Tag gegen Woche gegen Monat) und
+was dieselbe Stunde zum jeweiligen Schnitt brächte (`gold_day` …, `gold_at_averages()` in
+`orderbook.py`: gleiche Menge, Kosten, Steuer und Nebenertrag, nur der Preis anders).
+Ein **Was-wäre-wenn**, nicht im Rang – zum Schnitt verkauft man nicht sofort; im Blatt
+„Begründung" stehen dieselben Werte als Spalten `Ø …` und `Gold/h zum Ø …`.
+
 Der Reiter **„Markt"** des Sequenz-Studios zeigt sie grafisch (Kacheln, Balken je Item,
 Verlauf eines Items) und startet die Analyse auf Knopfdruck als eigenen Prozess
 (`python -m market_analysis.analysis`, Ausgabe in `output/analyse.log`). Importiert wird
