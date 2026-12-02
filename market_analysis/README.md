@@ -284,6 +284,7 @@ wäre kürzer und liesse sich für den eigenen Account nicht mehr richtig einste
 | Upgrade | Schalter | spart | wirkt auf |
 |---|---|---|---|
 | Potion of Trickery | `POTION_OF_TRICKERY_ACTIVE` | 25 % (vorher 50 %) | Saatgut beim Farming |
+| Potion of Trickery | `TRICKERY_GOLD_IN_GOLD_H` (aus) | 25 % Chance | Verkaufspreis (Grundwert) obendrauf beim Sammeln – immer als `Trank-Bonus/h` sichtbar |
 | Seed Storage | `SEED_STORAGE_ACTIVE` | 10 % | Saatgut beim Farming |
 | Ore Storage | `ORE_STORAGE_ACTIVE` | 10 % | Erz-Zeile der `*_bar`-Rezepte |
 | Smelting Magic | `SMELTING_MAGIC_ACTIVE` | 30 % | Erz-Zeile der `*_bar`-Rezepte |
@@ -535,16 +536,35 @@ Differenz steht in den `_Worst`-Spalten. Bei `titanium_bar` sind das 41 % Unters
 > Auflösen: 100 Bars schmelzen und den Verbrauch notieren. Bei titanium_bar wären es
 > 210 Erz + **630** Kohle (best) gegen 210 Erz + **900** Kohle (worst).
 
-**Auto-Cook-Chance.** `AUTO_COOK_CHANCE = 0.5` ist eine Annahme.
+**Planken bei Oak.** Das Detailfenster zeigt ~162 Planken je Stunde zusätzlich
+(02.12.2026). Woher, ist offen; die Analyse rechnet sie nicht mit.
 
-> Auflösen: 100 Fischzüge, roh und gekocht zählen.
+## Geklärte Abweichungen zum Spiel
 
-**XP bei Woodcutting.** oak zeigt ingame 27,2 statt der gerechneten 26,25 – Faktor 1,554
-statt 1,50. Da wirkt eine Woodcutting-spezifische Quelle, die das Modell nicht kennt.
-Betrifft nur `XP/h` und `Gold per XP`, **nicht** Gold/h.
+**+4 % XP sind Resin, nicht der Normalfall.** Die Detailfenster zeigten am 02.12.2026
+auf jedem Skill ein +4 % mit skillspezifischem Symbol – das war auch die alte Lücke bei
+oak (27,2 statt 26,25 XP je Aktion). Es kommt von Bonus-XP-Items (Resin), die nicht
+immer vorhanden sind; gerechnet wird deshalb **ohne** (`DAILY_BOOST_ACTIVE = False`).
+Ingame liegt XP/h dann 4 % über der Analyse. Betrifft nur die XP-Spalten, nicht Gold/h.
 
-**Daily Boost.** Das Wiki nennt +30 % XP für 2 h, gemessen wurden +4 %. Steht auf
-`DAILY_BOOST_ACTIVE = False` und betrifft ebenfalls nur die XP-Spalten.
+**Gold-Beute beim Sammeln ist Potion of Trickery** (`GATHERING_GOLD_SHARE`). Der Trank
+gibt mit 25 % Chance den Verkaufspreis des gesammelten Items obendrauf. Die
+Detailfenster der Gathering-Skills zeigen das als Gold, gemessen **25 % des
+Grundwerts** je Stück (oak 11.000/h, coal_ore 3.742, titanium_ore 11.200, sea_serpent
+14.100 – je ±0,1 %); titanium_bar (Smithing) zeigt keins.
+
+Der Trank ist ein Verbrauchsgut wie Resin, deshalb zählt er **standardmässig nicht**
+ins Gold/h (`TRICKERY_GOLD_IN_GOLD_H = False`). Was er brächte, steht trotzdem bei
+jedem Item in der Spalte `Trank-Bonus/h` (Empfehlung, Ketten, Rohdaten) – auch für die
+Sammelschritte in Ketten (Erz im titanium_bar). Er geht nie durchs Orderbuch: er ist
+schon Gold. Mit `True` zählt er zusätzlich ins Gold/h und in die Rangfolge.
+
+**Was die Spiel-Schätzung anders rechnet** (kein Fehler hier): „Player market value"
+im Detailfenster ist der 1-Tages-Schnitt (titanium_bar: 909.135 / 267 = 3.405 g), die
+Analyse verkauft ins Gebot. Und „Estimated material loss" zieht die Smelting-Magic-
+Ersparnis nicht ab (titanium_bar: 3 × 154,7 + 9 × 11 = 563 g Grundwert je Aktion, genau
+150.400 / 267), während „Materials will last" sie anrechnet (57.900 / (3 × 0,7) ≈ 27.571
+Aktionen).
 
 ## Bekannte Vereinfachungen
 

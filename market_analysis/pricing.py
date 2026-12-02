@@ -21,17 +21,17 @@ from typing import NamedTuple
 
 try:
     from .config import (
-        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GOLD_ITEM_ID, GOLD_ITEM_PRICE,
-        MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
+        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GATHERING_GOLD_SHARE, GOLD_ITEM_ID,
+        GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, net_player_price, skill_cfg,
     )
 except ImportError:  # direkter Skriptstart
     from config import (  # type: ignore
-        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GOLD_ITEM_ID, GOLD_ITEM_PRICE,
-        MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
+        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GATHERING_GOLD_SHARE, GOLD_ITEM_ID,
+        GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, net_player_price, skill_cfg,
     )
 
 
@@ -240,6 +240,18 @@ class IngredientPrice(NamedTuple):
     known: bool
 
 
+def gathering_gold(skill: str, item_id, amount: float, item_info_map: dict | None) -> float:
+    """Gold-Beute fuer `amount` gesammelte Stueck von `item_id` (s. GATHERING_GOLD_SHARE).
+
+    Nur in Gathering-Skills, und am GRUNDWERT des Items, nicht am NPC-Preis: das
+    Spiel rechnet sie ohne die Verkaufsboni (coal_ore: 25 % von 11 g, nicht von 12,7 g).
+    """
+    if amount <= 0 or GATHERING_GOLD_SHARE <= 0 or not skill_cfg(skill).is_gathering:
+        return 0.0
+    base = (item_info_map or {}).get(item_id, {}).get("base_value", 0) or 0
+    return amount * base * GATHERING_GOLD_SHARE
+
+
 def ingredient_price(item_id, market_map: dict) -> IngredientPrice:
     """Was ein Stueck dieser Zutat am Markt kostet - und ob der Preis bekannt IST.
 
@@ -336,6 +348,10 @@ class Chain(NamedTuple):
     # die Begruendung auch den Nebenertrag durchs Orderbuch verkaufen kann statt ihn
     # zum Papier-Wert stehen zu lassen.
     side_items: tuple = ()
+    # Gold-Beute aller Sammelschritte der Kette (s. `gathering_gold`). Eigenes Feld
+    # und nicht Teil von `side_yield`: die Begruendung ersetzt den Nebenertrag durch
+    # seinen Verkauf im Orderbuch, und Gold verkauft man nicht.
+    gathering_gold: float = 0.0
 
 
 def _empty(costs: float = 0.0, liquidity: float = 0.0, self_sufficient: bool = False,
@@ -399,10 +415,11 @@ def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_coo
     actions_needed = qty_needed / recipe["item_amount"]
     time_ms = actions_needed * recipe["base_time_ms"]
     steps_list = [(recipe["name"], recipe["skill"], qty_needed, time_ms)]
+    gold = gathering_gold(recipe["skill"], item_id, qty_needed, item_info_map)
 
     return _subchains(recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited, depth, max_depth,
-                        time_ms, steps_list, 0.0, ())
+                        time_ms, steps_list, 0.0, (), gold)
 
 
 def _bought(item_id, market_map: dict, item_info_map: dict, qty_needed: float) -> Chain:
@@ -453,15 +470,19 @@ def _fishing_with_auto_cook(item_id, fish_source_id, cooked_id, market_map, reci
         channel = effective_sell_price(other_id, market_map, item_info_map, other_per_hour)
         side_yield = channel.price * other_amount
         side_items = ((other_id, other_amount, channel.npc_price),)
+    # Der ganze Fang zaehlt, zum Grundwert des rohen Fischs - auch die gekochte
+    # Haelfte (sea_serpent: 14.100 Gold/h = 113 Fische x 500 g x 25 %).
+    gold = gathering_gold(fish_recipe["skill"], fish_source_id,
+                          actions_needed * per_action, item_info_map)
 
     return _subchains(fish_recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited | {fish_source_id, cooked_id},
-                        depth, max_depth, time_ms, steps_list, side_yield, side_items)
+                        depth, max_depth, time_ms, steps_list, side_yield, side_items, gold)
 
 
 def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cooked,
                  item_info_map, visited, depth, max_depth, time_ms, steps_list,
-                 side_yield, side_items) -> Chain:
+                 side_yield, side_items, gold=0.0) -> Chain:
     """Die Zutaten einer Stufe aufloesen und alles zu einer Kette zusammenfuehren.
 
     Nebenprodukte werden je Item zusammengezaehlt: power_pizza fischt zander UND
@@ -479,6 +500,7 @@ def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cook
         time_ms += part.time_ms
         total += part.costs
         side_yield += part.side_yield
+        gold += part.gathering_gold
         max_ratio = max(max_ratio, part.liquidity)
         self_sufficient = self_sufficient and part.self_sufficient
         costs_known = costs_known and part.costs_known
@@ -489,7 +511,7 @@ def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cook
 
     return Chain(time_ms, total, steps_list, max_ratio, self_sufficient, side_yield,
                  costs_known, tuple(dict.fromkeys(missing_ones)),
-                 tuple((item, qty, npc) for item, (qty, npc) in sides.items()))
+                 tuple((item, qty, npc) for item, (qty, npc) in sides.items()), gold)
 
 
 # ---------------------------------------------------------------

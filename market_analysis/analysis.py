@@ -40,7 +40,7 @@ try:
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS,
         SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from .orderbook import (
         NO_PATIENCE, bids_for_measurement, buy_levels_from_depth, corrected_top,
@@ -48,8 +48,9 @@ try:
         walk_orderbook,
     )
     from .pricing import (
-        thin_top_bid, chain_reliability, effective_sell_price, is_player_shop_tradeable,
-        cost_per_action, export_market_values, price_anomaly, resolve_chain,
+        thin_top_bid, chain_reliability, effective_sell_price, gathering_gold,
+        is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
+        resolve_chain,
         weighted_gold, wide_spread,
     )
     from .recipes import build_all_recipes
@@ -71,7 +72,7 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS,
         SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from orderbook import (  # type: ignore
         NO_PATIENCE, bids_for_measurement, buy_levels_from_depth, corrected_top,
@@ -79,8 +80,9 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         walk_orderbook,
     )
     from pricing import (  # type: ignore
-        thin_top_bid, chain_reliability, effective_sell_price, is_player_shop_tradeable,
-        cost_per_action, export_market_values, price_anomaly, resolve_chain,
+        thin_top_bid, chain_reliability, effective_sell_price, gathering_gold,
+        is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
+        resolve_chain,
         weighted_gold, wide_spread,
     )
     from recipes import build_all_recipes  # type: ignore
@@ -268,13 +270,17 @@ def build_single_step_df(all_recipes: list, market_map: dict, item_info_map: dic
         in_chains = sell_price > 0
         exclusion_reason = channel.reason
 
-        gold_per_hour = items_per_hour * sell_price
+        # Potion of Trickery (s. GATHERING_GOLD_SHARE) - steht immer als Bonus da,
+        # zaehlt aber nur mit TRICKERY_GOLD_IN_GOLD_H ins Gold/h.
+        gathering_gold_h = gathering_gold(r["skill"], r["item_id"], items_per_hour, item_info_map)
+        gold_per_hour = items_per_hour * sell_price + _counted(gathering_gold_h)
         xp_per_hour = actions_per_hour * r["xp"]
 
         # Ø-Preis-Variante: dailyAveragePrice statt Bid, fuer Sell-Order-Strategie statt
         # Sofortverkauf (realistischer bei breitem Spread, siehe SpreadWarning). Nur
         # relevant, wenn ueberhaupt am Player-Markt verkauft wird.
         revenue_per_hour_avg = (items_per_hour * net_player_price(m["avg"], items_per_hour)
+                                + _counted(gathering_gold_h)
                                 if (not sold_to_npc and m["avg"] > 0) else None)
 
         picture = cost_per_action(r["costs"], market_map, actions_per_hour, item_info_map)
@@ -345,6 +351,7 @@ def build_single_step_df(all_recipes: list, market_map: dict, item_info_map: dic
             "Stück/h": items_per_hour,
             "Revenue/h": gold_per_hour,
             "Revenue/h (Ø-Preis)": revenue_per_hour_avg,
+            "Trank-Bonus/h": gathering_gold_h,
             "Cost/h": cost_per_hour,
             "SoldToNPC": sold_to_npc,
             "NPCPreis": channel.npc_price,
@@ -443,10 +450,16 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
         # `side_yield` steht pro Stueck Endprodukt, also mit derselben Rate wie alles
         # andere in dieser Zeile.
         side_yield_per_hour = actions_per_hour * chain.side_yield
+        # Trank-Bonus aller Sammelschritte (auch das Erz im Barren), steht neben dem
+        # Nebenertrag, weil er nicht durchs Orderbuch geht - und zaehlt nur mit
+        # TRICKERY_GOLD_IN_GOLD_H ins Gold/h.
+        gathering_gold_per_hour = actions_per_hour * chain.gathering_gold
+        counted_gold_per_hour = _counted(gathering_gold_per_hour)
         cost_per_hour = actions_per_hour * chain.costs
 
         if chain.costs_known:
-            profit_per_hour = revenue_per_hour + side_yield_per_hour - cost_per_hour
+            profit_per_hour = (revenue_per_hour + side_yield_per_hour + counted_gold_per_hour
+                               - cost_per_hour)
         else:
             profit_per_hour = None
             cost_per_hour = None
@@ -454,7 +467,8 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
         # Ø-Preis-Variante (siehe Kommentar in build_single_step_df)
         revenue_per_hour_avg = (actions_per_hour * net_player_price(m["avg"], actions_per_hour)
                                 if (not sold_to_npc and m["avg"] > 0) else None)
-        profit_per_hour_avg = (revenue_per_hour_avg + side_yield_per_hour - cost_per_hour
+        profit_per_hour_avg = (revenue_per_hour_avg + side_yield_per_hour
+                               + counted_gold_per_hour - cost_per_hour
                                if (revenue_per_hour_avg is not None and chain.costs_known)
                                else None)
 
@@ -500,6 +514,7 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
             "Revenue/h": revenue_per_hour,
             "Revenue/h (Ø-Preis)": revenue_per_hour_avg,
             "Nebenertrag/h": side_yield_per_hour,
+            "Trank-Bonus/h": gathering_gold_per_hour,
             "Nebenprodukte": ", ".join(
                 f"{item_info_map.get(item, {}).get('name', item)} {qty * actions_per_hour:,.1f}/h"
                 for item, qty, _ in chain.side_items),
@@ -778,7 +793,8 @@ def build_price_sensitivity_data(df_chain: pd.DataFrame) -> tuple[pd.DataFrame, 
         cost_per_item = (_num(row["RawMaterialCost/h"]) / units_h) if units_h > 0 else 0.0
         # Auto-Cook-Nebenertrag gehoert dazu: er faellt bei jedem Preispunkt gleich an
         # und verschoebe sonst die ganze Kurve nach unten.
-        side_per_unit = (_num(row.get("Nebenertrag/h")) / units_h) if units_h > 0 else 0.0
+        side_per_unit = ((_num(row.get("Nebenertrag/h")) + _counted(_num(row.get("Trank-Bonus/h"))))
+                         / units_h) if units_h > 0 else 0.0
         npc_price = row.get("NPCPreis", 0) or 0.0
         # Vergleichslinie: was dasselbe Zeitbudget beim NPC einbraechte (steuerfrei)
         npc_gold_h = (units_h * (npc_price + side_per_unit - cost_per_item)
@@ -886,7 +902,7 @@ def build_price_sensitivity_chart(df_sens: pd.DataFrame, npc_items: list[str],
 
 RECOMMENDATION_COLUMNS = [
     "Rang", "Item", "Skills", "Gold/h realistisch", "Gold/h Quelle", "Gold/h gewichtet", "Gold/h",
-    "Verlässlichkeit",
+    "Trank-Bonus/h", "Verlässlichkeit",
     "Gold/h (ungünstigster Fall)",
     "Sek pro Stück", "Stück/h", "Gold pro Stück",
     "Verkauf an", "Erlös pro Stück", "Spieler-Gebot (brutto)", "NPC-Preis", "Vorteil",
@@ -897,7 +913,8 @@ RECOMMENDATION_COLUMNS = [
 def _reliability(r) -> tuple[float, str]:
     """`chain_reliability()` fuer eine Zeile des Ketten-Sheets."""
     return chain_reliability(r["ChainSkills"], bool(r.get("FullySelfSufficient", True)),
-                             _num(r.get("Revenue/h")) + _num(r.get("Nebenertrag/h")),
+                             _num(r.get("Revenue/h")) + _num(r.get("Nebenertrag/h"))
+                             + _counted(_num(r.get("Trank-Bonus/h"))),
                              _num(r.get("RawMaterialCost/h")))
 
 
@@ -956,6 +973,9 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
             "Skills": r["ChainSkills"],
             "Gold/h gewichtet": round(weighted_gold(r["Gold/h (Eigenherstellung)"], factor)),
             "Gold/h": round(r["Gold/h (Eigenherstellung)"]),
+            # Was Potion of Trickery dazu brächte - zählt nur mit
+            # TRICKERY_GOLD_IN_GOLD_H schon im Gold/h.
+            "Trank-Bonus/h": round(_num(r.get("Trank-Bonus/h"))) or None,
             "Verlässlichkeit": round(factor, 3),
             "Gold/h (ungünstigster Fall)": round(worst) if pd.notna(worst) else None,
             "Sek pro Stück": round(r["TimePerItem_sec"], 2),
@@ -1110,6 +1130,14 @@ REASON_COLUMNS = [
 ]
 
 
+def _counted(gold: float) -> float:
+    """Der Trank-Bonus, soweit er ins Gold/h zaehlt (s. TRICKERY_GOLD_IN_GOLD_H).
+
+    Der Trank ist ein Verbrauchsgut: der Normalfall rechnet ohne, die Spalte
+    `Trank-Bonus/h` zeigt trotzdem, was er braechte."""
+    return gold if TRICKERY_GOLD_IN_GOLD_H else 0.0
+
+
 def _num(value) -> float:
     """Leere Zellen und NaN als 0 - `NaN or 0` liefert in Python NaN, nicht 0."""
     return 0.0 if value is None or pd.isna(value) else float(value)
@@ -1202,6 +1230,8 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
     units_per_h = df_chain.set_index("ItemID")["Stück/h"].to_dict() if not df_chain.empty else {}
     id_of_item = df_chain.set_index("Item")["ItemID"].to_dict() if not df_chain.empty else {}
     side_per_h = df_chain.set_index("ItemID")["Nebenertrag/h"].to_dict() if not df_chain.empty else {}
+    gold_per_h = (df_chain.set_index("ItemID")["Trank-Bonus/h"].to_dict()
+                  if not df_chain.empty and "Trank-Bonus/h" in df_chain.columns else {})
     side_items_of = df_chain.set_index("ItemID")["_side_items"].to_dict() if not df_chain.empty else {}
     books: list = []      # fuer die Historie - abgerufen wird ohnehin schon
 
@@ -1250,6 +1280,8 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
             continue
         if side_items_of.get(item_id):
             side_yield_h = side_measured
+        # Der Trank-Bonus faellt bei jedem Verkaufsweg an - auch beim NPC.
+        side_yield_h += _counted(_num(gold_per_h.get(item_id)))
         levels = buy_levels_from_depth(depth) if depth else []
         if depth is not None and item_id is not None:
             books.append({"item": r["Item"], "item_id": int(item_id),

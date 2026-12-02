@@ -96,6 +96,8 @@ def saving_factor(*pairs: tuple[bool, float]) -> float:
 
 # Potion of Trickery: spart Saatgut beim Farming. Seit dem Update vom 18.08.2026
 # sind es 25% - vorher lag hier ein fest verdrahtetes cost_multiplier=0.5 (T5).
+# Beim Sammeln bringt derselbe Trank Gold (s. GATHERING_GOLD_SHARE weiter unten) -
+# das zaehlt eigener Schalter, TRICKERY_GOLD_IN_GOLD_H.
 POTION_OF_TRICKERY_ACTIVE = True
 POTION_OF_TRICKERY_SAVE = 0.25
 
@@ -125,6 +127,8 @@ EXTRA_YIELD_XP_SHARE = 0.25
 XP_BOOST_TOTAL = 0.25 + 0.25         # Clan house + House
 
 # Daily Boost ("Flamme" im Profil) - temporaer, vor dem Lauf kurz pruefen.
+# Die +4 %, die ingame auf jedem Skill stehen, sind Resin (Bonus-XP-Items, nicht
+# immer vorhanden) - der Normalfall rechnet ohne (02.12.2026).
 DAILY_BOOST_ACTIVE = False
 DAILY_XP_BOOST_PERCENT = 0.04
 DAILY_XP_BOOST = DAILY_XP_BOOST_PERCENT if DAILY_BOOST_ACTIVE else 0.0
@@ -181,6 +185,7 @@ SKILL_RELIABILITY: dict[str, tuple[float, str]] = {
 }
 
 AUTO_COOK_CHANCE = 0.5               # Anteil der Faenge, der bereits gekocht ankommt
+                                     # (ingame bestaetigt am 02.12.2026)
 AUTO_COOK_SOURCE_SKILL = "Fishing"
 
 # Ein Fischzug liefert gekocht UND roh, und beides ist verkaeuflich. Die Kette hat den
@@ -190,6 +195,21 @@ AUTO_COOK_SOURCE_SKILL = "Fishing"
 # rohen (als Zutat, z. B. sea_serpent_scale) der gekochte -, ueber denselben
 # Verkaufsweg wie jedes andere Item. Auf False zaehlt nur der gefragte Teil.
 AUTO_COOK_SELL_REST = True
+
+# Gold-Beute beim Sammeln - Potion of Trickery: "25% chance to receive the sell
+# price of gathered items (on top of the item)". Im Mittel also dieser Anteil des
+# GRUNDWERTS (BaseValue, ohne NPC-Boni) je gesammeltem Stueck, nur in
+# Gathering-Skills (`is_gathering`). Gemessen am 02.12.2026 in den Detailfenstern:
+# oak 11.000/h bei 3.401 Stueck zu 13 g, coal_ore 3.742 bei 1.361 zu 11 g,
+# titanium_ore 11.200 bei 292 zu 155 g, sea_serpent 14.100 bei 113 zu 500 g - je
+# 25 %, titanium_bar (Smithing) zeigt keins. Beim Fisch zaehlt der ganze Fang zum
+# Grundwert des ROHEN Fischs, auch die gekochte Haelfte. Gold geht nicht durchs
+# Orderbuch: es ist schon Gold.
+GATHERING_GOLD_SHARE = 0.25
+# Der Trank ist ein Verbrauchsgut wie Resin - der Normalfall rechnet OHNE. Sein Ertrag
+# steht trotzdem bei jedem Item in der Spalte "Trank-Bonus/h"; True rechnet ihn
+# zusaetzlich ins Gold/h und damit in die Rangfolge.
+TRICKERY_GOLD_IN_GOLD_H = False
 
 # Smelting Magic: Chance, Erz beim Ore->Bar-Schmelzen nicht zu verbrauchen (hoechster
 # Tier = 30%, Tiers stacken nicht). Wirkt nur auf *_bar-Rezepte, nicht aufs Schmieden.
@@ -218,13 +238,13 @@ SKILLS: dict[str, SkillConfig] = {
     "Mining":      SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True),
     "Fishing":     SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True,
                                yield_multiplier=2.0,     # Fisherman: 100% doppelte Ausbeute
-                               extra_yield_xp=False),    # True, wenn "Better fisherman" gekauft
+                               extra_yield_xp=True),     # "Better fisherman": ingame +25 % XP (02.12.2026)
     "Foraging":    SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True,
                                yield_multiplier=1.5,     # Power Forager: 50% Chance auf doppelte Beute
                                extra_yield_xp=False),    # nur setzen, falls es einen XP-Rueckgabe-Perk gibt
     "Woodcutting": SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True,
                                yield_multiplier=2.0,     # Lumberjack: 100% doppelte Ausbeute
-                               extra_yield_xp=False),    # True, wenn "Better lumberjack" gekauft
+                               extra_yield_xp=True),     # "Better lumberjack": ingame +25 % XP (02.12.2026)
     "Cooking":     SkillConfig(equipment_speed_boost=equip(), has_tool=True, gloves_owned=True),
     "Carpentry":   SkillConfig(equipment_speed_boost=equip(False), gloves_owned=True),
     "Smithing":    SkillConfig(equipment_speed_boost=equip(False)),
@@ -446,7 +466,8 @@ CONFIG_HASH_KEYS = [
     "ORE_STORAGE_ACTIVE", "ORE_STORAGE_SAVE",
     "SMELTING_MAGIC_ACTIVE", "SMELTING_MAGIC_SAVE",
     "FARMING_COST_MULTIPLIER", "SMITHING_SMELTING_COST_MULTIPLIER",
-    "AUTO_COOK_CHANCE", "AUTO_COOK_SELL_REST",
+    "AUTO_COOK_CHANCE", "AUTO_COOK_SELL_REST", "GATHERING_GOLD_SHARE",
+    "TRICKERY_GOLD_IN_GOLD_H",
     "MIN_SELL_BID_VOLUME", "MIN_BUY_ASK_VOLUME", "OUTLIER_PRICE_FACTOR",
     "RANKING_BASIS",
 ]

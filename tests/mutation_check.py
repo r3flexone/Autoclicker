@@ -206,6 +206,14 @@ CASES = {
         "market_analysis.orderbook", "patience_analysis",
         "(revenue + side_per_unit - cost_per_unit)", "(revenue - cost_per_unit)",
         "test_market_analysis.OrderbookTest.test_geduld_rechnet_den_nebenertrag_mit"),
+    "gathering-gold-in-chain": (
+        "market_analysis.pricing", "_subchains",
+        "        gold += part.gathering_gold\n", "",
+        "test_market_analysis.ChainTest.test_gold_beute_der_zutat_zaehlt_in_der_kette"),
+    "gathering-gold-whole-catch": (
+        "market_analysis.pricing", "_fishing_with_auto_cook",
+        "actions_needed * per_action, item_info_map)", "qty_needed, item_info_map)",
+        "test_market_analysis.ChainTest.test_gold_beute_beim_fisch_zaehlt_den_ganzen_fang"),
     # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
     # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
     # zaehlt als nicht erkannt.

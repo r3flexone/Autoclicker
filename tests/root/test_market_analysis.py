@@ -412,6 +412,30 @@ class ChainTest(unittest.TestCase):
         self.assertAlmostEqual(k.costs, 250 / (1 * 1.05))     # je Stück Ausbeute
         self.assertEqual(k.liquidity, 0.0)       # Gold hat keinen Markt, der knapp wird
 
+    def test_sammeln_bringt_gold_zum_grundwert(self):
+        """Ingame 02.12.2026: coal_ore 3.742 Gold/h bei 1.361 Stueck zu 11 g -
+        25 % des GRUNDWERTS je Stueck, nicht des NPC-Preises mit Boni."""
+        k = pricing.resolve_chain(100, MARKET, self.recipes, {}, INFO)
+        self.assertAlmostEqual(k.gathering_gold, 20 * cfg.GATHERING_GOLD_SHARE)
+        self.assertEqual(pricing.gathering_gold("Smithing", 100, 10, INFO), 0.0)
+
+    def test_gold_beute_der_zutat_zaehlt_in_der_kette(self):
+        """titanium_bar selbst bringt kein Gold (Smithing), das Erz dafuer schon -
+        die Kette sammelt es mit."""
+        recipes = dict(self.recipes)
+        recipes[300] = _recipe("plank", "Carpentry", 300, 6000,
+                               costs=[{"Item": 100, "Amount": 2}])
+        k = pricing.resolve_chain(300, MARKET, recipes, {}, INFO)
+        logs = 2 / recipes[300]["item_amount"]
+        self.assertAlmostEqual(k.gathering_gold, logs * 20 * cfg.GATHERING_GOLD_SHARE)
+
+    def test_gold_beute_beim_fisch_zaehlt_den_ganzen_fang(self):
+        """sea_serpent: 14.100 Gold/h = 113 Fische x 500 g x 25 % - die gekochte
+        Haelfte zaehlt mit, zum Grundwert des rohen Fischs."""
+        k = pricing.resolve_chain(201, MARKET, self.recipes, self.fish_to_cooked, INFO)
+        caught = 1 / cfg.AUTO_COOK_CHANCE            # Fische je gekochtem Stueck
+        self.assertAlmostEqual(k.gathering_gold, caught * 30 * cfg.GATHERING_GOLD_SHARE)
+
     def test_unbekannter_zutatenpreis_wird_gemeldet_nicht_genullt(self):
         recipes = {300: _recipe("ring", "Crafting", 300, 5000,
                                 costs=[{"Item": 999, "Amount": 2}])}
@@ -1367,6 +1391,41 @@ class MeasurementRankingTest(unittest.TestCase):
         books[1]["lowestSellPricesWithVolume"] = [{"key": 13, "value": 500}]
         row = self._measure(df_rec, df_chain, books.get).loc[0]
         self.assertGreater(row["Gold/h mit Geduld"], row["Gold/h realistisch"])
+
+    def test_trank_bonus_steht_daneben_und_zaehlt_nur_auf_wunsch(self):
+        """Potion of Trickery ist ein Verbrauchsgut wie Resin: der Normalfall rechnet
+        ohne, die Spalte `Trank-Bonus/h` zeigt trotzdem, was er braechte. Mit
+        TRICKERY_GOLD_IN_GOLD_H zaehlt er in Kette, Rohdaten und Messung mit."""
+        recipes = {100: _recipe("yew_log", "Woodcutting", 100, 8000)}
+        book = {"highestBuyPricesWithVolume": [{"key": 76, "value": 1_000_000}]}
+        for counted in (False, True):
+            with self.subTest(counted=counted), \
+                    patch.object(_analysis, "TRICKERY_GOLD_IN_GOLD_H", counted):
+                row = _analysis.build_chain_df(recipes, MARKET, INFO, {}).iloc[0]
+                units = row["Stück/h"]
+                bonus = units * 20 * cfg.GATHERING_GOLD_SHARE
+                added = bonus if counted else 0.0
+                self.assertAlmostEqual(row["Trank-Bonus/h"], bonus)
+                self.assertAlmostEqual(row["Gold/h (Eigenherstellung)"], row["Revenue/h"] + added)
+                raw = _analysis.build_single_step_df(list(recipes.values()), MARKET, INFO).iloc[0]
+                self.assertAlmostEqual(raw["Trank-Bonus/h"], bonus)
+                self.assertAlmostEqual(raw["Gold/h"], raw["Stück/h"] * 76 * 0.99 + added)
+
+                df_rec = self._recommendation([(1, "yew_log", "Woodcutting",
+                                                row["Gold/h (Eigenherstellung)"], "Spieler",
+                                                23.1, units, 75.24, 76, 1.0, None)])
+                df_chain = self._chain_frame({"Item": ["yew_log"], "ItemID": [100],
+                                              "Stück/h": [units], "RawMaterialCost/h": [0.0],
+                                              "Nebenertrag/h": [0.0], "Trank-Bonus/h": [bonus]})
+                measured = self._measure(df_rec, df_chain, lambda item_id: book).loc[0]
+                self.assertEqual(measured["Gold/h realistisch"], round(units * 76 * 0.99 + added))
+
+    def test_empfehlung_zeigt_den_trank_bonus(self):
+        recipes = {100: _recipe("yew_log", "Woodcutting", 100, 8000)}
+        df_chain = _analysis.build_chain_df(recipes, MARKET, INFO, {})
+        rec = _analysis.build_recommendation_df(df_chain).iloc[0]
+        self.assertEqual(rec["Trank-Bonus/h"], round(df_chain.loc[0, "Trank-Bonus/h"]))
+        self.assertEqual(rec["Gold/h"], round(df_chain.loc[0, "Revenue/h"]))
 
     def test_roher_fisch_ohne_gekochte_zeile_traegt_die_xp_seines_anteils(self):
         """Steht der rohe Fisch allein (der gekochte ist unverkaeuflich), kommt nur
