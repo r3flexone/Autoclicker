@@ -16,6 +16,7 @@ Begründungen zu diesem Bereich gehören hierher, nicht in die Wurzel.
   - `bridge_share.py`: Export/Import im Reiter „Teilen".
   - `bridge_tools.py`: prüfen, kalibrieren, Klick-Runde im Reiter „Werkzeuge".
   - `bridge_report.py`: Session-Logs und Ertrag im Reiter „Bericht".
+  - `bridge_market.py`: Zusammenfassung, Verlauf und Start der Marktanalyse im Reiter „Markt".
   - `bridge_remote.py`: Discord-Freigaben im Reiter „Fernstart" (schreibt `remote.json`).
   - `scans.py`: `ScanPart` fügt die Scan-Mixins zusammen.
   - `scan_contract.py`, `scan_state.py`, `scan_interaction.py`,
@@ -182,7 +183,7 @@ Momentaufnahme, zeichnet sie, und schickt jede Änderung als Befehl zurück, der
 nächste Momentaufnahme liefert. Zwei Wahrheiten gäbe es sonst, und die gespeicherte
 wäre nicht zwingend die angezeigte.
 
-**Neun Ansichten, ein Fenster** (Umschaltleiste im Kopf). Welche offen ist, ist
+**Zehn Ansichten, ein Fenster** (Umschaltleiste im Kopf). Welche offen ist, ist
 reiner Oberflächenzustand — er steht nicht in der Momentaufnahme und nicht in der
 Brücke, denn er ändert nichts an der Sequenz. Der Editor bleibt beim Umschalten im
 Dokument stehen (nur `hidden`), damit Scrollstand und ungespeicherte Eingaben den
@@ -197,6 +198,7 @@ Ausflug überleben.
 | Teilen | Bündel schreiben und einlesen | `share_data()` + `export_/import_*` |
 | Werkzeuge | prüfen, kalibrieren, Klick-Runde | `tool_data()` + `tool_/calib_*` |
 | Bericht | was die vergangenen Läufe hinterlassen haben | `report_data()` |
+| Markt | beste Items der Marktanalyse, ihr Verlauf, die Analyse starten | `market_data()` + `market_run()` |
 | Fernstart | was ein Wort aus Discord auf diesem PC startet | `remote_data()` + `remote_*` |
 | Einstellungen | `config.json` bearbeiten | `config_read()` / `config_write()` |
 
@@ -1573,6 +1575,33 @@ Zwei Tests halten die Verdrahtung fest, und beide prüfen **beide** Richtungen: 
 Zeile bleibt ohne Knopf), und jeder Rauchtest unter `tests/smoke/` muss in
 `SMOKE_TESTS` (`tests/all_tests.py`) stehen — eine getippte Liste ist genau die
 Stelle, an der eine neue Datei vergessen wird, und der Lauf bleibt dabei grün.
+
+**Der Reiter „Markt" zeigt die Marktanalyse, ohne sie zu importieren**
+(`bridge_market.py`). Die Analyse ist ein eigenes Subsystem mit eigenen Paketen;
+sie schreibt `market_analysis/output/zusammenfassung.json` (dieselben Zeilen wie
+ihre Blätter „Zusammenfassung" und „Verlauf"), der Reiter liest die Datei —
+dieselbe Regel wie bei `marktwert.json`, und dieselben zwei Tests halten den
+Import-Baum getrennt. Vier Regeln:
+
+- **Gestartet wird ein Prozess, kein Import** (`python -m market_analysis.analysis`,
+  im Repo, Ausgabe nach `analyse.log`). Sie braucht pandas und ein bis zwei
+  Minuten; das Fenster fragt alle zwei Sekunden nach, solange sie läuft, und
+  zeigt die letzten Zeilen. Ein zweiter Klick startet keine zweite.
+- **Ein fehlendes Paket wird mit dem Befehl gemeldet**, der es installiert: die
+  Pakete der Analyse stehen bewusst nicht in der `requirements.txt` des
+  Autoclickers, und ohne den Hinweis stünde dort nur ein Traceback.
+- **Eine fehlende Datei ist der Normalfall vor dem ersten Lauf**, kein Fehler —
+  der Leerzustand bietet den Start an. Eine kaputte wird gemeldet.
+- **Welches Item der Verlauf zeigt, entscheidet die Brücke** (`market_data({item})`),
+  nicht das Skript; die Seite zeichnet nur. Das Diagramm ist das einzige Eigene:
+  Kacheln oben, je Item EIN gestapelter Balken — rosenrot bis zum Standard ohne
+  Ausrüstung, blau bis zur Zahl des Rangs, gold der Trank obendrauf — so
+  gewünscht am 02.12.2026, nach einem Entwurf im Chat. Zwei getrennte Balken
+  (grau / blau) waren der erste Wurf, und Grau war gewünscht weg; im selben Balken sieht man, wie viel die
+  Ausrüstung ausmacht, ohne zwei Längen zu vergleichen.
+
+Mit dem zehnten Reiter lief der Kopf bei 960 px in eine zweite Zeile; die
+Reiter rücken dort deshalb auf 3 px Rand zusammen.
 
 **Der Reiter „Fernstart" schreibt sofort, nicht auf Knopfdruck** — anders als
 die Einstellungen. Dort greifen die Werte in einen laufenden Lauf, und eine halb

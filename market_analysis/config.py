@@ -31,6 +31,11 @@ RUN_STATS_PATH = os.path.join(OUTPUT_DIR, "run_stats_history.json")
 # Vertragssuite prueft, dass beide auf dieselbe Datei zeigen.
 MARKET_VALUE_PATH = os.path.join(OUTPUT_DIR, "marktwert.json")
 
+# Zusammenfassung und Verlauf als JSON - dieselben Zeilen wie die Blaetter
+# "Zusammenfassung" und "Verlauf". Gelesen vom Reiter "Markt" des Sequenz-Studios:
+# die zweite Beruehrung mit dem Autoclicker, und wieder eine Datei, kein Import.
+SUMMARY_JSON_PATH = os.path.join(OUTPUT_DIR, "zusammenfassung.json")
+
 
 # ------------------------------------------------------------------
 # Account: Skills, Ausruestung, Upgrades

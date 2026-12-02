@@ -343,7 +343,10 @@ Details: `autoclicker/CLAUDE.md`.
 - `autoclicker/editors/` — Interaktive Console-Editoren. `sequence_editor/` und `item_editor/` sind Subpackages. Zwei Ausnahmen laufen aus den Hook-Callbacks statt aus Konsolen-Eingaben: `sequence_recorder.py` (die Aufnahme) und `reclick.py` (die Klick-Runde, die Punkte durch Nachklicken kalibriert) — beide in `editors/CLAUDE.md`.
 - `market_analysis/` — **eigenständiges Subsystem, nicht Teil des Autoclickers.** Zieht Marktpreise und Rezepte aus der Idle-Clans-API und rechnet Gold/h pro Item (`analysis.py`, `verify.py`, `apicheck.py`, `config.py`). Importiert **nichts** aus `autoclicker/`, braucht kein Windows, hat eigene Abhängigkeiten (pandas/requests/openpyxl) und ein eigenes `market_analysis/README.md` — das ist dort die Wahrheit, nicht diese Datei. Generiertes landet in `market_analysis/output/` (gitignored). Wer am Autoclicker arbeitet, fasst den Ordner nicht an; wer an der Analyse arbeitet, umgekehrt.
 
-  **Die eine Verbindung ist eine Datei, kein Import.** `export_market_values()` schreibt
+  **Die Verbindung ist eine Datei, kein Import** — genauer zwei: `marktwert.json` für den
+  Item-Scan und `zusammenfassung.json` für den Reiter „Markt" des Studios, der die Analyse
+  zudem als eigenen Prozess startet (s. `editors/sequence_studio/CLAUDE.md`).
+  `export_market_values()` schreibt
   `output/marktwert.json` (Item-Name → Verkaufswert je Stück, `sale_values()`; beide in
   `market_analysis/pricing.py`, also ohne pandas — der Schreib-Test steht deshalb in
   `tests/root/test_market_analysis.py`). Geschrieben wird über eine Temp-Datei und `os.replace`:

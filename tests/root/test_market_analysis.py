@@ -1542,6 +1542,33 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertEqual(old["Mit Ausrüstung"], 228_000)
         self.assertTrue(_pd.isna(old["Trank-Bonus/h"]) and _pd.isna(old["Mit Trank"]))
 
+    def test_zusammenfassung_als_json_fuers_studio(self):
+        """Dieselben Zeilen wie die Blaetter, mit Schluesseln, die das Studio liest
+        (`bridge_market.py`): leer bleibt `null`, Gold ist eine ganze Zahl."""
+        path = os.path.join(tempfile.mkdtemp(), "verlauf.sqlite")
+        conn = history.open_db(path)
+        try:
+            with history.run_ctx(conn, timestamp=datetime(2026, 12, 1, 9, 30)) as run_id:
+                history.write_items(conn, run_id, [{"item": "oak", "rang": 1, "gold_h": 230_000,
+                                                    "gold_h_real": 228_000, "verkaufsweg": "Spieler"}])
+        finally:
+            conn.close()
+        when = datetime(2026, 12, 2, 20, 0)
+        summary = _analysis.build_summary_df(self._overview_rec(), when=when)
+        target = os.path.join(tempfile.mkdtemp(), "zusammenfassung.json")
+        count = _analysis.export_summary_json(
+            summary, _analysis.build_history_df(summary, path=path), target, when=when)
+        data = json.loads(open(target, encoding="utf-8").read())
+        self.assertEqual(count, 2)
+        self.assertEqual(data["created"], "2026-12-02 20:00")
+        self.assertEqual(data["top"][1], {"date": "2026-12-02 20:00", "place": 2, "item": "oak",
+                                          "standard": 93_227, "gear": 239_043, "potion": 11_053,
+                                          "with_potion": 250_096, "sold_to": "Spieler"})
+        old = data["history"][-1]
+        self.assertEqual((old["item"], old["gear"], old["potion"], old["standard"]),
+                         ("oak", 228_000, None, None))
+        self.assertFalse(os.path.exists(target + ".part"))
+
     def test_excel_beginnt_mit_zusammenfassung_und_verlauf(self):
         summary = _analysis.build_summary_df(self._overview_rec())
         path = os.path.join(tempfile.mkdtemp(), "test.xlsx")

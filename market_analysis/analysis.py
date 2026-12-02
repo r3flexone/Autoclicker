@@ -29,7 +29,8 @@ try:
     from .config import (
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_TOP_N,
+        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_JSON_PATH,
+        SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
@@ -61,7 +62,8 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
     from config import (  # type: ignore
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_TOP_N,
+        GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS, SUMMARY_JSON_PATH,
+        SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
@@ -1599,6 +1601,62 @@ def build_history_df(df_summary: pd.DataFrame, path: str = HISTORY_PATH,
     return pd.concat([df_summary, past], ignore_index=True)
 
 
+# Spaltenname im Blatt -> Schluessel in `zusammenfassung.json`. Die Datei liest das
+# Sequenz-Studio (Reiter "Markt"); ihre Schluessel sind Code, die Blattspalten Anzeige.
+SUMMARY_JSON_KEYS = {
+    "Datum": "date", "Platz": "place", "Item": "item",
+    "Standard ohne Ausrüstung": "standard", "Mit Ausrüstung": "gear",
+    "Trank-Bonus/h": "potion", "Mit Trank": "with_potion", "Verkauf an": "sold_to",
+}
+
+
+def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
+                        path: str = SUMMARY_JSON_PATH, when: datetime | None = None) -> int:
+    """Zusammenfassung und Verlauf als JSON - fuer den Reiter "Markt" im Studio.
+
+    Dieselben Zeilen wie die beiden Blaetter, also keine zweite Rechnung. Leer
+    bleibt leer (`null`), nicht 0: ein Lauf von vor dem Trank-Bonus kennt ihn
+    nicht. Geschrieben wird erst ganz, dann ersetzt (wie `export_market_values`):
+    das Studio liest die Datei, waehrend die Analyse laeuft, und ein halbes JSON
+    hiesse dort "keine Daten". Gibt die Zahl der Zeilen der Zusammenfassung zurueck.
+    """
+    def records(frame):
+        if frame is None or frame.empty:
+            return []
+        return [{SUMMARY_JSON_KEYS[k]: _json_value(v) for k, v in row.items()
+                 if k in SUMMARY_JSON_KEYS}
+                for row in frame.to_dict("records")]
+
+    payload = {"created": (when or datetime.now()).strftime("%Y-%m-%d %H:%M"),
+               "top": records(df_summary), "history": records(df_history)}
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    partial = path + ".part"
+    try:
+        with open(partial, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
+        os.replace(partial, path)
+    except BaseException:
+        try:
+            os.remove(partial)
+        except OSError:
+            pass
+        raise
+    return len(payload["top"])
+
+
+def _json_value(value):
+    """Ein Zellwert als JSON: leer wird `null`, numpy-Zahlen werden Python-Zahlen,
+    ganze Gold-Werte ganze Zahlen (eine Zahlenspalte mit Luecken ist float)."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return None
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 def _rounded(value):
     """Gerundet, aber leer bleibt leer - eine 0 waere eine Behauptung."""
     return None if value is None or pd.isna(value) else round(value)
@@ -2084,6 +2142,12 @@ def main():
                 print(f"Historie ergaenzt: {HISTORY_PATH} - {report}")
         except Exception as e:      # noqa: BLE001 - die Historie ist Beiwerk
             print(f"⚠ Historie konnte nicht geschrieben werden: {e}")
+
+    # Fuer den Reiter "Markt" im Studio: dieselben Zeilen wie die beiden Blaetter.
+    try:
+        export_summary_json(df_summary, df_history)
+    except (IOError, OSError) as e:
+        print(f"⚠ Zusammenfassung fuers Studio konnte nicht geschrieben werden: {e}")
 
     # Schlanke Wertetabelle nebenher - schlaegt sie fehl, ist das kein Grund, den
     # ganzen Lauf zu verlieren: die Excel-Datei ist das eigentliche Ergebnis.

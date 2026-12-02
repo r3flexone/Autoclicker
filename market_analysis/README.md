@@ -533,6 +533,16 @@ history.trend_rows(conn, "yew_log")      # Preise, Mengen, Gold/h, Rang, Warnung
 history.last_runs(conn, 5)        # wann, mit welchem Code, welcher Config
 ```
 
+## Zusammenfassung für das Sequenz-Studio
+
+Neben der Excel-Datei entsteht `output/zusammenfassung.json`: dieselben Zeilen wie die
+Blätter „Zusammenfassung" und „Verlauf", mit englischen Schlüsseln (`date`, `place`,
+`item`, `standard`, `gear`, `potion`, `with_potion`, `sold_to`) – leer bleibt `null`.
+Der Reiter **„Markt"** des Sequenz-Studios zeigt sie grafisch (Kacheln, Balken je Item,
+Verlauf eines Items) und startet die Analyse auf Knopfdruck als eigenen Prozess
+(`python -m market_analysis.analysis`, Ausgabe in `output/analyse.log`). Importiert wird
+auch hier in keine Richtung.
+
 ## Marktwert-Tabelle für den Autoclicker
 
 Neben der Excel-Datei entsteht `output/marktwert.json`: **Item-Name → was ein Stück beim

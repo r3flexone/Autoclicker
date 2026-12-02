@@ -42,6 +42,7 @@
       <span class="tab-gap"></span>
       <button class="tab" role="tab" aria-selected="false" data-view="run"><span class="tab-lamp" id="tab-run-lamp"></span>Live-Run</button>
       <button class="tab" role="tab" aria-selected="false" data-view="report">Bericht</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="market">Markt</button>
       <span class="tab-gap"></span>
       <button class="tab" role="tab" aria-selected="false" data-view="tools">Werkzeuge</button>
       <button class="tab" role="tab" aria-selected="false" data-view="share">Teilen</button>
@@ -434,6 +435,17 @@
     <aside class="page left" id="rep-left"></aside>
     <main class="cfg-middle" id="rep-middle"></main>
     <aside class="page right" id="rep-right"></aside>
+  </div>
+
+  <!-- Markt: Zusammenfassung und Verlauf der Marktanalyse, und ihr Start. Die
+       Analyse ist ein eigenes Subsystem; gelesen wird ihre Datei
+       zusammenfassung.json, gestartet wird sie als eigener Prozess. Dieselbe
+       Dreiteilung wie Bericht: links der Lauf, in der Mitte die besten Items,
+       rechts der Verlauf eines Items. -->
+  <div class="cfg" id="view-market" hidden>
+    <aside class="page left" id="mkt-left"></aside>
+    <main class="cfg-middle" id="mkt-middle"></main>
+    <aside class="page right" id="mkt-right"></aside>
   </div>
 
   <!-- Fernstart: was ein Wort im gemeinsamen Discord-Kanal auf DIESEM PC

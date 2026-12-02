@@ -788,13 +788,14 @@ function setView(next, navigated) {
   $("view-share").hidden = next !== "share";
   $("view-tools").hidden = next !== "tools";
   $("view-report").hidden = next !== "report";
+  $("view-market").hidden = next !== "market";
   $("view-remote").hidden = next !== "remote";
   // Die Sequenz-Bedienelemente im Kopf gehoeren nur zur Sequenz. Die anderen
   // Reiter bearbeiten andere Dateien und haben ihren eigenen Knopf. Unsichtbar
   // statt `hidden`: der Platz bleibt, und der Kopf springt beim Wechsel nicht.
   for (const n of document.querySelectorAll("[data-sequence]"))
     n.classList.toggle("off-view", ["settings", "scans", "share", "tools",
-                                    "report", "remote"].includes(next));
+                                    "report", "market", "remote"].includes(next));
   // Versteckt hat das Board keine Masse — die Leiste rechnet erst, wenn es da ist.
   if (next === "editor") requestAnimationFrame(updateBoardEdges);
   if (next === "scans") renderScans(!SC);
@@ -806,6 +807,10 @@ function setView(next, navigated) {
   // Bei jedem Oeffnen frisch: waehrend das Fenster offensteht, schreibt ein
   // Lauf im Hauptprozess weiter in dieselbe CSV.
   if (next === "report") renderReport();
+  // Frisch beim Oeffnen: die Analyse kann inzwischen von der Kommandozeile
+  // gelaufen sein. Solange sie von hier aus laeuft, fragt der Reiter nach.
+  if (next === "market") renderMarket();
+  else clearTimeout(marketTimer);
   // Bei jedem Oeffnen frisch von Platte: der Hauptprozess schreibt dieselbe
   // Datei (Debug-Stufen, Import, Factory Reset).
   if (next === "settings") renderSettings(true);
@@ -6913,6 +6918,234 @@ function reportRenderRight() {
       countText(e.without_value.length, "Item", "Items") + " ohne Marktwert: "
       + e.without_value.map(([name, n]) => name + " (" + n + "×)").join(", ")));
   }
+  target.appendChild(bodyEl);
+}
+
+/* ------------------------------------------------------------- Ansicht: Markt
+ *
+ * Zusammenfassung und Verlauf der Marktanalyse (`market_analysis/`), und ihr
+ * Start. Eigener Zustand neben `S`, wie Bericht und Teilen: der Reiter liest
+ * `zusammenfassung.json`, nicht die geoeffnete Sequenz. Gerechnet wird nichts —
+ * die Zahlen sind die der Blaetter „Zusammenfassung“ und „Verlauf“; welches Item
+ * der Verlauf zeigt, entscheidet die Bruecke (`market_data({item})`).
+ *
+ * Gebaut aus denselben Bausteinen wie der Bericht (`tools-metrics`,
+ * `share-card`, `rep-rank`); eigen ist nur die Zeile mit drei Balken je Item. */
+
+let M = null;
+let marketTimer = 0;
+
+async function renderMarket(data) {
+  const answer = await ask("market_data", data === undefined ? null : data);
+  if (!answer || view !== "market") return;
+  marketPaint(answer);
+}
+
+function marketPaint(answer) {
+  M = answer;
+  const memo = rememberFocus();
+  marketRenderLeft();
+  marketRenderMiddle();
+  marketRenderRight();
+  restoreFocus(memo);
+  // Nachfragen nur, solange die Analyse laeuft: sie schreibt ihr Protokoll
+  // weiter, und am Ende die Datei, die dieser Reiter zeigt.
+  clearTimeout(marketTimer);
+  if (M.run && M.run.running)
+    marketTimer = setTimeout(() => { if (view === "market") renderMarket(); }, 2000);
+}
+
+async function marketStart() {
+  const answer = await ask("market_run", null);
+  if (!answer) return;
+  if (answer.message)
+    setStatus({text: answer.message, kind: answer.run && answer.run.running ? "ok" : "err"});
+  if (view === "market") marketPaint(answer);
+}
+
+/** Gold je Stunde, gerundet mit Tausenderpunkten; leer bleibt „—“. */
+function mktGold(n) {
+  return n === null || n === undefined ? "—" : repNumber(n);
+}
+
+/** Der Trank-Bonus mit Vorzeichen — ohne Wert (Lauf von davor) nur „—“. */
+function mktPlus(n) {
+  return n === null || n === undefined ? "—" : "+" + repNumber(n);
+}
+
+function marketRenderLeft() {
+  const target = $("mkt-left");
+  const run = M.run || {};
+  const head = el("div", {class: "section sticky"},
+    heading("ANALYSE",
+      "Die Marktanalyse holt Preise und Rezepte aus der Spiel-API und rechnet "
+      + "Gold/h je Item. Sie läuft als eigener Prozess, schreibt die Excel-Datei, "
+      + "die Historie und die Datei, die dieser Reiter zeigt — ein bis zwei "
+      + "Minuten.", "market-run"));
+  head.appendChild(el("button", {
+    class: "btn primary wide", disabled: !!run.running, onclick: marketStart,
+    title: "Startet python -m market_analysis.analysis"},
+    icon("play"), run.running ? "Läuft … " + repDuration(run.seconds) : "Analyse starten"));
+  target.replaceChildren(head);
+
+  const bodyEl = el("div", {class: "section growing"});
+  bodyEl.appendChild(el("p", {class: "hint"}, M.created
+    ? "Stand: " + M.created + " · " + countText(M.runs, "Lauf", "Läufe") + " im Verlauf"
+    : "Noch kein Stand — die Analyse ist noch nie gelaufen."));
+  if (run.started && !run.running) {
+    bodyEl.appendChild(el("p", {class: "hint" + (run.ok ? "" : " warning")}, run.ok
+      ? "Fertig nach " + repDuration(run.seconds) + "."
+      : "Abgebrochen nach " + repDuration(run.seconds) + " — die letzten Zeilen stehen darunter."));
+  }
+  if (run.hint) bodyEl.appendChild(el("p", {class: "hint warning"}, run.hint));
+  if (run.tail && run.tail.length)
+    bodyEl.appendChild(el("pre", {class: "mkt-log mono"}, run.tail.join("\n")));
+  if (M.error) bodyEl.appendChild(el("p", {class: "hint warning"}, M.error));
+  target.appendChild(bodyEl);
+}
+
+/* Drei Stufen je Item: ohne Ausruestung (rot), mit Ausruestung (blau) und
+ * was der Trank obendrauf bringt (gold, am Ende des blauen Balkens). Eine
+ * Legende fuer alle Zeilen, statt die Bedeutung in jeder Zeile zu wiederholen. */
+const MKT_PARTS = [
+  ["standard", "Standard ohne Ausrüstung", "Dieselbe Kette ohne Ausrüstung, die Zeit spart"],
+  ["gear", "Mit deiner Ausrüstung (Rang)", "Die Zahl des Rangs: durchs Orderbuch gemessen"],
+  ["potion", "+ Potion of Trickery (verbraucht)", "Ein Verbrauchsgut — nicht im Rang"],
+];
+
+function mktLegend() {
+  return el("div", {class: "mkt-legend"},
+    ...MKT_PARTS.map(([key, label, what]) => el("span", {class: "mkt-legend-item", title: what},
+      el("span", {class: "mkt-swatch mkt-" + key}), label)));
+}
+
+/** Eine Kachel: was, wie viel, welches Item. */
+function mktTile(label, value, sub) {
+  return el("div", {class: "mkt-tile"},
+    el("span", {class: "mkt-tile-label"}, label),
+    el("strong", {class: "mkt-tile-value mono"}, value),
+    el("span", {class: "mkt-tile-sub"}, sub));
+}
+
+/** Eine runde Schrittweite für die Achse (1, 2, 2,5 oder 5 mal einer
+ *  Zehnerpotenz), so dass etwa sechs Striche entstehen. */
+function mktStep(highest) {
+  const raw = Math.max(1, highest / 6);
+  const power = Math.pow(10, Math.floor(Math.log10(raw)));
+  return [1, 2, 2.5, 5, 10].map((f) => f * power).find((s) => s >= raw);
+}
+
+/** Gold kurz für die Achse: 250000 → „250k“. */
+function mktShort(n) {
+  return n >= 1e6 ? repNumber(n / 1e6, 1) + "M" : n >= 1e3 ? repNumber(n / 1e3) + "k" : repNumber(n);
+}
+
+function mktRow(z, scale) {
+  const width = (n) => Math.max(0, (n || 0) / scale * 100).toFixed(2) + "%";
+  // Der Standard liegt unter der Zahl mit Ausrüstung; fehlt er (Lauf von
+  // davor), ist der ganze Balken blau.
+  const gear = z.gear || 0;
+  const plain = Math.min(z.standard || 0, gear);
+  return el("button", {
+    class: "mkt-row" + (z.item === M.item ? " on" : ""),
+    title: z.item + "\nohne Ausrüstung: " + mktGold(z.standard)
+      + "\nmit Ausrüstung: " + mktGold(z.gear) + "\nTrank: " + mktPlus(z.potion)
+      + (z.sold_to ? "\nVerkauf an: " + z.sold_to : "") + "\n\nKlick: Verlauf zeigen",
+    onclick: () => renderMarket({item: z.item})},
+    el("span", {class: "mkt-name"}, z.item + (z.sold_to === "NPC-Vendor" ? " (NPC)" : "")),
+    // EIN Balken je Item, gestapelt: rot bis zum Standard, blau bis zur Zahl
+    // mit Ausrüstung, gold der Trank obendrauf. Die ganze Länge ist also „mit
+    // Ausrüstung und Trank“, und wo das Rot endet, steht der Standard.
+    el("span", {class: "mkt-bars"},
+      el("span", {class: "mkt-bar"},
+        el("span", {class: "mkt-fill mkt-standard", style: "width:" + width(plain)}),
+        el("span", {class: "mkt-fill mkt-gear", style: "width:" + width(gear - plain)}),
+        el("span", {class: "mkt-fill mkt-potion", style: "width:" + width(z.potion)}))));
+}
+
+function mktChart(top) {
+  const highest = top.reduce((m, z) => Math.max(m, (z.gear || 0) + (z.potion || 0),
+                                                z.standard || 0), 0) || 1;
+  const step = mktStep(highest);
+  const ticks = Math.ceil(highest / step);
+  const scale = ticks * step;
+  const chart = el("div", {class: "mkt-chart", style: "--ticks:" + ticks});
+  for (const z of top) chart.appendChild(mktRow(z, scale));
+  const axis = el("span", {class: "mkt-ticks"});
+  for (let i = 0; i <= ticks; i++)
+    axis.appendChild(el("span", {class: "mkt-tick mono", style: "left:" + (i / ticks * 100) + "%"},
+      mktShort(i * step)));
+  chart.appendChild(el("div", {class: "mkt-axis"}, el("span"), axis));
+  return chart;
+}
+
+function marketRenderMiddle() {
+  const target = $("mkt-middle");
+  target.replaceChildren();
+  const top = M.top || [];
+  if (!top.length) {
+    target.appendChild(emptyState("Noch keine Marktanalyse",
+      "Hier stehen die besten selbst farmbaren Items mit ihrem Gold/h — ohne "
+      + "Ausrüstung, mit Ausrüstung und mit Trank — und wie sie sich über die "
+      + "Läufe entwickelt haben. Dafür muss die Marktanalyse einmal laufen.",
+      M.run && M.run.running ? null
+        : el("button", {class: "btn primary", onclick: marketStart},
+             icon("play"), "Analyse starten")));
+    return;
+  }
+  const most = (key) => top.reduce((m, z) => (z[key] || 0) > (m[key] || 0) ? z : m, top[0]);
+  const best = top[0], plain = most("standard"), potion = most("with_potion"),
+        bonus = most("potion");
+  target.appendChild(el("div", {class: "mkt-tiles"},
+    mktTile("Standard (bestes)", mktGold(plain.standard), plain.item),
+    mktTile("Mit Ausrüstung", mktGold(best.gear), best.item),
+    mktTile("Mit Trank (bestes)", mktGold(potion.with_potion),
+            potion.item + " " + mktPlus(potion.potion)),
+    mktTile("Grösster Trank-Bonus", mktPlus(bonus.potion), bonus.item)));
+
+  const card = el("div", {class: "share-card mkt-card"},
+    heading("BESTE ITEMS — GOLD PRO STUNDE",
+      "Die besten selbst farmbaren Items des letzten Laufs, sortiert nach der "
+      + "Zahl des Rangs (mit Ausrüstung, durchs Orderbuch gemessen). Ketten mit "
+      + "Zukauf fehlen. Ein Klick auf eine Zeile zeigt rechts ihren Verlauf.", "market-top"),
+    mktLegend(), mktChart(top));
+  target.appendChild(card);
+}
+
+function marketRenderRight() {
+  const target = $("mkt-right");
+  const head = el("div", {class: "section sticky"},
+    heading("VERLAUF",
+      "Wie sich ein Item über die gespeicherten Läufe entwickelt hat, jüngster "
+      + "oben. Ältere Läufe kennen den Standard und den Trank noch nicht; dort "
+      + "steht „—“. Ein Sprung kann auch eine geänderte Rechnung sein, nicht nur "
+      + "der Markt.", "market-history"));
+  const items = M.items || [];
+  if (items.length) {
+    const select = el("select", {onchange: (e) => renderMarket({item: e.target.value})},
+      ...items.map((name) => el("option", {value: name}, name)));
+    select.value = M.item;
+    head.appendChild(select);
+  }
+  target.replaceChildren(head);
+
+  const bodyEl = el("div", {class: "section growing"});
+  const series = M.series || [];
+  if (!series.length) {
+    bodyEl.appendChild(el("p", {class: "hint"}, items.length
+      ? "Für dieses Item gibt es keinen gespeicherten Lauf."
+      : "Der Verlauf entsteht mit jedem Lauf der Analyse."));
+    target.appendChild(bodyEl);
+    return;
+  }
+  const highest = series.reduce((m, z) => Math.max(m, z.gear || 0), 0) || 1;
+  const card = el("div", {class: "share-card"});
+  for (const z of series) {
+    card.appendChild(repRank(repBegin(z.date), mktGold(z.gear), (z.gear || 0) / highest,
+      "Platz " + z.place + " · ohne Ausrüstung " + mktGold(z.standard)
+      + " · Trank " + mktPlus(z.potion)));
+  }
+  bodyEl.appendChild(card);
   target.appendChild(bodyEl);
 }
 
