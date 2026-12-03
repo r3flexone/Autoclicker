@@ -35,7 +35,7 @@ def setup(with_file=True):
                # Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g, steigend.
                dict(_row(now, 2, "oak", 239043, 93227, 11053),
                     storage=17759, tools=20201,
-                    gold_24h=180000, day_share=2.4, day_verdict="knapp",
+                    gold_24h=180000, price_24h=61.5, day_share=2.4, day_verdict="knapp",
                     bid=72, avg_day=99, avg_week=96, avg_month=85, vs_month=-0.1529,
                     trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178),
                _row(now, 3, "titanium_platebody", 190390, 76809, 6258, "NPC-Vendor")]
@@ -102,6 +102,15 @@ def run():
         expect("−15 % ↗" in f.text(".mkt-row:nth-of-type(2)"),
                f"die Marke Gebot gegen Monatsschnitt fehlt: {f.text('.mkt-row:nth-of-type(2)')!r}")
         f.image("markt")
+        # **Der Stückpreis steht neben dem Balken** und folgt der Basis; beim
+        # NPC-Verkauf steht keiner. Die Knöpfe: 24 h ganz hinten.
+        oak_price = ".mkt-row:nth-of-type(2) .mkt-price"
+        expect(f.text(oak_price) == "72 g", f"Stückpreis von oak (Gebot): {f.text(oak_price)!r}")
+        expect(f.text(".mkt-row:nth-of-type(3) .mkt-price") == "", "beim NPC steht kein Stückpreis")
+        buttons = f.page.eval_on_selector_all("#mkt-middle .segment button",
+                                              "els => els.map(e => e.textContent.trim())")
+        expect(buttons == ["Jetzt", "Ø Tag", "Ø Woche", "Ø Monat", "24 h"],
+               f"Reihenfolge der Preisknöpfe: {buttons!r}")
 
         # **Umschalten auf den Monatsschnitt verlaengert oak** (286.178 statt
         # 239.043) — und ohne Schnitt (nicht gemessen) wird eine Zeile blass.
@@ -111,6 +120,12 @@ def run():
         f.click_text("#mkt-middle .segment button", "Ø Monat")
         after = f.page.eval_on_selector(bar, length)
         expect(after > before * 1.1, f"zum Monatsschnitt muss oak laenger sein: {before} -> {after}")
+        expect(f.text(oak_price) == "85 g", f"Stückpreis zum Ø Monat: {f.text(oak_price)!r}")
+        # **Das Rot bleibt**, im selben Verhältnis wie beim Gebot (93.227 / 239.043).
+        red = f.page.eval_on_selector(
+            bar, "b => b.querySelector('.mkt-standard').getBoundingClientRect().width"
+            " / [...b.children].slice(0, 4).reduce((s, c) => s + c.getBoundingClientRect().width, 0)")
+        expect(abs(red - 93227 / 239043) < 0.02, f"das Rot fehlt beim Ø Monat: {red:.3f}")
         expect("Was-wäre-wenn" in f.text("#mkt-middle"), "der Hinweis aufs Was-wäre-wenn fehlt")
         expect(f.count(".mkt-row.no-value") == 2,
                f"zwei Zeilen ohne Schnitt erwartet, da: {f.count('.mkt-row.no-value')}")
@@ -119,6 +134,7 @@ def run():
         day = f.page.eval_on_selector(bar, length)
         expect(day < before * 0.9, f"ueber 24 h muss oak kuerzer sein: {before} -> {day}")
         expect("Ein ganzer Tag durchs Buch" in f.text("#mkt-middle"), "der Hinweis zum 24-h-Test fehlt")
+        expect(f.text(oak_price) == "61,5 g", f"Stückpreis über 24 h: {f.text(oak_price)!r}")
         f.image("markt_24h")
         f.click_text("#mkt-middle .segment button", "Jetzt")
         # Die Marke: oak ist "knapp" (~), die anderen ohne Messung ohne Zeichen.

@@ -1606,11 +1606,22 @@ was mit dem Durchschnitt“): ein Umschalter über dem Diagramm wählt die Preis
 Gebot (die Zahl des Rangs) oder Ø Tag / Woche / Monat (Was-wäre-wenn aus der Analyse,
 `gold_at_averages`) —, und je Zeile steht der Abstand des Gebots zum Monatsschnitt mit
 Trendpfeil. Die Wahl ist reiner Ansichtszustand (`marketBasis`), gerechnet wird in der
-Analyse. Den Standard ohne Ausrüstung gibt es nur zum Gebot; Zeilen ohne Schnitt (nicht
-gemessen, NPC) werden blass statt mit 0 gezeichnet.
+Analyse. Zeilen ohne Schnitt (nicht gemessen, NPC) werden blass statt mit 0 gezeichnet.
+
+**Das Rot steht bei jeder Basis** (gewünscht am 03.12.2026). Gerechnet ist der Standard
+nur zum Gebot; die Seite überträgt ihn im Verhältnis Standard / mit Ausrüstung. Das
+stimmt, weil ohne Ausrüstung nur die Stückzahl je Stunde sinkt, nicht die Marge je
+Stück — Nebenertrag und Gold-Beute ausgenommen, eine Näherung also. Bis dahin
+verschwand das Rot beim Umschalten, und der Balken sah aus wie ein anderes Diagramm.
+
+**Neben jedem Balken steht der Stückpreis** zur gewählten Basis (`mktPrice()`, brutto):
+Gold/h vergleicht, aber einordnen lässt sich der Preis, den man aus dem Spiel kennt.
+Bei 24 h ist es der Mittelwert eines Tages durchs Buch samt NPC-Rest (`Preis 24 h`,
+`_day_price()` in der Analyse), beim NPC-Verkauf steht keiner.
 
 **24 h farmen** ist eine weitere Preisbasis im Umschalter (ein Tag Produktion durchs
-Buch, aus der Analyse), dazu je Zeile ✓/~/✗. **Die Achse hängt an allen Basen,
+Buch, aus der Analyse), dazu je Zeile ✓/~/✗. Der Knopf steht als letzter: die anderen
+vier sind Preise des Markts, er ist ein Test darauf. **Die Achse hängt an allen Basen,
 nicht an der gewählten** — sonst skaliert sie beim Umschalten mit, und ein Balken, der
 über 24 h schrumpft, bliebe gleich lang (der Rauchtest fand das).
 

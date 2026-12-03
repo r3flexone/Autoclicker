@@ -7070,13 +7070,15 @@ function mktShort(n) {
  * des Rangs) oder einer der gehandelten Schnitte (was eine Stunde dazu
  * brächte — ein Was-wäre-wenn, nicht im Rang). Reiner Ansichtszustand. */
 /* Kurz beschriftet (eine Zeile auch bei 960 px); was „Jetzt“ und „24 h“ heissen,
- * steht im Hinweis darunter und im ⓘ der Karte. */
+ * steht im Hinweis darunter und im ⓘ der Karte. 24 h steht hinten: es ist kein
+ * Preis des Markts, sondern ein Test darauf (gewünscht am 03.12.2026).
+ * [Schlüssel, Beschriftung, Gold/h-Feld, Stückpreis-Feld] */
 const MKT_BASES = [
   ["now", "Jetzt", "gear", "bid"],
-  ["day24", "24 h", "gold_24h", "bid"],
   ["day", "Ø Tag", "gold_day", "avg_day"],
   ["week", "Ø Woche", "gold_week", "avg_week"],
   ["month", "Ø Monat", "gold_month", "avg_month"],
+  ["day24", "24 h", "gold_24h", "price_24h"],
 ];
 let marketBasis = "now";
 
@@ -7089,6 +7091,14 @@ function mktBasis() {
 function mktValue(z) {
   const v = z[mktBasis()[2]];
   return v === null || v === undefined ? null : v;
+}
+
+/** Der Stückpreis zur gewählten Basis, brutto: Gebot, Schnitt oder der
+ *  Mittelwert eines Tages durchs Buch. Beim NPC-Verkauf steht keiner. */
+function mktPrice(z) {
+  const v = z[mktBasis()[3]];
+  return el("span", {class: "mkt-price mono", title: "Preis je Stück (" + mktBasis()[1] + ")"},
+    v === null || v === undefined || z.sold_to === "NPC-Vendor" ? "" : repNumber(v, v < 100 ? 1 : 0) + " g");
 }
 
 function mktBasisSwitch(top) {
@@ -7144,12 +7154,14 @@ function mktBadge(z) {
 
 function mktRow(z, scale) {
   const width = (n) => Math.max(0, (n || 0) / scale * 100).toFixed(2) + "%";
-  const now = marketBasis === "now";
   const value = mktValue(z);
-  // Der Standard ist zum GEBOT gerechnet; er steht deshalb nur bei „Jetzt“.
+  // Der Standard ist zum GEBOT gerechnet. Ohne Ausrüstung entstehen weniger Stück je
+  // Stunde, die Marge je Stück ist dieselbe — also steht er zu jedem Preis im selben
+  // Verhältnis zum Wert mit Ausrüstung (gewünscht am 03.12.2026: Rot bei jedem Knopf).
   // Fehlt er (Lauf von davor), ist der ganze Balken blau.
   const gear = value || 0;
-  const plain = now ? Math.min(z.standard || 0, gear) : 0;
+  const ratio = z.gear > 0 && z.standard > 0 ? Math.min(1, z.standard / z.gear) : 0;
+  const plain = gear > 0 ? gear * ratio : 0;
   // Die Lager stecken IM Wert mit Ausrüstung (sie sind fest gebaut): ihr Stück
   // ist das Ende des blauen Teils, nicht etwas obendrauf wie der Trank.
   const storage = value === null ? 0 : Math.max(0, Math.min(z.storage || 0, gear - plain));
@@ -7180,7 +7192,7 @@ function mktRow(z, scale) {
         el("span", {class: "mkt-fill mkt-storage", style: "width:" + width(storage)}),
         el("span", {class: "mkt-fill mkt-potion",
                     style: "width:" + width(value === null ? 0 : z.potion)}))),
-    mktBadge(z));
+    mktPrice(z), mktBadge(z));
 }
 
 function mktChart(top) {
@@ -7197,7 +7209,7 @@ function mktChart(top) {
   for (let i = 0; i <= ticks; i++)
     axis.appendChild(el("span", {class: "mkt-tick mono", style: "left:" + (i / ticks * 100) + "%"},
       mktShort(i * step)));
-  chart.appendChild(el("div", {class: "mkt-axis"}, el("span"), axis, el("span")));
+  chart.appendChild(el("div", {class: "mkt-axis"}, el("span"), axis, el("span"), el("span")));
   return chart;
 }
 

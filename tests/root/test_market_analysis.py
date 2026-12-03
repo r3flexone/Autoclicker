@@ -1826,6 +1826,20 @@ class MeasurementRankingTest(unittest.TestCase):
         revenue = _analysis._book_revenue([(10, 100), (5, 1000)], 500, 6.0)
         self.assertAlmostEqual(revenue, 100 * 10 * 0.99 + 400 * 6.0)
 
+    def test_preis_ueber_24h_ist_der_mittlere_stueckpreis_brutto(self):
+        """Titanium bar: 141.396 zu 3.350, dann 30.000 zu 3.000 - ein Tag mit
+        200.000 Stueck verkauft den Rest an den NPC. Brutto, wie Gebot und Schnitte."""
+        levels = [(3350, 141396), (3000, 30000)]
+        price = _analysis._day_price(levels, 200000, 500.0)
+        expected = (141396 * 3350 + 30000 * 3000 + 28604 * 500) / 200000
+        self.assertAlmostEqual(price, expected)
+        # Passt der Tag ins oberste Gebot, ist der Preis das Gebot.
+        self.assertAlmostEqual(_analysis._day_price(levels, 1000, 500.0), 3350)
+        day = _analysis._day_test(levels, 1000 / 24, 500.0, False, None, 0.0, 0.0, 0.0, None)
+        self.assertAlmostEqual(day["price"], 3350)
+        npc = _analysis._day_test(levels, 10, 500.0, True, None, 0.0, 0.0, 0.0, None)
+        self.assertEqual(npc["price"], 500.0)
+
     def test_roher_fisch_steht_nicht_doppelt_in_den_ketten(self):
         """Mit Auto-Cook sind roh und gekocht derselbe Fischzug - eine Zeile, beim
         gekochten Fisch, samt rohem Rest."""

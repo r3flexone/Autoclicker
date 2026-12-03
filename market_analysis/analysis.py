@@ -1200,7 +1200,7 @@ REASON_COLUMNS = [
     "Ø 1 Tag", "Ø 7 Tage", "Ø 30 Tage",
     "Gold/h zum Ø 1 Tag", "Gold/h zum Ø 7 Tage", "Gold/h zum Ø 30 Tage",
     # 24-h-Test: eine Tagesproduktion durchs Buch (s. `_day_test`).
-    "Gold/h über 24 h", "24 h vom Tageshandel", "24 h machbar",
+    "Gold/h über 24 h", "Ø Preis über 24 h", "24 h vom Tageshandel", "24 h machbar",
     "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung",
 ]
 
@@ -1265,10 +1265,27 @@ def _book_revenue(levels: list, units: float, npc: float) -> float:
     entscheidet er selbst ueber die 100-Gold-Schwelle (deshalb Menge 1). Was nicht
     mehr ins Buch passt, geht an den NPC (steuerfrei) statt verloren.
     """
+    gross, sold = _book_walk(levels, units, npc)
+    return net_player_price(gross, 1.0) + (units - sold) * npc
+
+
+def _book_walk(levels: list, units: float, npc: float) -> tuple[float, float]:
+    """Brutto-Erloes und verkaufte Menge im Buch - nur Gebote ueber dem NPC."""
     worth_it = [(price, amount) for price, amount in levels
                 if net_player_price(price, units) > npc]
     gross, sold, _ = walk_orderbook(worth_it, units)
-    return net_player_price(gross, 1.0) + (units - sold) * npc
+    return gross, sold
+
+
+def _day_price(levels: list, units: float, npc: float) -> float | None:
+    """Der mittlere Stueckpreis einer Tagesproduktion: Buch brutto, Rest zum NPC.
+
+    Brutto wie Gebot und Schnitte, damit die Preise nebeneinander vergleichbar sind.
+    """
+    if units <= 0:
+        return None
+    gross, sold = _book_walk(levels, units, npc)
+    return (gross + (units - sold) * npc) / units
 
 
 def _side_revenue(side_items) -> float | None:
@@ -1295,12 +1312,14 @@ def _day_test(measured: list, units_h: float, npc: float, to_npc: bool, side_ite
     units = units_h * hours
     if to_npc or not measured:
         main = npc * units_h
+        unit_price = npc or None
     else:
         main = _book_revenue(measured, units, npc) / hours
+        unit_price = _day_price(measured, units, npc)
     scaled = tuple((item, qty * hours, price) for item, qty, price in side_items or ())
     side = _side_revenue(scaled) if scaled else None
     side = side / hours if side is not None else side_now
-    return {"gold": main + side + extra_h - material_h,
+    return {"gold": main + side + extra_h - material_h, "price": unit_price,
             "share": None if to_npc else day_share(depth, units)}
 
 
@@ -1474,6 +1493,7 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
             "Markt-Trend": trend or None,
             **_average_cells(averages),
             "Gold/h über 24 h": round(day["gold"]),
+            "Ø Preis über 24 h": round(day["price"], 2) if day["price"] is not None else None,
             "24 h vom Tageshandel": round(day["share"], 3) if day["share"] is not None else None,
             "24 h machbar": day_verdict(day["gold"], now),
             "Gold/h realistisch": round(revenue + side_yield_h - material_h),
@@ -1638,15 +1658,15 @@ SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Standard ohne Ausrüstung", "Mit A
                    # dazu braechte (aus der Begruendung, nur fuer gemessene Items).
                    "Gebot", "Ø Tag", "Ø Woche", "Ø Monat", "vs Ø Monat", "Trend",
                    "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat",
-                   "Gold/h 24 h", "24 h vom Tageshandel", "24 h machbar"]
+                   "Gold/h 24 h", "Preis 24 h", "24 h vom Tageshandel", "24 h machbar"]
 
 # Spalte der Zusammenfassung -> Spalte der Begruendung, aus der sie kommt.
 SUMMARY_FROM_REASON = {
     "Ø Tag": "Ø 1 Tag", "Ø Woche": "Ø 7 Tage", "Ø Monat": "Ø 30 Tage",
     "Trend": "Markt-Trend", "Gold/h Ø Tag": "Gold/h zum Ø 1 Tag",
     "Gold/h Ø Woche": "Gold/h zum Ø 7 Tage", "Gold/h Ø Monat": "Gold/h zum Ø 30 Tage",
-    "Gold/h 24 h": "Gold/h über 24 h", "24 h vom Tageshandel": "24 h vom Tageshandel",
-    "24 h machbar": "24 h machbar",
+    "Gold/h 24 h": "Gold/h über 24 h", "Preis 24 h": "Ø Preis über 24 h",
+    "24 h vom Tageshandel": "24 h vom Tageshandel", "24 h machbar": "24 h machbar",
 }
 
 
@@ -1752,7 +1772,8 @@ SUMMARY_JSON_KEYS = {
     "Gebot": "bid", "Ø Tag": "avg_day", "Ø Woche": "avg_week", "Ø Monat": "avg_month",
     "vs Ø Monat": "vs_month", "Trend": "trend",
     "Gold/h Ø Tag": "gold_day", "Gold/h Ø Woche": "gold_week", "Gold/h Ø Monat": "gold_month",
-    "Gold/h 24 h": "gold_24h", "24 h vom Tageshandel": "day_share", "24 h machbar": "day_verdict",
+    "Gold/h 24 h": "gold_24h", "Preis 24 h": "price_24h",
+    "24 h vom Tageshandel": "day_share", "24 h machbar": "day_verdict",
 }
 
 
