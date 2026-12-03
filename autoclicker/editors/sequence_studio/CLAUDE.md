@@ -1631,9 +1631,11 @@ alte Läufe tragen es so, und ein Umbenennen risse den Verlauf entzwei.
 **Werkzeuge und Lager folgen dem Preisknopf, nur der Trank nicht** (gewünscht am
 03.12.2026: „die sollten ja auch auf den preis gerechnet werden“). Vorher standen sie
 bei jedem Knopf zum heutigen Gebot, und die Planke (Mallet) zählte auch im Gold/h zum
-Schnitt zum Gebot. Jetzt rechnet die Analyse jedes Nebenprodukt zu **seinem** Schnitt
-(`_side_values`) und schreibt `tools_day` … `storage_24h` (`_bonus_cells`): die Drops
-der Werkzeuge zu ihrem eigenen Preis, der Rest wie das Produkt — in der Übersicht
+Schnitt zum Gebot. Jetzt rechnet die Analyse die Drops der Werkzeuge zu **ihrem**
+Schnitt (`_side_at_averages`; nur die Drops — ein roher Rest, den das Buch nicht nimmt,
+bliebe sonst zum Schnitt voll stehen) und schreibt `tools_day` … `storage_24h`
+(`_bonus_cells`): der Papier-Wert der Drops folgt ihrem Preis, der Rest dem des
+Produkts — in der Übersicht
 stehen nur Ketten, die alles selbst farmen, und dort heisst gespartes Material mehr
 Stück. Die Seite liest sie über `mktPart()`; ein Lauf von davor fällt auf den Wert zum
 Gebot zurück. Der Trank bringt Gold, keinen Gegenstand — er hat keinen Preis.

@@ -1769,24 +1769,54 @@ class MeasurementRankingTest(unittest.TestCase):
         values = {30: {"now": 15_000.0, "Avg1D": 18_000.0, "Avg7D": 15_000.0,
                        "Avg30D": 12_000.0, "24h": 9_000.0}}
         prices = {"Avg1D": 99, "Avg7D": 96, "Avg30D": None, "24h": 61.5}
-        cells = _analysis._bonus_cells(20_000.0, 10_000.0, frozenset({30}), values, 72, prices)
-        self.assertEqual(cells["Werkzeuge zum Ø 1 Tag"], round(5_000 * 99 / 72 + 18_000))
+        # Papier: 16.000 der 20.000 sind Planken; das Buch gibt jetzt 15.000 dafuer.
+        # Papier wird gegen Papier gerechnet - der Rest ist 4.000, nicht 5.000.
+        cells = _analysis._bonus_cells(20_000.0, 10_000.0, frozenset({30}), 16_000.0,
+                                       values, 72, prices)
+        self.assertEqual(cells["Werkzeuge zum Ø 1 Tag"],
+                         round(4_000 * 99 / 72 + 16_000 * 18_000 / 15_000))
+        self.assertEqual(cells["Werkzeuge zum Ø 7 Tage"], round(4_000 * 96 / 72 + 16_000))
         self.assertEqual(cells["Lager zum Ø 1 Tag"], round(10_000 * 99 / 72))
-        self.assertEqual(cells["Werkzeuge über 24 h"], round(5_000 * 61.5 / 72 + 9_000))
+        self.assertEqual(cells["Werkzeuge über 24 h"],
+                         round(4_000 * 61.5 / 72 + 16_000 * 9_000 / 15_000))
         self.assertIsNone(cells["Werkzeuge zum Ø 30 Tage"])     # kein Schnitt, keine Zahl
         self.assertEqual(set(cells), set(_analysis.BONUS_REASON_COLUMNS))
+        # Zum Gebot kommt der Papier-Wert unveraendert heraus.
+        same = _analysis._bonus_cells(20_000.0, 10_000.0, frozenset({30}), 16_000.0,
+                                      {30: dict.fromkeys(values[30], 15_000.0)}, 72,
+                                      dict.fromkeys(prices, 72))
+        self.assertEqual(same["Werkzeuge zum Ø 1 Tag"], 20_000)
         # Ohne Drops (Spoon) folgt alles dem Produkt.
-        spoon = _analysis._bonus_cells(20_000.0, 0.0, frozenset(), values, 72, prices)
+        spoon = _analysis._bonus_cells(20_000.0, 0.0, frozenset(), 0.0, values, 72, prices)
         self.assertEqual(spoon["Werkzeuge zum Ø 7 Tage"], round(20_000 * 96 / 72))
+
+    def test_zum_schnitt_nur_die_werkzeug_drops(self):
+        """Der rohe Rest bleibt beim Schnitt, was das Buch jetzt dafuer gibt -
+        sonst stuende cooked_piranha zum Schnitt wieder mit dem vollen Rest da."""
+        values = {30: {"now": 100.0, "Avg1D": 150.0, "Avg7D": 120.0, "Avg30D": 90.0},
+                  50: {"now": 1_000.0, "Avg1D": 9_000.0, "Avg7D": 9_000.0, "Avg30D": 9_000.0}}
+        out = _analysis._side_at_averages(values, frozenset({30}), extra=5.0)
+        self.assertEqual(out, {"Avg1D": 1_155.0, "Avg7D": 1_125.0, "Avg30D": 1_095.0})
+
+    def test_24h_spanne_ohne_npc_preis_endet_beim_tiefsten_gebot(self):
+        # 300 Stueck, 100 passen ins Buch; ohne NPC bleibt der Rest unverkauft.
+        price = _analysis._day_price([(150, 60), (120, 40)], 300.0, 0.0)
+        self.assertEqual((price["low"], price["high"]), (120, 150))
+        with_npc = _analysis._day_price([(150, 60), (120, 40)], 300.0, 20.0)
+        self.assertEqual(with_npc["low"], 20.0)
 
     def test_werkzeug_drops_sind_was_ohne_werkzeug_fehlt(self):
         with_tools = _pd.DataFrame({"ItemID": [1, 2], "Gold/h (Eigenherstellung)": [110.0, 50.0],
+                                    "Nebenertrag/h": [9.0, 0.0],
                                     "_side_items": [((30, 1.0, 2.0), (40, 1.0, 2.0)), ()]})
         without = _pd.DataFrame({"ItemID": [1, 2], "Gold/h (Eigenherstellung)": [100.0, 50.0],
+                                 "Nebenertrag/h": [2.0, 0.0],
                                  "_side_items": [((40, 1.0, 2.0),), ()]})
         out = _analysis.add_tools_bonus(with_tools, without)
         self.assertEqual(list(out["_tool_drops"]), [frozenset({30}), frozenset()])
         self.assertEqual(list(out[_analysis.TOOLS_COLUMN]), [10.0, 0.0])
+        # Der Papier-Wert der Drops: Nebenertrag mit gegen ohne Werkzeuge.
+        self.assertEqual(list(out["_tool_drop_value"]), [7.0, 0.0])
 
     def test_produktname_nur_wo_er_vom_rezept_abweicht(self):
         chain = _pd.DataFrame({"Item": ["oak", "anglerfish", "fremd"],

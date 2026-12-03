@@ -228,14 +228,14 @@ def gold_at_averages(depth: dict | None, units_per_hour: float, cost_per_hour: f
 
     ``{"Avg1D": (Preis, Gold/h), ...}``; ohne Schnitt (kein Handel) ``(None, None)``.
     Dieselbe Rechnung wie fürs Gebot - gleiche Menge, gleiche Kosten, gleiche
-    Steuer auf ein Angebot von einer Stunde (mindestens ein Stück), gleicher
-    Nebenertrag -, nur der Preis ist ein anderer. Ein **Was-wäre-wenn**: zum
+    Steuer auf ein Angebot von einer Stunde (mindestens ein Stück), derselbe
+    Nebenertrag, solange er eine Zahl ist -, nur der Preis ist ein anderer. Ein **Was-wäre-wenn**: zum
     Schnitt wird nicht sofort verkauft, und wie tief das Buch dort ist, sagt er
     nicht. Er beantwortet die Frage "ist das Gebot gerade ungewöhnlich niedrig".
 
-    `side_per_hour` darf ein ``{Schnitt: Nebenertrag}`` sein: dann zählt auch das
-    Nebenprodukt zu SEINEM Schnitt (die Planke zum Planken-Schnitt), nicht zum
-    heutigen Gebot (gewünscht am 03.12.2026).
+    `side_per_hour` darf ein ``{Schnitt: Nebenertrag}`` sein: dann zählen die
+    Drops der Werkzeuge zu IHREM Schnitt (die Planke zum Planken-Schnitt), nicht
+    zum heutigen Gebot (gewünscht am 03.12.2026; `_side_at_averages`).
     """
     out = {}
     lot = max(units_per_hour, 1.0)

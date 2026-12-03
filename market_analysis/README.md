@@ -556,12 +556,25 @@ Seit dem 02.12.2026 trägt jede gemessene Zeile dazu **Gebot gegen Schnitt**: di
 gehandelten Schnitte (`avg_day`, `avg_week`, `avg_month`), wie weit das Gebot unter oder
 über dem Monatsschnitt liegt (`vs_month`), den Trend (Tag gegen Woche gegen Monat) und
 was dieselbe Stunde zum jeweiligen Schnitt brächte (`gold_day` …, `gold_at_averages()` in
-`orderbook.py`: gleiche Menge, Kosten, Steuer und Nebenertrag, nur der Preis anders).
+`orderbook.py`: gleiche Menge, Kosten und Steuer, nur der Preis anders). Vom Nebenertrag
+zählen seit dem 03.12.2026 die **Drops der Werkzeuge** (Planke, Kohle) zu ihrem eigenen
+Schnitt, alles andere wie durchs Buch gemessen (`_side_at_averages`) – ein roher Rest,
+den das Buch nicht nimmt, würde zum Schnitt sonst wieder voll gezählt.
 Ein **Was-wäre-wenn**, nicht im Rang – zum Schnitt verkauft man nicht sofort; im Blatt
 „Begründung" stehen dieselben Werte als Spalten `Ø …` und `Gold/h zum Ø …`.
 
-**Der 24-h-Test** (`gold_24h`, `day_share`, `day_verdict`; im Blatt „Begründung" die Spalten
-„Gold/h über 24 h", „24 h vom Tageshandel", „24 h machbar"): eine ganze Tagesproduktion
+Dazu **Werkzeug- und Lager-Bonus zum selben Preis** (`tools_day`, `tools_week`,
+`tools_month`, `tools_24h`, ebenso `storage_…`; im Blatt „Begründung" `Werkzeuge zum Ø …`
+und `Lager zum Ø …`, `_bonus_cells`): der Papier-Wert der Drops folgt ihrem eigenen
+Preis, der Rest dem des Hauptprodukts – in der Zusammenfassung stehen nur Ketten, die
+alles selbst farmen, und dort heisst gespartes Material mehr Stück. Der Trank bleibt:
+er bringt Gold, keinen Gegenstand. Und `product`: der Name, unter dem das Item verkauft
+wird, wo er vom Rezept abweicht (`oak` → `oak_log`, `product_names()`); Schlüssel bleibt
+das Rezept.
+
+**Der 24-h-Test** (`gold_24h`, `price_24h` samt `_low`/`_high`, `day_share`, `day_verdict`;
+im Blatt „Begründung" die Spalten „Gold/h über 24 h", „Ø/Tiefster/Höchster Preis über
+24 h", „24 h vom Tageshandel", „24 h machbar"): eine ganze Tagesproduktion
 wird durchs Orderbuch verkauft, der Rest an den NPC, und je Stunde gemittelt. Bleiben
 davon ≥ 90 % des Stundenwerts, heisst das „ok", ab 70 % „knapp", darunter „nein"
 (`DAY_TEST_*`). Anlass war chestnut am 02.12.2026: eine Stunde ging zu 152 g weg, nach

@@ -7110,8 +7110,7 @@ function mktShort(n) {
 /* Kurz beschriftet (eine Zeile auch bei 960 px); was „Jetzt“ und „24 h“ heissen,
  * steht im Hinweis darunter und im ⓘ der Karte. 24 h steht hinten: es ist kein
  * Preis des Markts, sondern ein Test darauf (gewünscht am 03.12.2026).
- * [Schlüssel, Beschriftung, Gold/h-Feld, Stückpreis-Feld] */
-// [Schlüssel, Beschriftung, Gold/h, Stückpreis, Endung von tools_…/storage_…]
+ * [Schlüssel, Beschriftung, Gold/h-Feld, Stückpreis-Feld, Endung von tools_…/storage_…] */
 const MKT_BASES = [
   ["now", "Jetzt", "gear", "bid", ""],
   ["day", "Ø Tag", "gold_day", "avg_day", "_day"],

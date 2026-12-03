@@ -630,19 +630,27 @@ def add_tools_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.Data
     Lager-Bonus. Fest ausgeruestet, also im Rang.
 
     Dazu `_tool_drops`: welche Nebenprodukte erst die Werkzeuge bringen (die
-    Planke, die Kohle) - der Werkzeug-Bonus folgt ihrem Preis, nicht dem des
-    Hauptprodukts (`_bonus_cells`)."""
+    Planke, die Kohle), und `_tool_drop_value`: was sie im Papier-Wert einbringen
+    (Nebenertrag mit gegen ohne Werkzeuge) - der Werkzeug-Bonus folgt mit diesem
+    Teil ihrem Preis, mit dem Rest dem des Hauptprodukts (`_bonus_cells`)."""
     merged = add_bonus(df_chain, df_without, NO_TOOLS_COLUMN, TOOLS_COLUMN)
     if merged.empty or "_side_items" not in merged.columns:
         return merged
     plain = ({} if df_without.empty or "_side_items" not in df_without.columns
              else df_without.set_index("ItemID")["_side_items"].to_dict())
+    plain_side = ({} if df_without.empty or "Nebenertrag/h" not in df_without.columns
+                  else df_without.set_index("ItemID")["Nebenertrag/h"].to_dict())
 
     def drops(item_id, side_items):
         before = {int(i) for i, _, _ in plain.get(item_id) or ()}
         return frozenset(int(i) for i, _, _ in side_items or () if int(i) not in before)
-    return merged.assign(_tool_drops=[drops(i, s) for i, s in
-                                      zip(merged["ItemID"], merged["_side_items"])])
+
+    side = (merged["Nebenertrag/h"] if "Nebenertrag/h" in merged.columns
+            else pd.Series(0.0, index=merged.index))
+    return merged.assign(
+        _tool_drops=[drops(i, s) for i, s in zip(merged["ItemID"], merged["_side_items"])],
+        _tool_drop_value=[max(0.0, _num(v) - _num(plain_side.get(i)))
+                          for i, v in zip(merged["ItemID"], side)])
 
 
 def add_storage_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
@@ -1309,7 +1317,8 @@ def _day_price(levels: list, units: float, npc: float) -> dict | None:
     if units <= 0:
         return None
     gross, sold, served = _book_walk(levels, units, npc)
-    low = npc if sold < units or not served else min(served)
+    # Ohne NPC-Preis findet der Rest keinen Kaeufer - das ist kein Preis von 0 g.
+    low = npc if (sold < units and npc > 0) or not served else min(served)
     high = max(served) if served else npc
     return {"avg": (gross + (units - sold) * npc) / units, "low": low, "high": high}
 
@@ -1383,27 +1392,45 @@ def _side_values(side_items, hours: float = DAY_TEST_HOURS) -> dict:
     return out
 
 
-def _bonus_cells(tools: float, storage: float, drops, values: dict, bid: float,
-                 prices: dict) -> dict:
+def _side_at_averages(values: dict, drops, extra: float = 0.0) -> dict:
+    """Der Nebenertrag einer Stunde zu jedem Schnitt: die Drops der Werkzeuge zu
+    IHREM Schnitt (die Planke zum Planken-Schnitt), alles andere wie gemessen.
+
+    Nur die Drops: ein roher Rest (cooked_piranha: 1.943 Fische je Stunde, 321 am
+    Gebot) ganz zum Schnitt verkauft hiesse, das Buch zu vergessen, das ihn nicht
+    nimmt - genau der Fehler, den `_side_revenue` behoben hat. Ein Drop ist ein
+    paar Prozent der Aktionen, wie das Hauptprodukt ein Was-waere-wenn."""
+    drops = drops or ()
+    return {key: sum(v[key] if item in drops else v["now"] for item, v in values.items())
+            + extra for key in AVERAGE_KEYS}
+
+
+def _bonus_cells(tools: float, storage: float, drops, drop_value: float, values: dict,
+                 bid: float, prices: dict) -> dict:
     """Werkzeug- und Lager-Bonus zu jedem Schnitt und ueber 24 h.
 
     Beide stehen im Papier-Wert zum heutigen Gebot. Zum Schnitt folgen sie dem
     Preis (gewuenscht am 03.12.2026: "die sollten ja auch auf den preis gerechnet
-    werden"): die Drops der Werkzeuge (`drops`) ihrem eigenen Preis, der Rest dem
-    des Hauptprodukts - in der Zusammenfassung stehen nur Ketten, die alles selbst
+    werden"): der Teil der Drops (`drop_value`, Papier) ihrem eigenen Preis - so
+    weit, wie ihr Wert durchs Buch zum Schnitt steigt oder faellt -, der Rest dem
+    des Hauptprodukts. In der Zusammenfassung stehen nur Ketten, die alles selbst
     farmen, und dort heisst gespartes Material mehr Stueck je Stunde, also mehr
-    vom Hauptprodukt. Ohne Preis (kein Schnitt, kein Gebot) bleibt die Zelle leer.
+    vom Hauptprodukt. Papier wird nur gegen Papier gerechnet: den Buchwert der
+    Drops vom Papier-Bonus abzuziehen verschob den Rest um ihren Unterschied.
+    Ohne Preis (kein Schnitt, kein Gebot) bleibt die Zelle leer.
     """
     labels = {**{key: f"zum Ø {label}" for key, label in AVERAGE_LABELS.items()},
               DAY_KEY: "über 24 h"}
     mine = [values[d] for d in drops or () if d in values]
     now = sum(v["now"] for v in mine)
+    paper = min(max(0.0, drop_value), tools) if mine else 0.0
     cells = {}
     for key, label in labels.items():
         price = prices.get(key)
         ratio = price / bid if price and bid else None
+        drop_ratio = sum(v[key] for v in mine) / now if now > 0 else ratio
         cells[f"Werkzeuge {label}"] = (
-            round(max(0.0, tools - now) * ratio + sum(v[key] for v in mine))
+            round((tools - paper) * ratio + paper * drop_ratio)
             if ratio is not None else None)
         cells[f"Lager {label}"] = round(storage * ratio) if ratio is not None else None
     return cells
@@ -1444,10 +1471,10 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
     gold_per_h = (df_chain.set_index("ItemID")["Trank-Bonus/h"].to_dict()
                   if not df_chain.empty and "Trank-Bonus/h" in df_chain.columns else {})
     side_items_of = df_chain.set_index("ItemID")["_side_items"].to_dict() if not df_chain.empty else {}
-    tools_of, storage_of, drops_of = (
+    tools_of, storage_of, drops_of, drop_value_of = (
         (df_chain.set_index("ItemID")[column].to_dict()
          if not df_chain.empty and column in df_chain.columns else {})
-        for column in (TOOLS_COLUMN, STORAGE_COLUMN, "_tool_drops"))
+        for column in (TOOLS_COLUMN, STORAGE_COLUMN, "_tool_drops", "_tool_drop_value"))
     books: list = []      # fuer die Historie - abgerufen wird ohnehin schon
 
     candidates_df = reason_candidates(df_rec)
@@ -1549,17 +1576,18 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
         patience = (patience_analysis(depth, top_price, units_h, costs_per_unit, side_per_unit)
                     if not to_npc else NO_PATIENCE)
         # Beim NPC zaehlt kein Marktschnitt: er zahlt immer denselben Preis.
-        # Jedes Nebenprodukt zu seinem eigenen Schnitt (die Planke zum Planken-Schnitt).
+        # Die Drops der Werkzeuge zu ihrem eigenen Schnitt, der Rest wie gemessen.
         side_values = _side_values(side_items_of.get(item_id))
-        side_at = ({key: sum(v[key] for v in side_values.values()) + potion_h
-                    for key in AVERAGE_KEYS} if side_values else side_yield_h)
+        side_at = (_side_at_averages(side_values, drops_of.get(item_id), potion_h)
+                   if side_values else side_yield_h)
         averages = (gold_at_averages(depth, units_h, material_h, side_at)
                     if not to_npc else {key: (None, None) for key in AVERAGE_KEYS})
         day = _day_test(measured, units_h, npc, to_npc, side_items_of.get(item_id),
                         side_yield_h - potion_h, potion_h, material_h, depth)
         bonus = _bonus_cells(
             _num(tools_of.get(item_id)), _num(storage_of.get(item_id)),
-            drops_of.get(item_id), side_values, reference_gross,
+            drops_of.get(item_id), _num(drop_value_of.get(item_id)), side_values,
+            reference_gross,
             {**{key: averages[key][0] for key in AVERAGE_KEYS},
              DAY_KEY: day["price"]["avg"] if day["price"] and not to_npc else None})
         now = revenue + side_yield_h - material_h
