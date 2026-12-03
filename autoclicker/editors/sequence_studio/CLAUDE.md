@@ -1628,6 +1628,16 @@ anders heisst (`product_names()`), die Brücke sammelt daraus `names`, die Seite
 sie über `mktName()`. **Schlüssel bleibt das Rezept** (Verlauf, Auswahl, `item`):
 alte Läufe tragen es so, und ein Umbenennen risse den Verlauf entzwei.
 
+**Werkzeuge und Lager folgen dem Preisknopf, nur der Trank nicht** (gewünscht am
+03.12.2026: „die sollten ja auch auf den preis gerechnet werden“). Vorher standen sie
+bei jedem Knopf zum heutigen Gebot, und die Planke (Mallet) zählte auch im Gold/h zum
+Schnitt zum Gebot. Jetzt rechnet die Analyse jedes Nebenprodukt zu **seinem** Schnitt
+(`_side_values`) und schreibt `tools_day` … `storage_24h` (`_bonus_cells`): die Drops
+der Werkzeuge zu ihrem eigenen Preis, der Rest wie das Produkt — in der Übersicht
+stehen nur Ketten, die alles selbst farmen, und dort heisst gespartes Material mehr
+Stück. Die Seite liest sie über `mktPart()`; ein Lauf von davor fällt auf den Wert zum
+Gebot zurück. Der Trank bringt Gold, keinen Gegenstand — er hat keinen Preis.
+
 **Die Legende schaltet** (gewünscht am 03.12.2026, `mktToggle()`): ein Klick blendet
 ein Stück in allen Balken aus, ein zweiter holt es zurück; aus heisst ausgegraut
 (durchgestrichen war gewünscht weg). Reihenfolge und Achse bleiben stehen —

@@ -7111,12 +7111,13 @@ function mktShort(n) {
  * steht im Hinweis darunter und im ⓘ der Karte. 24 h steht hinten: es ist kein
  * Preis des Markts, sondern ein Test darauf (gewünscht am 03.12.2026).
  * [Schlüssel, Beschriftung, Gold/h-Feld, Stückpreis-Feld] */
+// [Schlüssel, Beschriftung, Gold/h, Stückpreis, Endung von tools_…/storage_…]
 const MKT_BASES = [
-  ["now", "Jetzt", "gear", "bid"],
-  ["day", "Ø Tag", "gold_day", "avg_day"],
-  ["week", "Ø Woche", "gold_week", "avg_week"],
-  ["month", "Ø Monat", "gold_month", "avg_month"],
-  ["day24", "24 h", "gold_24h", "price_24h"],
+  ["now", "Jetzt", "gear", "bid", ""],
+  ["day", "Ø Tag", "gold_day", "avg_day", "_day"],
+  ["week", "Ø Woche", "gold_week", "avg_week", "_week"],
+  ["month", "Ø Monat", "gold_month", "avg_month", "_month"],
+  ["day24", "24 h", "gold_24h", "price_24h", "_24h"],
 ];
 let marketBasis = "now";
 
@@ -7129,6 +7130,14 @@ function mktBasis() {
 function mktValue(z) {
   const v = z[mktBasis()[2]];
   return v === null || v === undefined ? null : v;
+}
+
+/** Werkzeug- oder Lager-Bonus zur gewählten Basis — die Analyse rechnet ihn zum
+ *  selben Preis wie das Gold/h (die Planke zum Planken-Schnitt). Ein Lauf von
+ *  davor kennt ihn nur zum Gebot. */
+function mktPart(z, key) {
+  const v = z[key + mktBasis()[4]];
+  return v === null || v === undefined ? z[key] || 0 : v;
 }
 
 /** Der Stückpreis zur gewählten Basis, brutto: Gebot oder Schnitt — bei 24 h die
@@ -7215,15 +7224,18 @@ function mktRow(z, scale) {
   const plain = gear > 0 ? gear * ratio : 0;
   // Die Lager stecken IM Wert mit Ausrüstung (sie sind fest gebaut): ihr Stück
   // ist das Ende des blauen Teils, nicht etwas obendrauf wie der Trank.
-  const storage = value === null ? 0 : Math.max(0, Math.min(z.storage || 0, gear - plain));
+  // Beide zum selben Preis wie der Balken (gewünscht am 03.12.2026), s. mktPart().
+  const storage = value === null ? 0
+    : Math.max(0, Math.min(mktPart(z, "storage"), gear - plain));
   // Ebenso die Guardian-Werkzeuge: was ihre Drops einbringen, steckt im Blau.
   const tools = value === null ? 0
-    : Math.max(0, Math.min(z.tools || 0, gear - plain - storage));
+    : Math.max(0, Math.min(mktPart(z, "tools"), gear - plain - storage));
   return el("button", {
     class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
     title: mktName(z.item) + "\nohne Ausrüstung: " + mktGold(z.standard)
-      + "\nmit Ausrüstung (jetzt): " + mktGold(z.gear) + "\ndavon Lager: " + mktPlus(z.storage)
-      + "\ndavon Guardian-Werkzeuge: " + mktPlus(z.tools)
+      + "\nmit Ausrüstung (" + mktBasis()[1] + "): " + mktGold(value)
+      + "\ndavon Lager: " + mktPlus(storage)
+      + "\ndavon Guardian-Werkzeuge: " + mktPlus(tools)
       + "\nTrank: " + mktPlus(z.potion)
       + (z.avg_month ? "\nzum Ø Tag / Woche / Monat: " + mktGold(z.gold_day) + " / "
          + mktGold(z.gold_week) + " / " + mktGold(z.gold_month) : "")

@@ -627,8 +627,22 @@ def add_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame, without_column: 
 def add_tools_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
     """Was die Guardian-Werkzeuge einbringen: Mallet (Planken) und Lamp (Kohle) als
     Drops, der Brewing spoon als gesparte Zutaten - dieselbe Rechnung wie beim
-    Lager-Bonus. Fest ausgeruestet, also im Rang."""
-    return add_bonus(df_chain, df_without, NO_TOOLS_COLUMN, TOOLS_COLUMN)
+    Lager-Bonus. Fest ausgeruestet, also im Rang.
+
+    Dazu `_tool_drops`: welche Nebenprodukte erst die Werkzeuge bringen (die
+    Planke, die Kohle) - der Werkzeug-Bonus folgt ihrem Preis, nicht dem des
+    Hauptprodukts (`_bonus_cells`)."""
+    merged = add_bonus(df_chain, df_without, NO_TOOLS_COLUMN, TOOLS_COLUMN)
+    if merged.empty or "_side_items" not in merged.columns:
+        return merged
+    plain = ({} if df_without.empty or "_side_items" not in df_without.columns
+             else df_without.set_index("ItemID")["_side_items"].to_dict())
+
+    def drops(item_id, side_items):
+        before = {int(i) for i, _, _ in plain.get(item_id) or ()}
+        return frozenset(int(i) for i, _, _ in side_items or () if int(i) not in before)
+    return merged.assign(_tool_drops=[drops(i, s) for i, s in
+                                      zip(merged["ItemID"], merged["_side_items"])])
 
 
 def add_storage_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
@@ -1186,6 +1200,10 @@ def _verdict(to_npc: bool, npc: float, top_price: float, hours_coverage: float,
     return "; ".join(parts) + "."
 
 
+BONUS_REASON_COLUMNS = [f"{part} {label}" for part in ("Werkzeuge", "Lager")
+                        for label in ("zum Ø 1 Tag", "zum Ø 7 Tage", "zum Ø 30 Tage",
+                                      "über 24 h")]
+
 REASON_COLUMNS = [
     "Rang", "Item", "Gold/h realistisch", "Gold/h (Papier)", "Verlässlichkeit",
     "Verkauf an", "Stück/h",
@@ -1202,6 +1220,8 @@ REASON_COLUMNS = [
     # 24-h-Test: eine Tagesproduktion durchs Buch (s. `_day_test`).
     "Gold/h über 24 h", "Ø Preis über 24 h", "Tiefster Preis über 24 h",
     "Höchster Preis über 24 h", "24 h vom Tageshandel", "24 h machbar",
+    # Werkzeug- und Lager-Bonus zum selben Preis wie die Gold/h daneben (`_bonus_cells`).
+    *BONUS_REASON_COLUMNS,
     "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung",
 ]
 
@@ -1337,6 +1357,56 @@ def _day_test(measured: list, units_h: float, npc: float, to_npc: bool, side_ite
 
 
 AVERAGE_LABELS = {"Avg1D": "1 Tag", "Avg7D": "7 Tage", "Avg30D": "30 Tage"}
+DAY_KEY = "24h"
+
+
+def _side_values(side_items, hours: float = DAY_TEST_HOURS) -> dict:
+    """Je Nebenprodukt, was eine Stunde davon bringt: jetzt durchs Buch, zu jedem
+    Schnitt und ueber 24 h durchs Buch - ``{Item: {"now"|Schnitt|"24h": Gold}}``.
+
+    Zum Schnitt zaehlt der Schnitt des NEBENprodukts: die Planke zum
+    Planken-Schnitt, nicht zu dem des Stamms. Unter dem NPC verkauft niemand ins
+    Buch, und ohne Schnitt bleibt der Wert von jetzt stehen."""
+    out: dict = {}
+    for side_id, units, npc in side_items or ():
+        depth = fetch_orderbook_depth(int(side_id)) or {}
+        levels = buy_levels_from_depth(depth) if depth else []
+        row = {"now": _book_revenue(levels, units, npc),
+               DAY_KEY: _book_revenue(levels, units * hours, npc) / hours}
+        for key in AVERAGE_KEYS:
+            price = float(depth.get(COMPREHENSIVE_AVG_FIELDS[key]) or 0)
+            row[key] = (units * max(net_player_price(price, units), npc) if price > 0
+                        else row["now"])
+        total = out.setdefault(int(side_id), dict.fromkeys(row, 0.0))
+        for key, value in row.items():
+            total[key] += value
+    return out
+
+
+def _bonus_cells(tools: float, storage: float, drops, values: dict, bid: float,
+                 prices: dict) -> dict:
+    """Werkzeug- und Lager-Bonus zu jedem Schnitt und ueber 24 h.
+
+    Beide stehen im Papier-Wert zum heutigen Gebot. Zum Schnitt folgen sie dem
+    Preis (gewuenscht am 03.12.2026: "die sollten ja auch auf den preis gerechnet
+    werden"): die Drops der Werkzeuge (`drops`) ihrem eigenen Preis, der Rest dem
+    des Hauptprodukts - in der Zusammenfassung stehen nur Ketten, die alles selbst
+    farmen, und dort heisst gespartes Material mehr Stueck je Stunde, also mehr
+    vom Hauptprodukt. Ohne Preis (kein Schnitt, kein Gebot) bleibt die Zelle leer.
+    """
+    labels = {**{key: f"zum Ø {label}" for key, label in AVERAGE_LABELS.items()},
+              DAY_KEY: "über 24 h"}
+    mine = [values[d] for d in drops or () if d in values]
+    now = sum(v["now"] for v in mine)
+    cells = {}
+    for key, label in labels.items():
+        price = prices.get(key)
+        ratio = price / bid if price and bid else None
+        cells[f"Werkzeuge {label}"] = (
+            round(max(0.0, tools - now) * ratio + sum(v[key] for v in mine))
+            if ratio is not None else None)
+        cells[f"Lager {label}"] = round(storage * ratio) if ratio is not None else None
+    return cells
 
 
 def _average_cells(averages: dict) -> dict:
@@ -1374,6 +1444,10 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
     gold_per_h = (df_chain.set_index("ItemID")["Trank-Bonus/h"].to_dict()
                   if not df_chain.empty and "Trank-Bonus/h" in df_chain.columns else {})
     side_items_of = df_chain.set_index("ItemID")["_side_items"].to_dict() if not df_chain.empty else {}
+    tools_of, storage_of, drops_of = (
+        (df_chain.set_index("ItemID")[column].to_dict()
+         if not df_chain.empty and column in df_chain.columns else {})
+        for column in (TOOLS_COLUMN, STORAGE_COLUMN, "_tool_drops"))
     books: list = []      # fuer die Historie - abgerufen wird ohnehin schon
 
     candidates_df = reason_candidates(df_rec)
@@ -1475,10 +1549,19 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
         patience = (patience_analysis(depth, top_price, units_h, costs_per_unit, side_per_unit)
                     if not to_npc else NO_PATIENCE)
         # Beim NPC zaehlt kein Marktschnitt: er zahlt immer denselben Preis.
-        averages = (gold_at_averages(depth, units_h, material_h, side_yield_h)
+        # Jedes Nebenprodukt zu seinem eigenen Schnitt (die Planke zum Planken-Schnitt).
+        side_values = _side_values(side_items_of.get(item_id))
+        side_at = ({key: sum(v[key] for v in side_values.values()) + potion_h
+                    for key in AVERAGE_KEYS} if side_values else side_yield_h)
+        averages = (gold_at_averages(depth, units_h, material_h, side_at)
                     if not to_npc else {key: (None, None) for key in AVERAGE_KEYS})
         day = _day_test(measured, units_h, npc, to_npc, side_items_of.get(item_id),
                         side_yield_h - potion_h, potion_h, material_h, depth)
+        bonus = _bonus_cells(
+            _num(tools_of.get(item_id)), _num(storage_of.get(item_id)),
+            drops_of.get(item_id), side_values, reference_gross,
+            {**{key: averages[key][0] for key in AVERAGE_KEYS},
+             DAY_KEY: day["price"]["avg"] if day["price"] and not to_npc else None})
         now = revenue + side_yield_h - material_h
 
         rows.append({
@@ -1507,6 +1590,7 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
             **_average_cells(averages),
             "Gold/h über 24 h": round(day["gold"]),
             **_day_price_cells(day["price"]),
+            **bonus,
             "24 h vom Tageshandel": round(day["share"], 3) if day["share"] is not None else None,
             "24 h machbar": day_verdict(day["gold"], now),
             "Gold/h realistisch": round(revenue + side_yield_h - material_h),
@@ -1672,7 +1756,11 @@ SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Standard ohne Ausrüstung", "Mit A
                    "Gebot", "Ø Tag", "Ø Woche", "Ø Monat", "vs Ø Monat", "Trend",
                    "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat",
                    "Gold/h 24 h", "Preis 24 h", "Preis 24 h tief", "Preis 24 h hoch",
-                   "24 h vom Tageshandel", "24 h machbar"]
+                   "24 h vom Tageshandel", "24 h machbar",
+                   # Werkzeuge und Lager zum Schnitt: sie folgen dem Preis wie das Gold/h.
+                   "Werkzeuge Ø Tag", "Werkzeuge Ø Woche", "Werkzeuge Ø Monat",
+                   "Werkzeuge 24 h", "Lager Ø Tag", "Lager Ø Woche", "Lager Ø Monat",
+                   "Lager 24 h"]
 
 # Spalte der Zusammenfassung -> Spalte der Begruendung, aus der sie kommt.
 SUMMARY_FROM_REASON = {
@@ -1682,6 +1770,9 @@ SUMMARY_FROM_REASON = {
     "Gold/h 24 h": "Gold/h über 24 h", "Preis 24 h": "Ø Preis über 24 h",
     "Preis 24 h tief": "Tiefster Preis über 24 h", "Preis 24 h hoch": "Höchster Preis über 24 h",
     "24 h vom Tageshandel": "24 h vom Tageshandel", "24 h machbar": "24 h machbar",
+    **{f"{part} {short}": f"{part} {long}" for part in ("Werkzeuge", "Lager")
+       for short, long in (("Ø Tag", "zum Ø 1 Tag"), ("Ø Woche", "zum Ø 7 Tage"),
+                           ("Ø Monat", "zum Ø 30 Tage"), ("24 h", "über 24 h"))},
 }
 
 
@@ -1790,6 +1881,10 @@ SUMMARY_JSON_KEYS = {
     "Gold/h 24 h": "gold_24h", "Preis 24 h": "price_24h",
     "Preis 24 h tief": "price_24h_low", "Preis 24 h hoch": "price_24h_high",
     "24 h vom Tageshandel": "day_share", "24 h machbar": "day_verdict",
+    **{f"{part} {short}": f"{key}_{suffix}" for part, key in (("Werkzeuge", "tools"),
+                                                             ("Lager", "storage"))
+       for short, suffix in (("Ø Tag", "day"), ("Ø Woche", "week"), ("Ø Monat", "month"),
+                             ("24 h", "24h"))},
 }
 
 
@@ -1888,7 +1983,8 @@ def _write_overview(writer, df_summary: pd.DataFrame | None, df_history: pd.Data
 def _format_overview(ws, frame: pd.DataFrame):
     number_columns = ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h", "Mit Trank",
                       "Lager-Bonus/h", "Werkzeug-Bonus/h", "Gold/h 24 h",
-                      "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat")
+                      "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat",
+                      *(c for c in SUMMARY_COLUMNS if c.startswith(("Werkzeuge ", "Lager "))))
     ws.freeze_panes = "A2"
     for idx, column in enumerate(frame.columns, 1):
         letter = get_column_letter(idx)

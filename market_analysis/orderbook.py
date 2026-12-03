@@ -223,7 +223,7 @@ AVERAGE_KEYS = ("Avg1D", "Avg7D", "Avg30D")
 
 
 def gold_at_averages(depth: dict | None, units_per_hour: float, cost_per_hour: float,
-                     side_per_hour: float = 0.0) -> dict:
+                     side_per_hour: float | dict = 0.0) -> dict:
     """Was eine Stunde brächte, wenn man zum 1-, 7- und 30-Tage-Schnitt verkaufte.
 
     ``{"Avg1D": (Preis, Gold/h), ...}``; ohne Schnitt (kein Handel) ``(None, None)``.
@@ -232,14 +232,20 @@ def gold_at_averages(depth: dict | None, units_per_hour: float, cost_per_hour: f
     Nebenertrag -, nur der Preis ist ein anderer. Ein **Was-wäre-wenn**: zum
     Schnitt wird nicht sofort verkauft, und wie tief das Buch dort ist, sagt er
     nicht. Er beantwortet die Frage "ist das Gebot gerade ungewöhnlich niedrig".
+
+    `side_per_hour` darf ein ``{Schnitt: Nebenertrag}`` sein: dann zählt auch das
+    Nebenprodukt zu SEINEM Schnitt (die Planke zum Planken-Schnitt), nicht zum
+    heutigen Gebot (gewünscht am 03.12.2026).
     """
     out = {}
     lot = max(units_per_hour, 1.0)
     for key in AVERAGE_KEYS:
         price = float((depth or {}).get(COMPREHENSIVE_AVG_FIELDS[key]) or 0)
+        side = (side_per_hour.get(key, 0.0) if isinstance(side_per_hour, dict)
+                else side_per_hour)
         if price > 0 and units_per_hour > 0:
             out[key] = (price, units_per_hour * net_player_price(price, lot)
-                        + side_per_hour - cost_per_hour)
+                        + side - cost_per_hour)
         else:
             out[key] = (None, None)
     return out

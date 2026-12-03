@@ -38,7 +38,7 @@ def setup(with_file=True):
                     gold_24h=180000, price_24h=61.5, price_24h_low=42, price_24h_high=72, day_share=2.4, day_verdict="knapp",
                     bid=72, avg_day=99, avg_week=96, avg_month=85, vs_month=-0.1529,
                     trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178,
-                    product="oak_log"),
+                    product="oak_log", tools_month=30000, storage_month=21000),
                _row(now, 3, "titanium_platebody", 190390, 76809, 6258, "NPC-Vendor")]
         history = top + [_row("2026-10-04 02:07", 1, "oak", 319845),
                          _row("2026-09-13 10:43", 1, "oak", 356880)]
@@ -118,8 +118,19 @@ def run():
         bar = ".mkt-row:nth-of-type(2) .mkt-bar"
         length = ("b => [...b.children].reduce((s, c) => s + c.getBoundingClientRect().width, 0)")
         before = f.page.eval_on_selector(bar, length)
+        piece = "b => b.getBoundingClientRect().width"
+        tools_now = f.page.eval_on_selector(bar + " .mkt-tools", piece)
+        storage_now = f.page.eval_on_selector(bar + " .mkt-storage", piece)
         f.click_text("#mkt-middle .segment button", "Ø Monat")
         after = f.page.eval_on_selector(bar, length)
+        # **Werkzeuge und Lager folgen dem Preis** (die Planke zum Planken-Schnitt):
+        # die Achse bleibt beim Umschalten stehen, also wachsen sie im Verhältnis.
+        tools_month = f.page.eval_on_selector(bar + " .mkt-tools", piece)
+        storage_month = f.page.eval_on_selector(bar + " .mkt-storage", piece)
+        expect(abs(tools_month / tools_now - 30000 / 20201) < 0.03,
+               f"Werkzeuge zum Ø Monat: {tools_now} -> {tools_month}")
+        expect(abs(storage_month / storage_now - 21000 / 17759) < 0.03,
+               f"Lager zum Ø Monat: {storage_now} -> {storage_month}")
         expect(after > before * 1.1, f"zum Monatsschnitt muss oak laenger sein: {before} -> {after}")
         expect(f.text(oak_price) == "85 g", f"Stückpreis zum Ø Monat: {f.text(oak_price)!r}")
         # **Das Rot bleibt**, im selben Verhältnis wie beim Gebot (93.227 / 239.043).

@@ -718,6 +718,12 @@ class OrderbookTest(unittest.TestCase):
         self.assertEqual(gold_at_averages({}, 3400, 0)["Avg1D"], (None, None))
         slow = gold_at_averages({COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 99}, 0.5, 0)["Avg1D"][1]
         self.assertAlmostEqual(slow, 0.5 * 99)       # 99 g < 100 g: steuerfrei
+        # Nebenertrag je Schnitt: die Planke zu IHREM Schnitt, nicht zum heutigen Gebot.
+        per_key = gold_at_averages(depth, 3400.0, 1000.0,
+                                   side_per_hour={"Avg1D": 700.0, "Avg7D": 600.0})
+        self.assertAlmostEqual(per_key["Avg1D"][1], 3400 * net_player_price(99, 3400) + 700 - 1000)
+        self.assertAlmostEqual(per_key["Avg30D"][1], 3400 * net_player_price(85, 3400) - 1000)
+
 
     def test_24h_urteil_nach_dem_rest_vom_stundenwert(self):
         from market_analysis.orderbook import day_share, day_verdict
@@ -1736,6 +1742,51 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertEqual((old["item"], old["gear"], old["potion"], old["standard"]),
                          ("oak", 228_000, None, None))
         self.assertFalse(os.path.exists(target + ".part"))
+
+    def test_nebenprodukt_zu_seinem_eigenen_schnitt(self):
+        """Die Planke (Mallet) zum Planken-Schnitt; unter dem NPC zum NPC, ohne
+        Schnitt zum Buch von jetzt, ueber 24 h einen Tag lang durchs Buch."""
+        books = {30: {"highestBuyPricesWithVolume": [{"key": 150, "value": 100}],
+                      COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 180,
+                      COMPREHENSIVE_AVG_FIELDS["Avg7D"]: 5}}
+        old = _analysis.fetch_orderbook_depth
+        try:
+            _analysis.fetch_orderbook_depth = books.get
+            values = _analysis._side_values(((30, 10.0, 20.0),))
+        finally:
+            _analysis.fetch_orderbook_depth = old
+        plank = values[30]
+        self.assertAlmostEqual(plank["now"], net_player_price(1500, 1.0))
+        self.assertAlmostEqual(plank["Avg1D"], 10 * net_player_price(180, 10))
+        self.assertAlmostEqual(plank["Avg7D"], 10 * 20.0)       # 5 g < NPC 20 g
+        self.assertAlmostEqual(plank["Avg30D"], plank["now"])   # kein Schnitt
+        # 240 Stueck am Tag, 100 passen ins Gebot, der Rest geht zum NPC.
+        self.assertAlmostEqual(plank["24h"], (net_player_price(15_000, 1.0) + 140 * 20) / 24)
+
+    def test_werkzeuge_und_lager_folgen_dem_preis(self):
+        """Gebot 72 g, Ø Tag 99 g: das Lager waechst mit dem Preis des Produkts,
+        der Werkzeug-Bonus mit dem seiner Drops - der Rest (Spoon) wie das Produkt."""
+        values = {30: {"now": 15_000.0, "Avg1D": 18_000.0, "Avg7D": 15_000.0,
+                       "Avg30D": 12_000.0, "24h": 9_000.0}}
+        prices = {"Avg1D": 99, "Avg7D": 96, "Avg30D": None, "24h": 61.5}
+        cells = _analysis._bonus_cells(20_000.0, 10_000.0, frozenset({30}), values, 72, prices)
+        self.assertEqual(cells["Werkzeuge zum Ø 1 Tag"], round(5_000 * 99 / 72 + 18_000))
+        self.assertEqual(cells["Lager zum Ø 1 Tag"], round(10_000 * 99 / 72))
+        self.assertEqual(cells["Werkzeuge über 24 h"], round(5_000 * 61.5 / 72 + 9_000))
+        self.assertIsNone(cells["Werkzeuge zum Ø 30 Tage"])     # kein Schnitt, keine Zahl
+        self.assertEqual(set(cells), set(_analysis.BONUS_REASON_COLUMNS))
+        # Ohne Drops (Spoon) folgt alles dem Produkt.
+        spoon = _analysis._bonus_cells(20_000.0, 0.0, frozenset(), values, 72, prices)
+        self.assertEqual(spoon["Werkzeuge zum Ø 7 Tage"], round(20_000 * 96 / 72))
+
+    def test_werkzeug_drops_sind_was_ohne_werkzeug_fehlt(self):
+        with_tools = _pd.DataFrame({"ItemID": [1, 2], "Gold/h (Eigenherstellung)": [110.0, 50.0],
+                                    "_side_items": [((30, 1.0, 2.0), (40, 1.0, 2.0)), ()]})
+        without = _pd.DataFrame({"ItemID": [1, 2], "Gold/h (Eigenherstellung)": [100.0, 50.0],
+                                 "_side_items": [((40, 1.0, 2.0),), ()]})
+        out = _analysis.add_tools_bonus(with_tools, without)
+        self.assertEqual(list(out["_tool_drops"]), [frozenset({30}), frozenset()])
+        self.assertEqual(list(out[_analysis.TOOLS_COLUMN]), [10.0, 0.0])
 
     def test_produktname_nur_wo_er_vom_rezept_abweicht(self):
         chain = _pd.DataFrame({"Item": ["oak", "anglerfish", "fremd"],
