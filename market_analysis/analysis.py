@@ -1200,7 +1200,8 @@ REASON_COLUMNS = [
     "Ø 1 Tag", "Ø 7 Tage", "Ø 30 Tage",
     "Gold/h zum Ø 1 Tag", "Gold/h zum Ø 7 Tage", "Gold/h zum Ø 30 Tage",
     # 24-h-Test: eine Tagesproduktion durchs Buch (s. `_day_test`).
-    "Gold/h über 24 h", "Ø Preis über 24 h", "24 h vom Tageshandel", "24 h machbar",
+    "Gold/h über 24 h", "Ø Preis über 24 h", "Tiefster Preis über 24 h",
+    "Höchster Preis über 24 h", "24 h vom Tageshandel", "24 h machbar",
     "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung",
 ]
 
@@ -1265,27 +1266,32 @@ def _book_revenue(levels: list, units: float, npc: float) -> float:
     entscheidet er selbst ueber die 100-Gold-Schwelle (deshalb Menge 1). Was nicht
     mehr ins Buch passt, geht an den NPC (steuerfrei) statt verloren.
     """
-    gross, sold = _book_walk(levels, units, npc)
+    gross, sold, _ = _book_walk(levels, units, npc)
     return net_player_price(gross, 1.0) + (units - sold) * npc
 
 
-def _book_walk(levels: list, units: float, npc: float) -> tuple[float, float]:
-    """Brutto-Erloes und verkaufte Menge im Buch - nur Gebote ueber dem NPC."""
+def _book_walk(levels: list, units: float, npc: float) -> tuple[float, float, list]:
+    """Brutto-Erloes, verkaufte Menge und die bedienten Gebote - nur die ueber dem NPC."""
     worth_it = [(price, amount) for price, amount in levels
                 if net_player_price(price, units) > npc]
-    gross, sold, _ = walk_orderbook(worth_it, units)
-    return gross, sold
+    gross, sold, last = walk_orderbook(worth_it, units)
+    served = [price for price, amount in worth_it if amount > 0 and price >= last] if sold else []
+    return gross, sold, served
 
 
-def _day_price(levels: list, units: float, npc: float) -> float | None:
-    """Der mittlere Stueckpreis einer Tagesproduktion: Buch brutto, Rest zum NPC.
+def _day_price(levels: list, units: float, npc: float) -> dict | None:
+    """Was eine Tagesproduktion je Stueck bringt: Mittel, tiefster und hoechster Preis.
 
-    Brutto wie Gebot und Schnitte, damit die Preise nebeneinander vergleichbar sind.
+    Buch brutto, der Rest zum NPC - brutto wie Gebot und Schnitte, damit die Preise
+    nebeneinander vergleichbar sind. Die Spanne reicht vom besten bedienten Gebot bis
+    zum tiefsten; bleibt ein Rest fuer den NPC, ist dessen Preis das untere Ende.
     """
     if units <= 0:
         return None
-    gross, sold = _book_walk(levels, units, npc)
-    return (gross + (units - sold) * npc) / units
+    gross, sold, served = _book_walk(levels, units, npc)
+    low = npc if sold < units or not served else min(served)
+    high = max(served) if served else npc
+    return {"avg": (gross + (units - sold) * npc) / units, "low": low, "high": high}
 
 
 def _side_revenue(side_items) -> float | None:
@@ -1300,6 +1306,13 @@ def _side_revenue(side_items) -> float | None:
     return total
 
 
+def _day_price_cells(price: dict | None) -> dict:
+    """Die Preis-Spalten des 24-h-Tests: Mittel und Spanne."""
+    names = {"avg": "Ø Preis über 24 h", "low": "Tiefster Preis über 24 h",
+             "high": "Höchster Preis über 24 h"}
+    return {name: round(price[key], 2) if price else None for key, name in names.items()}
+
+
 def _day_test(measured: list, units_h: float, npc: float, to_npc: bool, side_items,
               side_now: float, extra_h: float, material_h: float, depth) -> dict:
     """Der 24-h-Test: eine ganze Tagesproduktion durchs Buch, der Rest an den NPC.
@@ -1312,7 +1325,7 @@ def _day_test(measured: list, units_h: float, npc: float, to_npc: bool, side_ite
     units = units_h * hours
     if to_npc or not measured:
         main = npc * units_h
-        unit_price = npc or None
+        unit_price = {"avg": npc, "low": npc, "high": npc} if npc else None
     else:
         main = _book_revenue(measured, units, npc) / hours
         unit_price = _day_price(measured, units, npc)
@@ -1493,7 +1506,7 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
             "Markt-Trend": trend or None,
             **_average_cells(averages),
             "Gold/h über 24 h": round(day["gold"]),
-            "Ø Preis über 24 h": round(day["price"], 2) if day["price"] is not None else None,
+            **_day_price_cells(day["price"]),
             "24 h vom Tageshandel": round(day["share"], 3) if day["share"] is not None else None,
             "24 h machbar": day_verdict(day["gold"], now),
             "Gold/h realistisch": round(revenue + side_yield_h - material_h),
@@ -1658,7 +1671,8 @@ SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Standard ohne Ausrüstung", "Mit A
                    # dazu braechte (aus der Begruendung, nur fuer gemessene Items).
                    "Gebot", "Ø Tag", "Ø Woche", "Ø Monat", "vs Ø Monat", "Trend",
                    "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat",
-                   "Gold/h 24 h", "Preis 24 h", "24 h vom Tageshandel", "24 h machbar"]
+                   "Gold/h 24 h", "Preis 24 h", "Preis 24 h tief", "Preis 24 h hoch",
+                   "24 h vom Tageshandel", "24 h machbar"]
 
 # Spalte der Zusammenfassung -> Spalte der Begruendung, aus der sie kommt.
 SUMMARY_FROM_REASON = {
@@ -1666,6 +1680,7 @@ SUMMARY_FROM_REASON = {
     "Trend": "Markt-Trend", "Gold/h Ø Tag": "Gold/h zum Ø 1 Tag",
     "Gold/h Ø Woche": "Gold/h zum Ø 7 Tage", "Gold/h Ø Monat": "Gold/h zum Ø 30 Tage",
     "Gold/h 24 h": "Gold/h über 24 h", "Preis 24 h": "Ø Preis über 24 h",
+    "Preis 24 h tief": "Tiefster Preis über 24 h", "Preis 24 h hoch": "Höchster Preis über 24 h",
     "24 h vom Tageshandel": "24 h vom Tageshandel", "24 h machbar": "24 h machbar",
 }
 
@@ -1773,12 +1788,32 @@ SUMMARY_JSON_KEYS = {
     "vs Ø Monat": "vs_month", "Trend": "trend",
     "Gold/h Ø Tag": "gold_day", "Gold/h Ø Woche": "gold_week", "Gold/h Ø Monat": "gold_month",
     "Gold/h 24 h": "gold_24h", "Preis 24 h": "price_24h",
+    "Preis 24 h tief": "price_24h_low", "Preis 24 h hoch": "price_24h_high",
     "24 h vom Tageshandel": "day_share", "24 h machbar": "day_verdict",
 }
 
 
+def product_names(df_chain: pd.DataFrame, item_info_map: dict) -> dict:
+    """Rezeptname -> Name des Produkts, wo beide verschieden heissen.
+
+    Beim Holzfaellen heisst das Rezept nach dem Baum (`oak`, `magical`), verkauft
+    wird das Log (`oak_log`, `magical_log`). Die Analyse rechnet weiter mit dem
+    Rezeptnamen - an ihm haengt der Verlauf in der Historie -, das Studio zeigt
+    das Produkt (gewuenscht am 03.12.2026: "was ist magical?").
+    """
+    if df_chain.empty or "ItemID" not in df_chain.columns:
+        return {}
+    out = {}
+    for name, item_id in zip(df_chain["Item"], df_chain["ItemID"]):
+        product = (item_info_map.get(int(item_id)) or {}).get("name")
+        if product and product != name:
+            out[str(name)] = str(product)
+    return out
+
+
 def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
-                        path: str = SUMMARY_JSON_PATH, when: datetime | None = None) -> int:
+                        path: str = SUMMARY_JSON_PATH, when: datetime | None = None,
+                        products: dict | None = None) -> int:
     """Zusammenfassung und Verlauf als JSON - fuer den Reiter "Markt" im Studio.
 
     Dieselben Zeilen wie die beiden Blaetter, also keine zweite Rechnung. Leer
@@ -1787,12 +1822,19 @@ def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
     das Studio liest die Datei, waehrend die Analyse laeuft, und ein halbes JSON
     hiesse dort "keine Daten". Gibt die Zahl der Zeilen der Zusammenfassung zurueck.
     """
+    products = products or {}
+
     def records(frame):
         if frame is None or frame.empty:
             return []
-        return [{SUMMARY_JSON_KEYS[k]: _json_value(v) for k, v in row.items()
+        rows = [{SUMMARY_JSON_KEYS[k]: _json_value(v) for k, v in row.items()
                  if k in SUMMARY_JSON_KEYS}
                 for row in frame.to_dict("records")]
+        # Der Name, unter dem das Item verkauft wird - nur wo er anders heisst.
+        for row in rows:
+            if row.get("item") in products:
+                row["product"] = products[row["item"]]
+        return rows
 
     payload = {"created": (when or datetime.now()).strftime("%Y-%m-%d %H:%M"),
                "top": records(df_summary), "history": records(df_history)}
@@ -2338,7 +2380,8 @@ def main():
 
     # Fuer den Reiter "Markt" im Studio: dieselben Zeilen wie die beiden Blaetter.
     try:
-        export_summary_json(df_summary, df_history)
+        export_summary_json(df_summary, df_history,
+                            products=product_names(df_chain, item_info_map))
     except (IOError, OSError) as e:
         print(f"⚠ Zusammenfassung fuers Studio konnte nicht geschrieben werden: {e}")
 

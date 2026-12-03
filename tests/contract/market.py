@@ -54,7 +54,7 @@ try:
                 _row("2026-12-02 20:25", 2, "oak", 239043, 93227, 11053)],
         "history": [_row("2026-12-02 20:25", 1, "anglerfish", 288872, 112660, 8502),
                     _row("2026-12-02 20:25", 2, "oak", 239043, 93227, 11053),
-                    _row("2026-10-04 02:07", 1, "oak", 319845),
+                    {**_row("2026-10-04 02:07", 1, "oak", 319845), "product": "oak_log"},
                     _row("2026-09-13 10:43", 1, "pine", 300000),
                     "kein Eintrag"]}), encoding="utf-8")
 
@@ -67,6 +67,8 @@ try:
           _z["item"] == "anglerfish" and len(_z["series"]) == 1)
     check("Läufe zählen nach Datum, ein kaputter Eintrag fliegt einzeln raus",
           _z["runs"] == 3)
+    check("Produktnamen kommen aus jeder Zeile, die einen trägt, auch aus älteren Läufen",
+          _z["names"] == {"oak": "oak_log"})
 
     _z = _b.market_data({"item": "oak"})
     check("eine Wahl zeigt den Verlauf dieses Items, jüngster oben",

@@ -97,6 +97,9 @@ class BridgeMarketMixin:
             "runs_list": runs,
             "selected_run": self._market_choice,
             "items": items,
+            # Rezeptname -> Produkt (`magical` -> `magical_log`); Schlüssel bleibt
+            # der Rezeptname, an ihm hängt der Verlauf.
+            "names": self._market_names(latest, history),
             "item": self._market_item,
             # Juengster Lauf oben — dieselbe Richtung wie im Blatt „Verlauf“.
             "series": [z for z in history if z.get("item") == self._market_item],
@@ -188,6 +191,13 @@ class BridgeMarketMixin:
         first = [str(z.get("item")) for z in top if z.get("item")]
         rest = sorted({str(z.get("item")) for z in history if z.get("item")} - set(first))
         return list(dict.fromkeys(first)) + rest
+
+    @staticmethod
+    def _market_names(latest: list, history: list) -> dict:
+        """Rezeptname -> Produktname, aus jeder Zeile, die einen trägt. Ein älterer
+        Lauf ohne das Feld bekommt so den Namen aus einem neueren."""
+        return {str(z["item"]): str(z["product"]) for z in [*history, *latest]
+                if z.get("item") and z.get("product")}
 
     # ------------------------------------------------------------ Prozess
 

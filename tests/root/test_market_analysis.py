@@ -1716,8 +1716,14 @@ class MeasurementRankingTest(unittest.TestCase):
         summary = _analysis.build_summary_df(self._overview_rec(), when=when)
         target = os.path.join(tempfile.mkdtemp(), "zusammenfassung.json")
         count = _analysis.export_summary_json(
-            summary, _analysis.build_history_df(summary, path=path), target, when=when)
+            summary, _analysis.build_history_df(summary, path=path), target, when=when,
+            products={"oak": "oak_log"})
         data = json.loads(open(target, encoding="utf-8").read())
+        # Der Produktname steht an jeder Zeile des Rezepts, auch im Verlauf;
+        # wo Rezept und Produkt gleich heissen, steht keiner.
+        self.assertEqual(data["top"][1]["product"], "oak_log")
+        self.assertEqual(data["history"][-1]["product"], "oak_log")
+        self.assertNotIn("product", data["top"][0])
         self.assertEqual(count, 2)
         self.assertEqual(data["created"], "2026-12-02 20:00")
         expected = {"date": "2026-12-02 20:00", "place": 2, "item": "oak",
@@ -1730,6 +1736,12 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertEqual((old["item"], old["gear"], old["potion"], old["standard"]),
                          ("oak", 228_000, None, None))
         self.assertFalse(os.path.exists(target + ".part"))
+
+    def test_produktname_nur_wo_er_vom_rezept_abweicht(self):
+        chain = _pd.DataFrame({"Item": ["oak", "anglerfish", "fremd"],
+                               "ItemID": [5, 9, 77]})
+        info = {5: {"name": "oak_log"}, 9: {"name": "anglerfish"}}
+        self.assertEqual(_analysis.product_names(chain, info), {"oak": "oak_log"})
 
     def test_excel_beginnt_mit_zusammenfassung_und_verlauf(self):
         summary = _analysis.build_summary_df(self._overview_rec())
@@ -1832,13 +1844,20 @@ class MeasurementRankingTest(unittest.TestCase):
         levels = [(3350, 141396), (3000, 30000)]
         price = _analysis._day_price(levels, 200000, 500.0)
         expected = (141396 * 3350 + 30000 * 3000 + 28604 * 500) / 200000
-        self.assertAlmostEqual(price, expected)
-        # Passt der Tag ins oberste Gebot, ist der Preis das Gebot.
-        self.assertAlmostEqual(_analysis._day_price(levels, 1000, 500.0), 3350)
+        self.assertAlmostEqual(price["avg"], expected)
+        # Die Spanne: bestes Gebot bis NPC, denn es bleibt ein Rest fuer ihn.
+        self.assertEqual((price["low"], price["high"]), (500.0, 3350))
+        # Reicht das zweite Gebot, ist es das untere Ende.
+        middle = _analysis._day_price(levels, 150000, 500.0)
+        self.assertEqual((middle["low"], middle["high"]), (3000, 3350))
+        # Passt der Tag ins oberste Gebot, ist der Preis das Gebot - ohne Spanne.
+        top = _analysis._day_price(levels, 1000, 500.0)
+        self.assertEqual((top["avg"], top["low"], top["high"]), (3350, 3350, 3350))
         day = _analysis._day_test(levels, 1000 / 24, 500.0, False, None, 0.0, 0.0, 0.0, None)
-        self.assertAlmostEqual(day["price"], 3350)
+        self.assertAlmostEqual(day["price"]["avg"], 3350)
         npc = _analysis._day_test(levels, 10, 500.0, True, None, 0.0, 0.0, 0.0, None)
-        self.assertEqual(npc["price"], 500.0)
+        self.assertEqual(npc["price"]["low"], 500.0)
+        self.assertEqual(_analysis._day_price_cells(None)["Tiefster Preis über 24 h"], None)
 
     def test_roher_fisch_steht_nicht_doppelt_in_den_ketten(self):
         """Mit Auto-Cook sind roh und gekocht derselbe Fischzug - eine Zeile, beim

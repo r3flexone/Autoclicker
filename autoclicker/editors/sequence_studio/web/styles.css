@@ -1791,10 +1791,19 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-tile-sub{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mkt-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 10px;font-size:12px;color:var(--muted)}
 .mkt-day{display:inline-flex;align-items:center}
-.mkt-legend-item{display:inline-flex;align-items:center;gap:5px}
+.mkt-legend-item{display:inline-flex;align-items:center;gap:5px;padding:1px 4px;margin:0 -4px;
+  border:0;border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.mkt-legend-item:hover{background:var(--sub)}
+/* Der Standard ist kein Schalter: kein Zeiger, kein Hover. */
+.mkt-legend-item.fixed{cursor:default}
+.mkt-legend-item.fixed:hover{background:transparent}
+/* Ausgeblendet: ausgegraut - Wort und Feldchen gedaempft (so gewuenscht, nicht
+   durchgestrichen). */
+.mkt-legend-item.off{opacity:.4}
 .mkt-swatch{width:10px;height:10px;border-radius:2px}
-.mkt-chart{--name:minmax(90px,190px);display:grid;gap:2px}
-.mkt-row{display:grid;grid-template-columns:var(--name) 1fr 62px 88px;gap:10px;align-items:center;
+.mkt-chart{--name:minmax(90px,190px);--price:62px;display:grid;gap:2px}
+.mkt-chart.range{--price:104px}
+.mkt-row{display:grid;grid-template-columns:var(--name) 1fr var(--price) 88px;gap:10px;align-items:center;
   width:100%;padding:5px 6px;border:1px solid transparent;border-radius:6px;
   background:transparent;text-align:left;cursor:pointer}
 .mkt-row:hover{background:var(--sub)}
@@ -1809,7 +1818,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-bar{display:flex;height:14px}
 .mkt-fill{height:100%}
 .mkt-bar .mkt-fill:last-child{border-radius:0 2px 2px 0}
-.mkt-axis{display:grid;grid-template-columns:var(--name) 1fr 62px 88px;gap:10px;padding:0 6px;
+.mkt-axis{display:grid;grid-template-columns:var(--name) 1fr var(--price) 88px;gap:10px;padding:0 6px;
   height:22px;margin-top:2px;border-top:1px solid var(--line)}
 .mkt-ticks{position:relative}
 .mkt-tick{position:absolute;top:4px;transform:translateX(-50%);font-size:11px;color:var(--dim)}

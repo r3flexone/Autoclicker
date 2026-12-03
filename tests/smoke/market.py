@@ -35,9 +35,10 @@ def setup(with_file=True):
                # Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g, steigend.
                dict(_row(now, 2, "oak", 239043, 93227, 11053),
                     storage=17759, tools=20201,
-                    gold_24h=180000, price_24h=61.5, day_share=2.4, day_verdict="knapp",
+                    gold_24h=180000, price_24h=61.5, price_24h_low=42, price_24h_high=72, day_share=2.4, day_verdict="knapp",
                     bid=72, avg_day=99, avg_week=96, avg_month=85, vs_month=-0.1529,
-                    trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178),
+                    trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178,
+                    product="oak_log"),
                _row(now, 3, "titanium_platebody", 190390, 76809, 6258, "NPC-Vendor")]
         history = top + [_row("2026-10-04 02:07", 1, "oak", 319845),
                          _row("2026-09-13 10:43", 1, "oak", 356880)]
@@ -134,7 +135,12 @@ def run():
         day = f.page.eval_on_selector(bar, length)
         expect(day < before * 0.9, f"ueber 24 h muss oak kuerzer sein: {before} -> {day}")
         expect("Ein ganzer Tag durchs Buch" in f.text("#mkt-middle"), "der Hinweis zum 24-h-Test fehlt")
-        expect(f.text(oak_price) == "61,5 g", f"Stückpreis über 24 h: {f.text(oak_price)!r}")
+        # Bei 24 h die Spanne durchs Buch, das Mittel im Tooltip.
+        expect(f.text(oak_price) == "42–72 g", f"Preisspanne über 24 h: {f.text(oak_price)!r}")
+        tip = f.page.eval_on_selector(oak_price, "e => e.title")
+        expect("61,5 g" in tip, f"das Mittel fehlt im Tooltip: {tip!r}")
+        fits = f.page.eval_on_selector(oak_price, "e => e.scrollWidth <= e.clientWidth")
+        expect(fits, "die Spanne passt nicht in ihre Spalte")
         f.image("markt_24h")
         f.click_text("#mkt-middle .segment button", "Jetzt")
         # Die Marke: oak ist "knapp" (~), die anderen ohne Messung ohne Zeichen.
@@ -145,6 +151,47 @@ def run():
         rows = f.page.eval_on_selector(
             ".mkt-legend", "e => new Set([...e.children].map(c => c.offsetTop)).size")
         expect(rows == 1, f"die Legende bricht um: {rows} Zeilen")
+        # **Die Legende schaltet**: Trank aus -> kein Gold mehr in den Balken, die
+        # Zeilen bleiben stehen; nochmal -> zurück.
+        potion = ("els => els.map(e => e.getBoundingClientRect().width)")
+        expect(max(f.page.eval_on_selector_all(".mkt-bar .mkt-potion", potion)) > 0,
+               "vor dem Ausschalten muss es einen Trank-Anteil geben")
+        f.click_text("#mkt-middle .mkt-legend-item", "Trank")
+        expect(max(f.page.eval_on_selector_all(".mkt-bar .mkt-potion", potion)) == 0,
+               "ausgeschaltet darf der Trank nicht mehr gezeichnet werden")
+        expect(f.count(".mkt-legend-item.off") == 1 and f.count(".mkt-row") == 3,
+               "ausgeschaltet: genau ein Eintrag blass, alle Zeilen noch da")
+        f.image("markt_ohne_trank")
+        f.click_text("#mkt-middle .mkt-legend-item", "Trank")
+        expect(f.count(".mkt-legend-item.off") == 0
+               and max(f.page.eval_on_selector_all(".mkt-bar .mkt-potion", potion)) > 0,
+               "der zweite Klick holt den Trank nicht zurück")
+        # **Der Standard ist immer da** - sein Eintrag ist kein Schalter.
+        expect(f.count(".mkt-legend button.mkt-legend-item") == 4
+               and f.count(".mkt-legend .mkt-legend-item.fixed") == 1,
+               "vier Schalter und ein fester Standard erwartet")
+        # **Werkzeuge und Lager aus: oak wird kürzer** - um genau ihre Stücke,
+        # und das Rot bleibt.
+        whole = ("els => els.map(b => [...b.children].reduce("
+                 "(s, c) => s + c.getBoundingClientRect().width, 0))")
+        before = f.page.eval_on_selector_all(".mkt-row .mkt-bar", whole)
+        extra = [t + s for t, s in zip(
+            f.page.eval_on_selector_all(".mkt-bar .mkt-tools", potion),
+            f.page.eval_on_selector_all(".mkt-bar .mkt-storage", potion))]
+        f.click_text("#mkt-middle .mkt-legend-item", "Werkzeuge")
+        f.click_text("#mkt-middle .mkt-legend-item", "Lager")
+        after = f.page.eval_on_selector_all(".mkt-row .mkt-bar", whole)
+        expect(extra[1] > 0 and all(abs(b - e - a) < 1 for b, e, a in zip(before, extra, after)),
+               f"Werkzeuge/Lager aus muss um ihr Stück kürzen: {before!r} -> {after!r}")
+        # **Ausrüstung aus: nur noch Rot** (und der Trank).
+        f.click_text("#mkt-middle .mkt-legend-item", "Ausrüstung")
+        blue = f.page.eval_on_selector_all(".mkt-bar .mkt-gear", potion)
+        red = f.page.eval_on_selector_all(".mkt-bar .mkt-standard", potion)
+        expect(max(blue) == 0 and min(red) > 0, f"ohne Ausrüstung: Blau {blue!r}, Rot {red!r}")
+        f.image("markt_nur_standard")
+        for label in ("Werkzeuge", "Lager", "Ausrüstung"):
+            f.click_text("#mkt-middle .mkt-legend-item", label)
+        expect(f.count(".mkt-legend-item.off") == 0, "nicht alles kommt zurück")
         expect(f.count(".mkt-row.no-value") == 0, "zurueck beim Gebot ist keine Zeile blass")
 
         # **Ein Klick auf eine Zeile tauscht den Verlauf aus** — oak stand in
@@ -155,7 +202,9 @@ def run():
         expect(right.count("Platz") == 3, f"der Verlauf von oak fehlt: {right[:300]!r}")
         expect(f.page.eval_on_selector("#mkt-right select", "e => e.value") == "oak",
                "die Auswahl rechts folgt dem Klick nicht")
-        expect("VERLAUF VON OAK" in right, f"der Titel nennt das Item nicht: {right[:80]!r}")
+        expect("VERLAUF VON OAK_LOG" in right, f"der Titel nennt das Produkt nicht: {right[:80]!r}")
+        # Angezeigt wird das Produkt, gewählt bleibt das Rezept (Schlüssel des Verlaufs).
+        expect("oak_log" in f.text(".mkt-row:nth-of-type(2)"), "die Zeile nennt das Produkt nicht")
         f.image("markt_verlauf")
 
         # **Ein Klick auf einen Lauf links zeigt dessen Auswertung.** Drei Läufe:

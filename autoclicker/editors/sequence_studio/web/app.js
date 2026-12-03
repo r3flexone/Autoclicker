@@ -7023,7 +7023,7 @@ function marketRenderLeft() {
       el("span", {class: "rep-session-title"},
         (r.date ? "" : "Letzter Lauf · ") + repBegin(r.stamp)),
       el("span", {class: "rep-session-bottom"},
-        r.best ? "1. " + r.best + " · " + mktGold(r.gear) : countText(r.items, "Item", "Items"))));
+        r.best ? "1. " + mktName(r.best) + " · " + mktGold(r.gear) : countText(r.items, "Item", "Items"))));
   }
   target.appendChild(bodyEl);
 }
@@ -7039,10 +7039,48 @@ const MKT_PARTS = [
   ["potion", "Trank", "Potion of Trickery — verbraucht, NICHT im Rang"],
 ];
 
+/* Die Legende schaltet Zuschläge weg (gewünscht am 03.12.2026): Ausrüstung,
+ * Werkzeuge, Lager und Trank — aus heisst, ihr Stück fällt aus jedem Balken, er
+ * wird kürzer. Der Standard ist der Sockel und immer da; sein Eintrag ist kein
+ * Schalter. Reihenfolge und Achse bleiben, damit die Längen vergleichbar bleiben.
+ * Gemerkt je Fenster, reine Ansicht. Zweimal anders gebaut und verworfen: Stücke,
+ * die beim Ausschalten blau wurden, änderten den Balken nicht. */
+const MKT_FIXED = "standard";
+let marketHidden = new Set();
+try {
+  marketHidden = new Set(JSON.parse(localStorage.getItem("studio.marketHidden") || "[]"));
+} catch (e) { /* egal */ }
+
+function mktShown(key) {
+  return key === MKT_FIXED || !marketHidden.has(key);
+}
+
+function mktToggle(key) {
+  if (marketHidden.has(key)) marketHidden.delete(key); else marketHidden.add(key);
+  try {
+    localStorage.setItem("studio.marketHidden", JSON.stringify([...marketHidden]));
+  } catch (e) { /* egal */ }
+  marketRenderMiddle();
+}
+
 function mktLegend() {
   return el("div", {class: "mkt-legend"},
-    ...MKT_PARTS.map(([key, label, what]) => el("span", {class: "mkt-legend-item", title: what},
-      el("span", {class: "mkt-swatch mkt-" + key}), label)));
+    ...MKT_PARTS.map(([key, label, what]) => key === MKT_FIXED
+      ? el("span", {class: "mkt-legend-item fixed", title: what + "\nImmer da: der Sockel"},
+           el("span", {class: "mkt-swatch mkt-" + key}), label)
+      : el("button", {
+        class: "mkt-legend-item" + (mktShown(key) ? "" : " off"), type: "button",
+        "aria-pressed": mktShown(key) ? "true" : "false",
+        title: what + "\nKlick: " + (mktShown(key) ? "ausblenden" : "einblenden"),
+        onclick: () => mktToggle(key)},
+        el("span", {class: "mkt-swatch mkt-" + key}), label)));
+}
+
+/** Der angezeigte Name: das Produkt (`magical_log`), wo das Rezept anders heisst
+ *  (`magical`) — gefragt am 03.12.2026: „was ist magical?“. Adressiert wird
+ *  weiter mit dem Rezeptnamen, an ihm hängt der Verlauf. */
+function mktName(item) {
+  return (M.names && M.names[item]) || item;
 }
 
 /** Eine Kachel: was, wie viel, welches Item. */
@@ -7093,12 +7131,23 @@ function mktValue(z) {
   return v === null || v === undefined ? null : v;
 }
 
-/** Der Stückpreis zur gewählten Basis, brutto: Gebot, Schnitt oder der
- *  Mittelwert eines Tages durchs Buch. Beim NPC-Verkauf steht keiner. */
+/** Der Stückpreis zur gewählten Basis, brutto: Gebot oder Schnitt — bei 24 h die
+ *  Spanne, durch die ein Tag Produktion das Buch hinunterläuft (gewünscht am
+ *  03.12.2026), das Mittel im Tooltip. Beim NPC-Verkauf steht keiner. */
 function mktPrice(z) {
   const v = z[mktBasis()[3]];
+  const fmt = (n) => repNumber(n, n < 100 ? 1 : 0);
+  if (v === null || v === undefined || z.sold_to === "NPC-Vendor")
+    return el("span", {class: "mkt-price mono"});
+  const low = z.price_24h_low, high = z.price_24h_high;
+  if (marketBasis === "day24" && low !== null && low !== undefined && high !== null
+      && high !== undefined && low !== high)
+    return el("span", {class: "mkt-price mono",
+      title: "Ein Tag Produktion: bestes Gebot " + fmt(high) + " g bis " + fmt(low)
+        + " g (darunter der NPC), im Mittel " + fmt(v) + " g je Stück"},
+      fmt(low) + "–" + fmt(high) + " g");
   return el("span", {class: "mkt-price mono", title: "Preis je Stück (" + mktBasis()[1] + ")"},
-    v === null || v === undefined || z.sold_to === "NPC-Vendor" ? "" : repNumber(v, v < 100 ? 1 : 0) + " g");
+    fmt(v) + " g");
 }
 
 function mktBasisSwitch(top) {
@@ -7154,6 +7203,8 @@ function mktBadge(z) {
 
 function mktRow(z, scale) {
   const width = (n) => Math.max(0, (n || 0) / scale * 100).toFixed(2) + "%";
+  // Ausgeblendete Stücke (Legende) haben keine Breite; gerechnet wird wie immer.
+  const part = (key, n) => mktShown(key) ? width(n) : "0%";
   const value = mktValue(z);
   // Der Standard ist zum GEBOT gerechnet. Ohne Ausrüstung entstehen weniger Stück je
   // Stunde, die Marge je Stück ist dieselbe — also steht er zu jedem Preis im selben
@@ -7170,7 +7221,7 @@ function mktRow(z, scale) {
     : Math.max(0, Math.min(z.tools || 0, gear - plain - storage));
   return el("button", {
     class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
-    title: z.item + "\nohne Ausrüstung: " + mktGold(z.standard)
+    title: mktName(z.item) + "\nohne Ausrüstung: " + mktGold(z.standard)
       + "\nmit Ausrüstung (jetzt): " + mktGold(z.gear) + "\ndavon Lager: " + mktPlus(z.storage)
       + "\ndavon Guardian-Werkzeuge: " + mktPlus(z.tools)
       + "\nTrank: " + mktPlus(z.potion)
@@ -7178,20 +7229,20 @@ function mktRow(z, scale) {
          + mktGold(z.gold_week) + " / " + mktGold(z.gold_month) : "")
       + (z.sold_to ? "\nVerkauf an: " + z.sold_to : "") + "\n\nKlick: Verlauf zeigen",
     onclick: () => renderMarket({item: z.item})},
-    el("span", {class: "mkt-name"}, z.item + (z.sold_to === "NPC-Vendor" ? " (NPC)" : "")),
+    el("span", {class: "mkt-name"}, mktName(z.item) + (z.sold_to === "NPC-Vendor" ? " (NPC)" : "")),
     // EIN Balken je Item, gestapelt: rot bis zum Standard, blau und türkis bis
     // zur Zahl mit Ausrüstung (türkis ist der Teil, den die Lager einbringen),
     // gold der Trank obendrauf. Die ganze Länge ist also „mit Ausrüstung und
     // Trank“, und wo das Rot endet, steht der Standard.
     el("span", {class: "mkt-bars"},
       el("span", {class: "mkt-bar"},
-        el("span", {class: "mkt-fill mkt-standard", style: "width:" + width(plain)}),
+        el("span", {class: "mkt-fill mkt-standard", style: "width:" + part("standard", plain)}),
         el("span", {class: "mkt-fill mkt-gear",
-                    style: "width:" + width(gear - plain - storage - tools)}),
-        el("span", {class: "mkt-fill mkt-tools", style: "width:" + width(tools)}),
-        el("span", {class: "mkt-fill mkt-storage", style: "width:" + width(storage)}),
+                    style: "width:" + part("gear", gear - plain - storage - tools)}),
+        el("span", {class: "mkt-fill mkt-tools", style: "width:" + part("tools", tools)}),
+        el("span", {class: "mkt-fill mkt-storage", style: "width:" + part("storage", storage)}),
         el("span", {class: "mkt-fill mkt-potion",
-                    style: "width:" + width(value === null ? 0 : z.potion)}))),
+                    style: "width:" + part("potion", value === null ? 0 : z.potion)}))),
     mktPrice(z), mktBadge(z));
 }
 
@@ -7203,7 +7254,9 @@ function mktChart(top) {
   const step = mktStep(highest);
   const ticks = Math.ceil(highest / step);
   const scale = ticks * step;
-  const chart = el("div", {class: "mkt-chart", style: "--ticks:" + ticks});
+  // Bei 24 h steht eine Spanne statt eines Preises: die Spalte wird breiter.
+  const chart = el("div", {class: "mkt-chart" + (marketBasis === "day24" ? " range" : ""),
+                           style: "--ticks:" + ticks});
   for (const z of top) chart.appendChild(mktRow(z, scale));
   const axis = el("span", {class: "mkt-ticks"});
   for (let i = 0; i <= ticks; i++)
@@ -7231,11 +7284,11 @@ function marketRenderMiddle() {
   const best = top[0], plain = most("standard"), potion = most("with_potion"),
         bonus = most("potion");
   target.appendChild(el("div", {class: "mkt-tiles"},
-    mktTile("Standard (bestes)", mktGold(plain.standard), plain.item),
-    mktTile("Mit Ausrüstung", mktGold(best.gear), best.item),
+    mktTile("Standard (bestes)", mktGold(plain.standard), mktName(plain.item)),
+    mktTile("Mit Ausrüstung", mktGold(best.gear), mktName(best.item)),
     mktTile("Mit Trank (bestes)", mktGold(potion.with_potion),
-            potion.item + (potion.potion === null || potion.potion === undefined ? "" : " " + mktPlus(potion.potion))),
-    mktTile("Grösster Trank-Bonus", mktPlus(bonus.potion), bonus.item)));
+            mktName(potion.item) + (potion.potion === null || potion.potion === undefined ? "" : " " + mktPlus(potion.potion))),
+    mktTile("Grösster Trank-Bonus", mktPlus(bonus.potion), mktName(bonus.item))));
 
   const card = el("div", {class: "share-card mkt-card"},
     heading("BESTE ITEMS — GOLD PRO STUNDE",
@@ -7257,7 +7310,7 @@ function marketRenderRight() {
   // Der Name steht im Titel: „VERLAUF“ allein liess offen, WESSEN Verlauf
   // das ist — gefragt am 02.12.2026.
   const head = el("div", {class: "section sticky"},
-    heading(M.item ? "VERLAUF VON " + M.item.toUpperCase() : "VERLAUF",
+    heading(M.item ? "VERLAUF VON " + mktName(M.item).toUpperCase() : "VERLAUF",
       "Wie sich ein Item über die gespeicherten Läufe entwickelt hat, jüngster "
       + "oben. Ältere Läufe kennen den Standard und den Trank noch nicht; dort "
       + "steht „—“. Ein Sprung kann auch eine geänderte Rechnung sein, nicht nur "
@@ -7265,7 +7318,7 @@ function marketRenderRight() {
   const items = M.items || [];
   if (items.length) {
     const select = el("select", {onchange: (e) => renderMarket({item: e.target.value})},
-      ...items.map((name) => el("option", {value: name}, name)));
+      ...items.map((name) => el("option", {value: name}, mktName(name))));
     select.value = M.item;
     head.appendChild(select);
   }

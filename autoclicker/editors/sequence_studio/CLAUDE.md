@@ -1616,8 +1616,30 @@ verschwand das Rot beim Umschalten, und der Balken sah aus wie ein anderes Diagr
 
 **Neben jedem Balken steht der Stückpreis** zur gewählten Basis (`mktPrice()`, brutto):
 Gold/h vergleicht, aber einordnen lässt sich der Preis, den man aus dem Spiel kennt.
-Bei 24 h ist es der Mittelwert eines Tages durchs Buch samt NPC-Rest (`Preis 24 h`,
-`_day_price()` in der Analyse), beim NPC-Verkauf steht keiner.
+Bei 24 h steht die **Spanne** (gewünscht am 03.12.2026): vom besten bedienten Gebot bis
+zum tiefsten, mit NPC-Rest bis zum NPC-Preis; das Mittel steht im Tooltip (`Preis 24 h`
+samt `tief`/`hoch`, `_day_price()` in der Analyse). Die Spalte wird dafür breiter
+(`.mkt-chart.range`). Beim NPC-Verkauf steht kein Preis.
+
+**Angezeigt wird das Produkt, nicht das Rezept** (gewünscht am 03.12.2026): beim
+Holzfällen heisst das Rezept `magical`, verkauft wird `magical_log` — und den Namen
+kennt man aus dem Spiel. Die Analyse schreibt `product` an jede Zeile, deren Produkt
+anders heisst (`product_names()`), die Brücke sammelt daraus `names`, die Seite zeigt
+sie über `mktName()`. **Schlüssel bleibt das Rezept** (Verlauf, Auswahl, `item`):
+alte Läufe tragen es so, und ein Umbenennen risse den Verlauf entzwei.
+
+**Die Legende schaltet** (gewünscht am 03.12.2026, `mktToggle()`): ein Klick blendet
+ein Stück in allen Balken aus, ein zweiter holt es zurück; aus heisst ausgegraut
+(durchgestrichen war gewünscht weg). Reihenfolge und Achse bleiben stehen —
+sonst wären die Längen nach dem Umschalten nicht mehr mit denen davor vergleichbar.
+Gemerkt wird es in `localStorage` (reine Ansicht, wie das kompakte Board).
+**Der Standard ist immer da, alles andere fällt aus weg** (so festgelegt am
+03.12.2026, nach zwei verworfenen Fassungen): er ist der Sockel und sein Eintrag kein
+Schalter (`MKT_FIXED`); Ausrüstung, Werkzeuge, Lager und Trank sind Zuschläge, und
+ausgeschaltet fällt ihr Stück aus jedem Balken — der Balken wird kürzer. Verworfen:
+den Standard ausschalten zu können (dann stand „mit Ausrüstung“ um ihn zu kurz da),
+und Werkzeuge/Lager beim Ausschalten blau zu färben (dann änderte der Schalter am
+Balken nichts).
 
 **24 h farmen** ist eine weitere Preisbasis im Umschalter (ein Tag Produktion durchs
 Buch, aus der Analyse), dazu je Zeile ✓/~/✗. Der Knopf steht als letzter: die anderen
