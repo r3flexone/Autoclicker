@@ -3550,6 +3550,7 @@ async function callScan(name, data) {
     scanWizardStep = 2;
   await renderScans();
   scanScheduleAutosave(name);
+  return answer;
 }
 
 function scanScheduleAutosave(cause) {
@@ -4879,9 +4880,9 @@ function scanBuildInspector() {
         + "Lauf Items dazugelernt."),
       el("div", {class: "row"},
         SC.dirty ? el("button", {class: "btn primary", onclick: async () => {
-          await callScan("scan_save");
-          await callScan("scan_reload", {discard: true});
-        }}, "Speichern & neu laden") : null,
+          const result = await callScan("scan_save", {force_scans: true});
+          if (result && result.status.kind === "ok") await callScan("scan_reload");
+        }}, "Plattenstand mit Studio-Stand überschreiben") : null,
         el("button", {class: "btn", onclick: () => callScan("scan_reload",
                                                            {discard: true})},
            SC.dirty ? "Änderungen verwerfen & neu laden" : "Neu laden"))) : null,
@@ -6467,9 +6468,12 @@ async function saveEverythingForShare() {
   // Erst die Sequenz über `call()`, damit der Editor seinen Stand mitbekommt
   // (und eine Rückfrage „ausserhalb geändert" dort erscheint, wo sie hingehört).
   if (S && S.dirty) await call("save");
+  if (S && S.dirty) return;
   if (SC && SC.dirty) {
     const answer = await ask("scan_save");
-    if (answer) SC = answer;
+    if (!answer) return;
+    SC = answer;
+    if (SC.dirty) return setStatus(SC.status);
   }
   await renderShare();
   if (T && !T.open) setStatus({text: "Gespeichert — der Export nimmt jetzt alles mit.", kind: "ok"});

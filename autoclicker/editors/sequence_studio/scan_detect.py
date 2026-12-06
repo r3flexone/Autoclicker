@@ -159,11 +159,7 @@ class ScanDetectMixin:
         """
         sequence_folder = self.filepath.parent
         folder_list = (sequence_folder / "boss_scans", sequence_folder / "icon_scans")
-        paths = [*folder_list, sequence_folder / "boss_scans" / "bibliothek.json"]
-        for folder in folder_list:
-            if folder.is_dir():
-                paths += sorted(folder.glob("*.json"))
-        return paths
+        return [path for folder in folder_list for path in folder.glob("*.json")]
 
     def _detection_state(self) -> dict:
         """Der Teil des Rückgängig-Abzugs, der diesem Modul gehört."""
@@ -733,6 +729,7 @@ class ScanDetectMixin:
         except OSError:
             return self._scan_report(
                 f"'{old}' wurde umbenannt, die alte Datei blieb liegen.", "warn")
+        self._disk_track(old_path)
         return self._scan_changed(f"'{old}' heisst jetzt '{new}'.{extra}")
 
     def _region_set(self, cfg, value, who: str) -> dict:
@@ -775,9 +772,7 @@ class ScanDetectMixin:
             path.unlink(missing_ok=True)
         except OSError:
             return self._scan_report(f"{who} entfernt, die Datei blieb liegen.", "warn")
-        # Der eigene Schreibvorgang zählt nicht als Fremdänderung — Löschen
-        # dreht die Änderungszeit des Ordners genauso weiter wie Schreiben.
-        self._disk_track(path.parent)
+        self._disk_track(path)
         return self._scan_report(f"{who} gelöscht.", "warn")
 
     # ------------------------------------------------------------ Werkzeuge
@@ -1219,24 +1214,14 @@ class ScanDetectMixin:
     def _detection_save(self) -> list:
         """Schreibt Boss-Scans, Icon-Scans und die Bibliothek. Fehler als Liste."""
         from ...persistence import save_boss_scan, save_boss_library, save_icon_scan
-        error = (self._detection_save_each(self.boss_scans, save_boss_scan, "boss_scans")
-                 + self._detection_save_each(self.icon_scans, save_icon_scan, "icon_scans"))
+        error = (self._save_scan_files(self.boss_scans, save_boss_scan, "boss_scans")
+                 + self._save_scan_files(self.icon_scans, save_icon_scan, "icon_scans"))
+        path = self.filepath.parent / "boss_scans" / "bibliothek.json"
         try:
-            if not save_boss_library(_LibraryState(self.boss_library), self.board.name):
+            if save_boss_library(_LibraryState(self.boss_library), self.board.name):
+                self._disk_track(path)
+            else:
                 error.append("boss_scans/bibliothek.json")
         except OSError:
             error.append("boss_scans/bibliothek.json")
-        return error
-
-    def _detection_save_each(self, configs: dict, saver, folder: str) -> list:
-        """Jede Konfiguration einer Art schreiben — die gescheiterten als Liste."""
-        error = []
-        for cfg in configs.values():
-            try:
-                cfg.owner_sequence = self.board.name
-                saved = saver(cfg)
-            except (OSError, ValueError):
-                saved = False
-            if not saved:
-                error.append(f"{folder}/{cfg.name}.json")
         return error

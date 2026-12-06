@@ -136,18 +136,27 @@ den Fehler beim Lernen statt bei der Ansicht. `_disk_state()` merkt sich die
 Änderungszeiten beim Laden, `_disk_changed_externally()` vergleicht sie bei jeder
 Momentaufnahme, und die Ansicht bietet „Neu laden" an. Zwei Regeln dazu:
 
-- **Kein eigener Schreibvorgang zählt mit** (`_disk_track()`). Für das
-  Speichern war das von Anfang an klar; für zwei andere nicht, und dort log der
-  Hinweis: das gemerkte Bild liegt unter `sequences/<name>/bilder/`, und das **Anlegen
-  des Unterordners** dreht die Änderungszeit von `item_scans/` weiter — der
-  Reiter meldete also direkt nach der eigenen ersten Aufnahme eine
-  Fremdänderung. Dasselbe beim Löschen einer Scan-Datei. Ein Hinweis, der nach
-  der eigenen Aktion kommt, ist genau der, den man sich abgewöhnt zu lesen.
-  Nachgezogen wird deshalb **gezielt** (nur die berührten Pfade); ein Rundum-
-  Nachziehen verschluckte eine fremde Änderung, die in derselben Sekunde kam.
-- **Ungespeichertes wird nicht kommentarlos verworfen.** Bei offenen Änderungen
-  stehen zwei Knöpfe („Speichern & neu laden", „Verwerfen & neu laden") statt
-  einer Rückfrage: was passiert, steht dann *vor* dem Klick da.
+- **Eigene Änderungen werden pro Datei nachgezogen** (`_disk_track()`).
+  Erfolgreiche Schreibvorgänge zählen dadurch auch nach einem Teilschreibfehler
+  zum bekannten Stand. Die Liste der Scan-Dateien erfasst neu angelegte und
+  gelöschte Scans. Gemerkte Bilder und temporäre Dateien gehören nicht dazu.
+- **Bei einer Fremdänderung wartet das Speichern auf eine Entscheidung.**
+  Der Reiter behält offene Änderungen. Er bietet an, den Plattenstand mit
+  dem Studio-Stand zu überschreiben oder die Änderungen zu verwerfen und neu
+  zu laden. Das gilt auch für das Autospeichern.
+- **Beim Schliessen gibt es diese Entscheidung nicht mehr, also wird
+  gesichert** (`scan_rescue_write()`, aufgerufen von `_save_scans_on_close`).
+  Die Absage galt zuerst auch dort: der Lauf schrieb die Scan-Datei, das
+  Fenster ging mit einem Entwurf zu, `scan_save()` lehnte ab, und die Konsole
+  verwies auf einen Reiter, den es nicht mehr gab. `rescue_write()` sichert
+  nur die Sequenz, der Entwurf war also weg. Jetzt bleibt die Platte, wie der
+  andere Prozess sie geschrieben hat, und der Stand des Fensters liegt unter
+  `backups/sequences/<name>/ungespeichert-<Zeit>/`: aufgebaut wie der
+  Sequenzordner, samt `sequence.json`, denn Scan-Aktionen legen Punkte an, die
+  nur dort stehen. Eine zweite Sequenzkopie über `rescue_write()` entfällt
+  dann. Ob gespeichert wurde, sagt `_scan_dirty`, nicht die Art der Meldung:
+  eine fremd geänderte Sequenz kommt als Warnung zurück, und dort stand
+  „gespeichert", ohne dass eine Scan-Datei geschrieben war.
 
 Daraus folgt: **beide Seiten kennen die Änderungen der anderen erst nach dem Neuladen.**
 Der Subprozess liest die Dateien beim Start und schreibt sie beim Speichern; der

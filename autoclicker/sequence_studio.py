@@ -14,6 +14,7 @@ Hauptprozess CTRL+ALT+L. Die Oberfläche ist eine Webseite
 import json
 import sys
 from pathlib import Path
+from typing import Optional
 
 from .config import SEQUENCES_DIR, STUDIO_LAST_SEQUENCE_FILE
 from .models import Sequence
@@ -145,20 +146,47 @@ def _resolve_sequence(name: str) -> tuple[Sequence, Path]:
     return Sequence(name=base), path
 
 
-def _save_scans_on_close(bridge) -> bool:
-    """Speichert offene Scan-Änderungen synchron vor dem Fensterschliessen."""
+def _save_scans_on_close(bridge) -> Optional[Path]:
+    """Speichert offene Scan-Änderungen vor dem Fensterschliessen — oder sichert sie.
+
+    Gibt den Ordner der Sicherung zurück, wenn `scan_save()` nicht speichern
+    durfte oder konnte, sonst None. Ob gespeichert wurde, sagt `_scan_dirty`,
+    nicht die Art der Meldung: eine fremd geänderte Sequenz kommt als Warnung
+    zurück, und hier stand dann „gespeichert", obwohl keine Scan-Datei
+    geschrieben war.
+    """
     if not getattr(bridge, "_scan_dirty", False):
-        return False
+        return None
 
     answer = bridge.scan_save()
-    status = answer.get("status", {}) if isinstance(answer, dict) else {}
-    if status.get("kind") == "err":
-        print(f"\nItem-Scans konnten nicht gespeichert werden: "
-              f"{status.get('text', 'unbekannter Fehler')}")
-        return False
+    if not bridge._scan_dirty:
+        print("\nUngespeicherte Scan-Aenderungen gespeichert.")
+        return None
 
-    print("\nUngespeicherte Item-Scan-Aenderungen gespeichert.")
-    return True
+    print(f"\nScans nicht gespeichert: {_scan_refusal(answer)}")
+    target = bridge.scan_rescue_write()
+    if target is None:
+        print("  Auch die Sicherung nach backups/ ist gescheitert.")
+    else:
+        print(f"  Stand aus dem Fenster gesichert: {target}")
+        print("  Zum Weiterarbeiten den Inhalt in den Ordner der Sequenz kopieren.")
+    return target
+
+
+def _scan_refusal(answer) -> str:
+    """Warum `scan_save()` nicht gespeichert hat, ohne Verweis auf einen Reiter.
+
+    Die Meldungen der Brücke schicken einen in den Scans- bzw. Sequenz-Reiter;
+    beim Schliessen gibt es beide nicht mehr.
+    """
+    answer = answer if isinstance(answer, dict) else {}
+    status = answer.get("status") or {}
+    if answer.get("foreign"):
+        return "ein anderer Prozess hat die Scan-Dateien geaendert, sie bleiben so."
+    if status.get("kind") != "err":
+        # `scan_save()` warnt nur in einem Fall: die Sequenz ist fremd geändert.
+        return "die Sequenz wurde ausserhalb geaendert."
+    return status.get("text") or "unbekannter Fehler"
 
 
 def _on_close(bridge, quit_with_window: bool = False) -> None:
@@ -172,9 +200,12 @@ def _on_close(bridge, quit_with_window: bool = False) -> None:
         bridge.reclick_on_close()
     except Exception:
         pass
-    _save_scans_on_close(bridge)
-
-    target = bridge.rescue_write()
+    # Die Scan-Sicherung enthält die Sequenz schon (`scan_rescue_write`); eine
+    # zweite Kopie daneben liesse nur die Frage offen, welche gilt.
+    if _save_scans_on_close(bridge) is not None:
+        target = None
+    else:
+        target = bridge.rescue_write()
     if target is not None:
         print(f"\nUngespeicherte Aenderungen gesichert: {target}")
         print("  Zum Weiterarbeiten in den sequences/-Ordner kopieren.")

@@ -110,16 +110,16 @@ try:
     # =========================================================================
     _cfgs = {"Drache": _NS(name="Drache", owner_sequence=None)}
     check("ein Saver, der False sagt, steht in der Fehlerliste",
-          _b._detection_save_each(_cfgs, lambda cfg: False, "boss_scans")
+          _b._save_scan_files(_cfgs, lambda cfg: False, "boss_scans")
           == ["boss_scans/Drache.json"])
 
     def _refuse(cfg):
         raise OSError("Platte voll")
 
     check("ebenso einer, der wirft",
-          _b._detection_save_each(_cfgs, _refuse, "boss_scans") == ["boss_scans/Drache.json"])
+          _b._save_scan_files(_cfgs, _refuse, "boss_scans") == ["boss_scans/Drache.json"])
     check("und wer speichert, fehlt dort",
-          _b._detection_save_each(_cfgs, lambda cfg: True, "boss_scans") == []
+          _b._save_scan_files(_cfgs, lambda cfg: True, "boss_scans") == []
           and _cfgs["Drache"].owner_sequence == "S")
 
     # =========================================================================

@@ -53,9 +53,18 @@ CASES = {
         RUNTIME + "test_worker_fehler_raeumt_lauf_und_log_auf"),
     "rescue-points": (
         "autoclicker.editors.sequence_studio.bridge_services",
-        "BridgeServicesMixin.rescue_write",
+        "BridgeServicesMixin._rescue_sequence",
         "sequence.points = palette_to_points(self.points)", "sequence.points = []",
         STUDIO + "test_rettung_ist_am_gemeldeten_pfad_vollstaendig_ladbar"),
+    "close-rescues-scans": (
+        "autoclicker.sequence_studio", "_save_scans_on_close",
+        "target = bridge.scan_rescue_write()", "target = None",
+        STUDIO + "test_schliessen_sichert_den_scan_entwurf_bei_fremder_aenderung"),
+    "close-rescue-dirty": (
+        "autoclicker.sequence_studio", "_save_scans_on_close",
+        "if not bridge._scan_dirty:",
+        "if answer.get('status', {}).get('kind') != 'err':",
+        STUDIO + "test_schliessen_sichert_den_scan_entwurf_bei_fremd_geaenderter_sequenz"),
     "scan-write-error": (
         "autoclicker.persistence._scan_store", "write_scan",
         "return False", "return True",

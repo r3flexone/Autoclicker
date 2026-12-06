@@ -1156,16 +1156,12 @@ class BridgeServicesMixin:
 
     def _save_done(self, new: Path, moved: bool) -> dict:
         """Nach dem Schreiben: Pfad, gemerkter Stand, „zuletzt benutzt“, Meldung."""
+        if moved:
+            # Den geladenen Stand mitnehmen, damit erkannte Fremdänderungen
+            # auch nach dem Verschieben des Sequenzordners sichtbar bleiben.
+            self._disk = {str(new.parent / Path(path).relative_to(self.filepath.parent)): stamp
+                          for path, stamp in self._disk.items()}
         self.filepath = new
-        if moved and (self._scan_loaded or self._scan_configs_loaded):
-            # Alles im Scans-Reiter leitet seine Pfade bei Gebrauch aus
-            # `self.filepath` ab — nach dem Verschieben stimmen sie von selbst.
-            # Veraltet ist nur der gemerkte Plattenstand (er haengt an den alten
-            # Pfaden und meldete sonst eine Fremdaenderung). Hier stand
-            # `_scan_init()` + `_scan_load()`: das warf Screenshot, Auswahl,
-            # Erkennung, Rueckgaengig und ungespeicherte Scan-Aenderungen weg,
-            # und die rechte Spalte sprang mitten in der Arbeit auf „Slots".
-            self._disk_track()
         self._saved = True
         self._dirty = False
         self._state_remember()
@@ -1221,15 +1217,21 @@ class BridgeServicesMixin:
         # zurückkopieren kann.
         target = backup_path(self.filepath).with_name(
             f"{self.filepath.stem}.ungespeichert.json")
+        return target if self._rescue_sequence(target) else None
+
+    def _rescue_sequence(self, target: Path) -> bool:
+        """Schreibt die Sequenz des Fensters samt Punkten nach `target`.
+
+        Geteilt mit `scan_rescue_write()`: dessen Sicherung braucht dieselbe
+        Sequenz, weil Scan-Aktionen Punkte anlegen, die nur dort stehen.
+        """
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             sequence = board_to_sequence(self.board)
             sequence.points = palette_to_points(self.points)
-            if save_sequence_file(sequence, target):
-                return target
+            return bool(save_sequence_file(sequence, target))
         except (IOError, OSError):
-            return None
-        return None
+            return False
 
 
 def _write_catalog(target: Path, catalog: dict) -> Optional[dict]:
