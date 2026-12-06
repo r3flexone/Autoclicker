@@ -16,6 +16,7 @@ Begründungen zu diesem Bereich gehören hierher, nicht in die Wurzel.
   - `bridge_share.py`: Export/Import im Reiter „Teilen".
   - `bridge_tools.py`: prüfen, kalibrieren, Klick-Runde im Reiter „Werkzeuge".
   - `bridge_report.py`: Session-Logs und Ertrag im Reiter „Bericht".
+  - `bridge_market.py`: Zusammenfassung, Verlauf und Start der Marktanalyse im Reiter „Markt".
   - `bridge_remote.py`: Discord-Freigaben im Reiter „Fernstart" (schreibt `remote.json`).
   - `scans.py`: `ScanPart` fügt die Scan-Mixins zusammen.
   - `scan_contract.py`, `scan_state.py`, `scan_interaction.py`,
@@ -47,6 +48,86 @@ steht, die sie benutzt. `CTRL+ALT+V` startet deshalb denselben Prozess wie
 |---|---|---|
 | `autoclicker/sequence_studio.py` (Prozess-Einstieg; gestartet von `handle_sequence_studio` und `handle_studio_scans` in `handlers.py`) | `editors/sequence_studio/` (pywebview) | `sequences/<name>/` (sequence.json, item_scans/, boss_scans/, icon_scans/, templates/), `config.json` |
 
+**Das Fenster geht mittig auf dem Hauptmonitor auf, und es passt darauf**
+(`window_geometry()`). Ohne `x`/`y` verlangt pywebview „mittig“ von WinForms,
+setzt das aber erst, wenn das Fenster schon steht — gemessen ging es bei
+(312, 312) auf, der Kaskaden-Ecke von Windows. Die Lage wird deshalb
+ausdrücklich gesetzt, in logischen Pixeln: `get_screen_size()` misst echte,
+pywebview multipliziert selbst mit der Skalierung (`get_screen_scale()`). Auf
+einem kleinen Bildschirm wird das Fenster höchstens 90 % so gross wie er, statt
+mit 1600×1000 über den Rand zu laufen.
+
+**Ist das Studio offen, verschwindet die Konsole** (`console_hide_with_studio`,
+Standard an; `hide_console()`/`show_console()` in `utils/console.py`). Sie ist
+dann nur Log und Rückfallweg, und ein zweites Fenster, das niemand ansieht, war
+die Beschwerde. Zurück kommt sie an genau drei Stellen: **wer liest**
+(`safe_input`, `read_key`, `read_command` — sonst wartete der Hauptprozess auf
+eine Eingabe in einem unsichtbaren Fenster, und mit ihm jeder Hotkey), **wer mit
+Fehler endet** (`_run()` in `main.py` — `start.bat` hält das Fenster dann mit
+`pause` offen) und **wer ein abgestürztes Studio zurücklässt** (`_check_studio()`
+sieht auf `state.studio_process`, erst NACH dem Briefkasten: ein normal
+geschlossenes Studio legt vorher „quit_program" ab).
+
+**Das geht nur im klassischen conhost.** Unter Windows 11 übernimmt sonst das
+Windows Terminal, und dort wirkt `ShowWindow` auf das Konsolenfenster nicht —
+gemessen am 09.11.2026, das Terminal blieb sichtbar; in conhost ging es weg und
+kam wieder. Die Verknüpfung aus `start.bat` startet deshalb
+`conhost.exe cmd.exe /c ""…\start.bat""`, und eine Verknüpfung aus einer früheren
+Fassung wird einmal je Umgebung umgestellt (`.venv\shortcut.conhost`). Ein
+Doppelklick auf `start.bat` landet weiter im Terminal; dann bleibt die Konsole
+eben stehen — `hide_console()` meldet ein noch sichtbares Fenster als nicht
+versteckt, also gibt es auch nichts zurückzuholen.
+
+**Ein Viertel eines 16:9-Bildschirms muss gehen** (960×540 bei 1920×1080,
+1280×720 bei 2560×1440). Die Seitenspalten standen fest bei 290 und 370 px; bei
+960 px blieben für Board oder Scan-Bild gut 300 px, und die Einstellungen
+zeigten ihre Erklärungen ein Wort je Zeile. Unter 1400 px Fensterbreite gilt
+deshalb die kompakte Fassung (Abschnitt „Kleines Fenster“ am Ende von
+`styles.css`):
+
+- Seitenspalten 240 / 300 px; Speichern und Starten nur als Symbol
+  (`.btn-text`, der Tooltip sagt den Rest); unter 1100 px rückt der Kopf
+  zusammen, damit er in einer Zeile bleibt.
+- **Blöcke zeigen nur ihre Kopfzeile, Phasen Name und Zusammenfassung** — man
+  sieht, wie die Sequenz *aussieht*. Was wegfällt, steht rechts, sobald man den
+  Block oder die Phase anklickt: Wiederholungen, Startzeit und die
+  Sammel-Aktionen stehen dann im Phasen-Menü (`.compact-only`, gebaut von
+  denselben `phaseFields()`/`phaseBulk()` wie der Kopf). Bei voller Breite
+  blendet `.compact-only` sie dort aus — zweimal dasselbe Feld wäre eine Frage
+  mit zwei Antworten.
+- **Eine Phase ist dann halb so breit** (128 statt 286 px): ohne Leib trägt
+  eine Karte nur Punktfarbe, Titel und Nummer. Die Farbe des Punkts zieht als
+  Quadrat in den Kopf (`.card-point` — bei voller Breite steht sie in der
+  STELLE-Zeile und dort nicht doppelt); die Typ-Marke weicht dem Titel, weil die
+  Kopffarbe den Typ sagt (`.titled`). Ohne Titel bleibt die Marke, sonst stünde
+  nichts da; Typ und Titel stehen zusätzlich im Tooltip der Karte.
+- **Im Live-Run klebt die Steuerleiste unten** (`.run-controls`, nur während
+  eines Laufs, in jeder Fenstergrösse). Sie stand unter Block, letztem Scan und
+  Zählern — bei 960×540 zwei Bildschirmhöhen tief, und Pause oder Stopp sind
+  die Knöpfe, die man im Lauf nicht suchen darf. Passt alles ins Fenster, steht
+  sie, wo sie immer stand. Kompakt bleibt die Phasenleiste in einer Zeile
+  (Kacheln ab 110 px) und die Zähler stehen schmal daneben statt darunter.
+  **Die Tafel eines Haltepunkts steht oben**, direkt unter der Phasenleiste:
+  sie kam nach Block, Scan und Zählern, und bei 960×540 hielt der Lauf, ohne
+  dass man sah, dass er auf einen wartet.
+- Werkzeuge zeigen links nur Symbol und Name (die Beschreibung steht im
+  Tooltip) — in 240 px brach jede auf vier Zeilen, und die Hälfte der Liste lag
+  unten. Die Analyse-Knöpfe sind ein `button-pair` statt `grid3`, das fest
+  dreispaltig rechts aus dem Bild lief.
+- Die Bildleiste der Scans bleibt einzeilig: der Werkzeug-Zustand kürzt sich
+  (`#scan-tool-state`, ganzer Text im Tooltip), die Zoomangabe bricht nie um.
+- Geprüft wurde der ganze Rundgang — jeder Reiter, die Unterreiter der Scans,
+  jedes Werkzeug, Hilfe-Tafel, Mehrfachauswahl, Live-Run laufend/Haltepunkt/
+  Ende/Countdown — an Screenshots bei 960×510. Eng, aber benutzbar bleibt der
+  Fernstart (Wort-Zeile mit vier Feldern).
+- Gemessen wird am **Fenster**, nicht am Board: sonst änderte „Punkte
+  ausblenden“ nebenbei die Gestalt jeder Karte.
+- Die Einstellungen stapeln Text und Bedienelement, sobald **ihre Spalte**
+  unter 600 px fällt (Container-Abfrage auf `.cfg-middle`).
+
+Der Rauchtest `sequences` misst das bei 960×510 und schaut, dass bei voller
+Breite nichts davon übrig bleibt.
+
 **Der Scans-Reiter merkt, wenn der Hauptprozess seine Dateien anfasst.** Er las
 `slots.json`, `items.json` und `item_scans/` genau einmal je Sitzung — und ein
 Lauf mit `learn_unknown` legt in derselben Zeit neue Items an und **speichert**
@@ -55,18 +136,27 @@ den Fehler beim Lernen statt bei der Ansicht. `_disk_state()` merkt sich die
 Änderungszeiten beim Laden, `_disk_changed_externally()` vergleicht sie bei jeder
 Momentaufnahme, und die Ansicht bietet „Neu laden" an. Zwei Regeln dazu:
 
-- **Kein eigener Schreibvorgang zählt mit** (`_disk_track()`). Für das
-  Speichern war das von Anfang an klar; für zwei andere nicht, und dort log der
-  Hinweis: das gemerkte Bild liegt unter `sequences/<name>/bilder/`, und das **Anlegen
-  des Unterordners** dreht die Änderungszeit von `item_scans/` weiter — der
-  Reiter meldete also direkt nach der eigenen ersten Aufnahme eine
-  Fremdänderung. Dasselbe beim Löschen einer Scan-Datei. Ein Hinweis, der nach
-  der eigenen Aktion kommt, ist genau der, den man sich abgewöhnt zu lesen.
-  Nachgezogen wird deshalb **gezielt** (nur die berührten Pfade); ein Rundum-
-  Nachziehen verschluckte eine fremde Änderung, die in derselben Sekunde kam.
-- **Ungespeichertes wird nicht kommentarlos verworfen.** Bei offenen Änderungen
-  stehen zwei Knöpfe („Speichern & neu laden", „Verwerfen & neu laden") statt
-  einer Rückfrage: was passiert, steht dann *vor* dem Klick da.
+- **Eigene Änderungen werden pro Datei nachgezogen** (`_disk_track()`).
+  Erfolgreiche Schreibvorgänge zählen dadurch auch nach einem Teilschreibfehler
+  zum bekannten Stand. Die Liste der Scan-Dateien erfasst neu angelegte und
+  gelöschte Scans. Gemerkte Bilder und temporäre Dateien gehören nicht dazu.
+- **Bei einer Fremdänderung wartet das Speichern auf eine Entscheidung.**
+  Der Reiter behält offene Änderungen. Er bietet an, den Plattenstand mit
+  dem Studio-Stand zu überschreiben oder die Änderungen zu verwerfen und neu
+  zu laden. Das gilt auch für das Autospeichern.
+- **Beim Schliessen gibt es diese Entscheidung nicht mehr, also wird
+  gesichert** (`scan_rescue_write()`, aufgerufen von `_save_scans_on_close`).
+  Die Absage galt zuerst auch dort: der Lauf schrieb die Scan-Datei, das
+  Fenster ging mit einem Entwurf zu, `scan_save()` lehnte ab, und die Konsole
+  verwies auf einen Reiter, den es nicht mehr gab. `rescue_write()` sichert
+  nur die Sequenz, der Entwurf war also weg. Jetzt bleibt die Platte, wie der
+  andere Prozess sie geschrieben hat, und der Stand des Fensters liegt unter
+  `backups/sequences/<name>/ungespeichert-<Zeit>/`: aufgebaut wie der
+  Sequenzordner, samt `sequence.json`, denn Scan-Aktionen legen Punkte an, die
+  nur dort stehen. Eine zweite Sequenzkopie über `rescue_write()` entfällt
+  dann. Ob gespeichert wurde, sagt `_scan_dirty`, nicht die Art der Meldung:
+  eine fremd geänderte Sequenz kommt als Warnung zurück, und dort stand
+  „gespeichert", ohne dass eine Scan-Datei geschrieben war.
 
 Daraus folgt: **beide Seiten kennen die Änderungen der anderen erst nach dem Neuladen.**
 Der Subprozess liest die Dateien beim Start und schreibt sie beim Speichern; der
@@ -102,7 +192,7 @@ Momentaufnahme, zeichnet sie, und schickt jede Änderung als Befehl zurück, der
 nächste Momentaufnahme liefert. Zwei Wahrheiten gäbe es sonst, und die gespeicherte
 wäre nicht zwingend die angezeigte.
 
-**Neun Ansichten, ein Fenster** (Umschaltleiste im Kopf). Welche offen ist, ist
+**Zehn Ansichten, ein Fenster** (Umschaltleiste im Kopf). Welche offen ist, ist
 reiner Oberflächenzustand — er steht nicht in der Momentaufnahme und nicht in der
 Brücke, denn er ändert nichts an der Sequenz. Der Editor bleibt beim Umschalten im
 Dokument stehen (nur `hidden`), damit Scrollstand und ungespeicherte Eingaben den
@@ -117,6 +207,7 @@ Ausflug überleben.
 | Teilen | Bündel schreiben und einlesen | `share_data()` + `export_/import_*` |
 | Werkzeuge | prüfen, kalibrieren, Klick-Runde | `tool_data()` + `tool_/calib_*` |
 | Bericht | was die vergangenen Läufe hinterlassen haben | `report_data()` |
+| Markt | beste Items der Marktanalyse, ihr Verlauf, die Analyse starten | `market_data()` + `market_run()` |
 | Fernstart | was ein Wort aus Discord auf diesem PC startet | `remote_data()` + `remote_*` |
 | Einstellungen | `config.json` bearbeiten | `config_read()` / `config_write()` |
 
@@ -145,6 +236,10 @@ Zwei Dinge hängen daran, und ohne sie wäre es ein Rückschritt:
 
 Speichern und Starten bleiben dagegen bei der Sequenz: sie meinen die Sequenz,
 nicht den Reiter.
+
+Nur in den Reitern, die für alle Sequenzen gelten (Bericht, Markt, Fernstart,
+Einstellungen), steht die Auswahl blass — sie bleibt bedienbar, wirkt dort aber
+nicht (s. „Aus der Bedienanalyse vom 06.12.2026").
 
 **Zwei Kanäle zur Brücke, und die Unterscheidung ist keine Kosmetik.** `call()`
 befiehlt und **ersetzt** mit der Antwort die Momentaufnahme `S`; `ask()` fragt nur
@@ -1292,6 +1387,31 @@ Vier Regeln:
 Nach dem Import lesen beide Seiten neu — der Reiter selbst und, über den
 Briefkasten-Befehl `data_reload`, der Hauptprozess.
 
+**Der Teilen-Ordner steht als Karte oben in der Mitte** (`shareFolderCard()`,
+`share_folder_choose`/`share_folder_set`): derselbe Aufbau wie „Datei wählen …“
+beim Import, Dialog als Knopf und darunter das Feld. Warum Bündel und nicht die
+Sequenzen selbst: `autoclicker/CLAUDE.md`. Vier Regeln für den Reiter:
+
+- **Angelegt wird kein Ordner.** Ein vertippter Pfad legte sonst irgendwo einen
+  an, und das Bündel käme nirgends an. Geschrieben wird über `config_write()`,
+  damit der Hauptprozess (Konsolen-Export) mitzieht.
+- **Ein fehlender Ordner sperrt „Bündel schreiben“ und sagt es** (`folder.found`)
+  — vorher, nicht erst im Status nach dem Klick.
+- **Die Liste sagt, woher ein Bündel kommt**, als Wort („Teilen-Ordner“ /
+  „exports“), und eingelesen wird über den Pfad aus der Liste (`e.path`), nicht
+  über `"exports/" + Name`.
+- **Einzelne Sequenzen hakt man unter „Sequenzordner“ an** (`shareSeqs`,
+  `below` in `shareCheckbox()`), direkt unter dessen Zeile; hinter allen Teilen
+  las sich die Liste als Unterpunkt von „Einstellungen“. **Eine einzelne heisst
+  wie sie, ohne Zeitstempel** (`_bundle_name()`): ein neuer Export ersetzt den
+  alten, und die anderen PCs finden unter einem Namen immer die neueste
+  Fassung. Der Status sagt „ersetzt“ statt „geschrieben“.
+
+**`sanitize_filename("")` ist „unbenannt“, nicht leer.** `export_start` prüfte das
+bereinigte Ergebnis auf leer, und der Zeitstempel-Name kam nie: jeder Export ohne
+Namen hiess `unbenannt.zip` und ersetzte den vorigen, während das Feld „leer = mit
+Zeitstempel“ versprach. Geprüft wird jetzt die Eingabe.
+
 **Der Reiter „Werkzeuge" holt nach, was nur die Konsole konnte** (`bridge_tools.py`).
 Prüfen (`check`), kalibrieren (`fix`) und die Klick-Runde (`reclick`) lagen im
 Punkte-Menü — also ausgerechnet die Handgriffe, die man nach einem Bildschirm-Umbau
@@ -1468,6 +1588,101 @@ Zwei Tests halten die Verdrahtung fest, und beide prüfen **beide** Richtungen: 
 Zeile bleibt ohne Knopf), und jeder Rauchtest unter `tests/smoke/` muss in
 `SMOKE_TESTS` (`tests/all_tests.py`) stehen — eine getippte Liste ist genau die
 Stelle, an der eine neue Datei vergessen wird, und der Lauf bleibt dabei grün.
+
+**Der Reiter „Markt" zeigt die Marktanalyse, ohne sie zu importieren**
+(`bridge_market.py`). Die Analyse ist ein eigenes Subsystem mit eigenen Paketen;
+sie schreibt `market_analysis/output/zusammenfassung.json` (dieselben Zeilen wie
+ihre Blätter „Zusammenfassung" und „Verlauf"), der Reiter liest die Datei —
+dieselbe Regel wie bei `marktwert.json`, und dieselben zwei Tests halten den
+Import-Baum getrennt. Vier Regeln:
+
+- **Den Start übernimmt ein eigener Prozess** (`python -m market_analysis.run --studio`).
+  Er reserviert den Ausgabeordner per SQLite-Schreibsperre, öffnet danach
+  `analyse.log` und meldet dem Fenster den Start vor dem ersten API-Abruf.
+  Der CLI-Einstieg verwendet dieselbe Sperre. Sie endet mit dem rechnenden
+  Prozess, auch wenn das Studio geschlossen wird oder der Lauf abstürzt.
+  Das Fenster zeigt alle zwei Sekunden die letzten Zeilen. Ein fehlgeschlagener
+  Lauf lässt den ausgewählten historischen Lauf stehen.
+  **Die Antwort (`STARTED`/`BUSY`) wird gesucht, nicht als erste Zeile
+  erwartet** (`_market_reply`). stderr läuft in dieselbe Leitung, und eine
+  Warnung des Interpreters steht vor der Antwort. Mit nur einer gelesenen Zeile
+  meldete das Fenster „Nicht gestartet“, während die Analyse lief, und wartete
+  dann auf deren Ende.
+- **Ein fehlendes Paket wird mit dem Befehl gemeldet**, der es installiert: die
+  Pakete der Analyse stehen bewusst nicht in der `requirements.txt` des
+  Autoclickers, und ohne den Hinweis stünde dort nur ein Traceback.
+- **Eine fehlende Datei ist der Normalfall vor dem ersten Lauf**, kein Fehler —
+  der Leerzustand bietet den Start an. Eine kaputte wird gemeldet.
+- **Welches Item der Verlauf zeigt, entscheidet die Brücke** (`market_data({item})`),
+  nicht das Skript; die Seite zeichnet nur. Das Diagramm ist das einzige Eigene:
+  Kacheln oben, je Item EIN gestapelter Balken — rosenrot bis zum Standard ohne
+  Ausrüstung, blau bis zur Zahl des Rangs (deren letzte Stücke violett und türkis:
+  was die Guardian-Werkzeuge und die Lager-Upgrades einbringen, beide stecken im Rang), gold der Trank obendrauf — so
+  gewünscht am 02.12.2026, nach einem Entwurf im Chat. Zwei getrennte Balken
+  (grau / blau) waren der erste Wurf, und Grau war gewünscht weg; im selben Balken sieht man, wie viel die
+  Ausrüstung ausmacht, ohne zwei Längen zu vergleichen.
+
+**Jetzt gegen Schnitt** (gewünscht am 02.12.2026: „beides, was ich gerade bekomme und
+was mit dem Durchschnitt“): ein Umschalter über dem Diagramm wählt die Preisbasis —
+Gebot (die Zahl des Rangs) oder Ø Tag / Woche / Monat (Was-wäre-wenn aus der Analyse,
+`gold_at_averages`) —, und je Zeile steht der Abstand des Gebots zum Monatsschnitt mit
+Trendpfeil. Die Wahl ist reiner Ansichtszustand (`marketBasis`), gerechnet wird in der
+Analyse. Zeilen ohne Schnitt (nicht gemessen, NPC) werden blass gezeichnet.
+Jeder Lauf bietet seine vorhandenen Preisbasen an. Fehlt die zuletzt gewählte
+Basis bei einem älteren Lauf, zeigt er „Jetzt“. Neue Dateien führen die Lauf-ID
+und die Preisquelle je Zeile. Das Datum beschriftet die Laufwahl, die ID unterscheidet
+auch Läufe in derselben Minute. Empfehlungen auf Papierwert sind als „Schätzung“ markiert.
+
+**Das Rot steht bei jeder Basis** (gewünscht am 03.12.2026). Gerechnet ist der Standard
+nur zum Gebot; die Seite überträgt ihn im Verhältnis Standard / mit Ausrüstung. Das
+stimmt, weil ohne Ausrüstung nur die Stückzahl je Stunde sinkt, nicht die Marge je
+Stück — Nebenertrag und Gold-Beute ausgenommen, eine Näherung also. Bis dahin
+verschwand das Rot beim Umschalten, und der Balken sah aus wie ein anderes Diagramm.
+
+**Neben jedem Balken steht der Stückpreis** zur gewählten Basis (`mktPrice()`, brutto):
+Gold/h vergleicht, aber einordnen lässt sich der Preis, den man aus dem Spiel kennt.
+Bei 24 h steht die **Spanne** (gewünscht am 03.12.2026): vom besten bedienten Gebot bis
+zum tiefsten, mit NPC-Rest bis zum NPC-Preis; das Mittel steht im Tooltip (`Preis 24 h`
+samt `tief`/`hoch`, `_day_price()` in der Analyse). Die Spalte wird dafür breiter
+(`.mkt-chart.range`). Beim NPC-Verkauf steht kein Preis.
+
+**Angezeigt wird das Produkt, nicht das Rezept** (gewünscht am 03.12.2026): beim
+Holzfällen heisst das Rezept `magical`, verkauft wird `magical_log` — und den Namen
+kennt man aus dem Spiel. Die Analyse schreibt `product` an jede Zeile, deren Produkt
+anders heisst (`product_names()`), die Brücke sammelt daraus `names`, die Seite zeigt
+sie über `mktName()`. **Schlüssel bleibt das Rezept** (Verlauf, Auswahl, `item`):
+alte Läufe tragen es so, und ein Umbenennen risse den Verlauf entzwei.
+
+**Werkzeuge und Lager folgen dem Preisknopf, nur der Trank nicht** (gewünscht am
+03.12.2026: „die sollten ja auch auf den preis gerechnet werden“). Vorher standen sie
+bei jedem Knopf zum heutigen Gebot. Die Analyse berechnet den Ertrag der gesamten
+Produktion jeweils mit und ohne Werkzeug oder Lager. Beide Varianten verwenden dieselben
+Gebote und ihre jeweiligen Produktionsmengen, Materialkosten und Nebenprodukte.
+Die Differenz für den gewählten Zeitraum ergibt den Bonus (`_bonus_cells`).
+Die Seite liest `tools_day` bis `storage_24h` über `mktPart()`. Bei älteren Läufen
+ohne diese Felder verwendet sie den Wert zum aktuellen Gebot. Der Trank bringt direkt Gold.
+
+**Die Legende schaltet** (gewünscht am 03.12.2026, `mktToggle()`): ein Klick blendet
+ein Stück in allen Balken aus, ein zweiter holt es zurück; aus heisst ausgegraut
+(durchgestrichen war gewünscht weg). Reihenfolge und Achse bleiben stehen —
+sonst wären die Längen nach dem Umschalten nicht mehr mit denen davor vergleichbar.
+Gemerkt wird es in `localStorage` (reine Ansicht, wie das kompakte Board).
+**Der Standard ist immer da, alles andere fällt aus weg** (so festgelegt am
+03.12.2026, nach zwei verworfenen Fassungen): er ist der Sockel und sein Eintrag kein
+Schalter (`MKT_FIXED`); Ausrüstung, Werkzeuge, Lager und Trank sind Zuschläge, und
+ausgeschaltet fällt ihr Stück aus jedem Balken — der Balken wird kürzer. Verworfen:
+den Standard ausschalten zu können (dann stand „mit Ausrüstung“ um ihn zu kurz da),
+und Werkzeuge/Lager beim Ausschalten blau zu färben (dann änderte der Schalter am
+Balken nichts).
+
+**24 h farmen** ist eine weitere Preisbasis im Umschalter (ein Tag Produktion durchs
+Buch, aus der Analyse), dazu je Zeile ✓/~/✗. Der Knopf steht als letzter: die anderen
+vier sind Preise des Markts, er ist ein Test darauf. **Die Achse hängt an allen Basen,
+nicht an der gewählten** — sonst skaliert sie beim Umschalten mit, und ein Balken, der
+über 24 h schrumpft, bliebe gleich lang (der Rauchtest fand das).
+
+Mit dem zehnten Reiter lief der Kopf bei 960 px in eine zweite Zeile; die
+Reiter rücken dort deshalb auf 3 px Rand zusammen.
 
 **Der Reiter „Fernstart" schreibt sofort, nicht auf Knopfdruck** — anders als
 die Einstellungen. Dort greifen die Werte in einen laufenden Lauf, und eine halb
@@ -1707,6 +1922,114 @@ legt PNGs und eine `.ico` an (ohne Pillow — beide Formate sind von Hand
 zusammensetzbar, wenn man sich auf unkomprimierte Zeilen bzw. eingebettete PNGs
 beschränkt). Eine Binärdatei im Repo wäre eine Kopie des Motivs, die niemand
 mitzieht — dasselbe Argument wie bei „Referenzen statt Kopien".
+
+## Aus der Bedienanalyse vom 23.11.2026
+
+Eine Prüfung im Browser-Prüfstand (alle neun Reiter, 960×510 bis 1600×1000) fand
+zwei Stellen, an denen Arbeit verloren ging, und mehrere, an denen die Bedienung
+hakte. Gemessen ist alles in `tests/contract/save_and_continue.py` und im
+Rauchtest `usability`.
+
+- **„Speichern & weiter" wechselt nur nach einem gelungenen Speichern**
+  (`save_and_continue()` in `bridge_services.py`). Die Seite rief `save` und
+  gleich danach `load`/`new` mit `discard` — auch wenn das Speichern abgewiesen
+  war (Name belegt): der Entwurf stand danach in keiner Datei, und das
+  Rückgängig war leer. Die Entscheidung liegt jetzt in der Brücke, damit sie
+  messbar ist. Fragt das Speichern selbst zurück (Fremdänderung), reist der
+  Wechsel in der Rückfrage mit (`then`, `target`): „Trotzdem speichern" führt
+  danach dorthin, wohin man wollte.
+- **Löschen, Duplizieren und Verschieben per Taste gibt es nur im Editor.** Die
+  Sperre galt für Scans und Einstellungen; im Bericht, in der Übersicht oder im
+  Live-Run löschte Entf den zuletzt im Editor gewählten Block, ohne dass man ihn
+  sah. Zurück und Wieder bleiben in jedem Reiter — sie nehmen nur zurück.
+- **Das Board ist EIN Tabstopp** (`cardTabStop()`, `cardKey()`): die gewählte
+  Karte, sonst die erste. ↑/↓ wandert in der Phase, ←/→ in die Nachbarphase
+  (gleiche Zeile oder die letzte), und die Auswahl wandert mit — ein Fokus ohne
+  Auswahl wäre eine zweite Markierung ohne Bedeutung. Nach dem Neuaufbau holt
+  `cardFocusOwed` den Fokus auf die gewählte Karte zurück. Punktzeilen und jedes
+  ⓘ sind mit TAB erreichbar und reagieren auf ENTER/LEER; ⓘ trägt `aria-label`
+  und `aria-expanded`. Vorher erreichte ein Durchlauf mit 170 TAB keine Karte.
+- **Zustand für Sprachausgaben**: die Reiter sind `role=tab` mit
+  `aria-selected` (gesetzt in `setView`), die Statuszeile ist eine Live-Region
+  (`role=status`, `aria-live=polite`). Mit einer echten Sprachausgabe geprüft ist
+  das nicht.
+- **`--dim` ist `#8090A6`, nicht `#64748B`.** Die Farbe trägt kleine Texte —
+  darunter die Anleitung im Scan-Assistenten, die den nächsten Handgriff erklärt
+  —, und lag auf Panel und Grund bei 3,7 bzw. 4,0 : 1. Jetzt 4,8 bis 5,9 auf
+  Grund, Panel und `--sub`; der Rauchtest rechnet es nach.
+- **Kompakt ist eine Wahl, nicht nur eine Folge der Fensterbreite**
+  (`setBoardCompact()`, Knopf in der Phasenleiste, gemerkt in `localStorage`).
+  Bei 1399 px standen sechs Phasen nebeneinander, bei 1400 px zwei: wer das
+  Fenster vergrösserte, um mehr zu sehen, sah weniger. Die Regeln stehen in
+  `styles.css` ein zweites Mal unter `#editor-body.board-compact` — nur Board
+  und Phasen-Menü, nicht die Seitenspalten. Unter 1400 px fehlt der Knopf.
+- **Eingaben überleben den Neuaufbau, auch im Teilen-Reiter** (`shareName`).
+  Das Dateinamensfeld wurde bei jedem Haken leer neu gebaut; exportiert wurde
+  unter dem Vorschlag statt unter dem getippten Namen.
+- **Zwei Schritte, zwei Namen**: „Vorschau öffnen" (folgenlos) und „Jetzt
+  importieren" (schreibt Dateien) statt „einlesen" und „Bündel einlesen".
+- **Ein Hinweis setzt nichts voraus, was es noch nicht gibt.** Bei 0 Slots sagt
+  die Bildleiste, wie der erste entsteht, statt „Slot anklicken zum
+  Bearbeiten", und die leere Item-Liste schickt zuerst zu den Slots.
+- Der Bericht sagt bei ausgeschaltetem Log „neue Läufe werden nicht
+  protokolliert" und lässt vorhandene Sitzungen stehen, statt „dieser Reiter
+  bleibt leer" über zwei Sitzungen zu schreiben. Im Fernstart steht die
+  Neueingabe unter 1400 px untereinander (das Wort-Feld hatte 55 px).
+
+Nicht nachgestellt hat sich, dass Schritt 2 des Scan-Assistenten nach der ersten
+Aufnahme bei 960×510 ausser Sicht liegt — er stand im Bild.
+
+## Aus der Bedienanalyse vom 06.12.2026
+
+Drei Punkte, alle zur Frage „worauf wirkt, was ich gleich anklicke?". Gemessen
+in `tests/contract/studio_share.py` (Import-Vorschau),
+`tests/contract/usability.py` (eigener Start, Kopfleiste) und im Rauchtest
+`live_run`.
+
+- **Die Import-Vorschau sagt je Sequenz, was passiert** (`plan` in
+  `_share_import`, gezeichnet von `shareImportPlan()`): neu, mit Nummer (samt
+  Zielnamen), ersetzt, nicht lesbar — dazu eine Zeile für die programmweiten
+  Einstellungen (nicht im Bündel / werden übernommen / bleiben). Hier stand
+  „Gleiche Namen werden übersprungen.", während der Import einen weiteren
+  Ordner anlegte — und dessen Namen als Anzeigenamen nahm (`raid_2`).
+  Gerechnet wird mit `import_plan()`, also mit derselben Regel wie der Import
+  (s. `autoclicker/CLAUDE.md`). **Beide Modi stehen in der Antwort**, der
+  Schalter wählt nur, welcher gezeichnet wird: Umschalten ist kein
+  Brücken-Aufruf, und nach einem Import zieht `_plan_refresh()` beide nach —
+  ein zweiter Import desselben Bündels zeigt sofort „Raid 3". Welche
+  Einstellungen nie mitreisen, steht beim Übernehmen dabei
+  (`kept_settings`); ohne die Liste liest man „werden übernommen" als „alle".
+- **Den Live-Run holt nur der eigene Start nach vorn** (`own` in
+  `run_status()`, entschieden in `_own_run()`). Vorher sprang der Reiter bei
+  jedem neu erkannten Lauf um — ein Zeitplan, der Fernstart oder ein Hotkey
+  riss einen mitten aus der Eingabe. Entschieden wird in der Brücke, nicht in
+  der Seite: sie merkt sich, wann „Starten", „Schrittmodus" oder „Ab hier
+  starten" abgeschickt wurde (`_start_sent`), und ein Lauf ist der eigene,
+  wenn seine Startzeit zwischen einer Sekunde davor und `mailbox.MAX_AGE`
+  danach liegt — später holt der Hauptprozess den Befehl nicht mehr ab. **Ein
+  Zeitplan zählt bewusst nicht**: er beginnt Stunden später, und dann sitzt man
+  womöglich mitten in etwas anderem. Ein fremder Lauf meldet sich an der
+  Lampe, am Tooltip des Reiters und einmal in der Statuszeile; wer solche
+  Läufe sofort sehen will, findet die Idee in `IDEAS.md`.
+- **Speichern meint die offene Sequenz, Stoppen den laufenden Durchgang — und
+  beide sagen es.** Der Tooltip von Speichern nennt die offene; Stoppen trägt
+  den Namen der laufenden, sobald es eine andere ist („„Raid" stoppen"). Die
+  Beschriftung ist auf 170 px gedeckelt (`#btn-run .btn-text`), sonst schöbe ein
+  langer Name den Kopf in eine zweite Zeile; der Tooltip trägt den ganzen Namen.
+- **In den programmweiten Reitern ist die Sequenz-Auswahl blass**
+  (`GLOBAL_VIEWS`: Bericht, Markt, Fernstart, Einstellungen; `.seq-chip.global`).
+  Sie bleibt stehen — der Kopf behält seine Gestalt, und gewechselt wird auch
+  von dort —, aber sie wirkt dort nicht, und das soll man sehen, bevor man
+  etwas für „diese Sequenz" einstellt. Beim Zeigen wird sie wieder voll. Aus
+  demselben Grund heisst der Knopf der Einstellungen „Einstellungen
+  speichern" statt „In config.json schreiben": der Zweck steht auf dem Knopf,
+  die Datei im Tooltip.
+
+Im Rauchtest steht dazu eine Falle, die man kennen muss: **ein Laufstatus über
+5 s gilt als verwaist** (`run_status()`), und ein in `setup()` geschriebener
+ist so alt, wie der Browser zum Starten brauchte. `live_run` schreibt ihn
+deshalb nach dem Öffnen des Fensters neu; vorher blieb die Lampe ab und zu
+aus, und der Test war rot, ohne dass an der Seite etwas falsch war.
 
 ## Stellen anfahren; Regeln beim Erweitern der Oberfläche
 
@@ -2010,6 +2333,33 @@ Regeln beim Erweitern:
   ist die Live-Run-Ansicht, und der Knopf erbte deren Polster). Der Kopf muss
   bei 1300 px in eine Zeile passen; umbrechen darf er, nur nicht bei jeder
   gewöhnlichen Fensterbreite.
+
+  **Die Regel stand hier, ohne dass sie jemand mass — und sie galt nicht.** Im
+  Editor brach der Kopf bis gut 1550 px in zwei Zeilen um, in den Scans nicht:
+  dort verschwanden die Sequenz-Knöpfe (`hidden`), und bei jedem Reiterwechsel
+  sprang die ganze Seite um 35 px, „?" wanderte von rechts oben nach links in
+  die zweite Zeile. Drei Dinge dagegen:
+  - **Die Gruppe Zurück · Wieder · Speichern · Starten wird unsichtbar, nicht
+    entfernt** (`.off-view` = `visibility:hidden`, in `setView`) und steht
+    **vor** der Sequenz-Kachel. So hat der Kopf in jedem Reiter dieselbe
+    Gestalt; Kachel und „?" stehen still, und der freigehaltene Platz liegt im
+    ohnehin freien Raum zwischen Reitern und Kachel.
+  - **Zurück und Wieder zeigen nur ihr Symbol** (`btn icon-only`, `aria-label`);
+    was zurückgenommen wird, steht weiter im Tooltip. Mit Beschriftung kosteten
+    die beiden 160 px.
+  - **Unter 1700 px bleibt vom Schriftzug nur das Symbol** (`@media` in
+    `styles.css`); der Fenstertitel sagt ohnehin, wo man ist. Die Grenze lag
+    bei 1500 px, bis der zehnte Reiter („Markt“) kam: unter Windows blieben bei
+    1600 px noch 190 px frei, mit den breiteren Schriften der Linux-CI brach der
+    Kopf dort um — rot nur im Rauchtest-Job, nie lokal. **Wer einen Reiter
+    dazunimmt, rechnet mit rund 20 % breiterer Schrift unter Linux.**
+
+  Gemessen unter Windows: 1280 px bei 1300 px Fensterbreite. Die
+  Sequenz-Auswahl bleibt 160 px breit — schmaler schnitt sie „Rauch
+  (ungespeichert)" ab. `tests/smoke/sequences.py` misst beides: dieselbe
+  Gestalt in allen Reitern und eine Zeile — unter Windows bei 1300 px, unter
+  Linux bei der Standardgrösse 1600 px, weil die Schriften der CI breiter
+  laufen.
 - **Der Tastaturfokus ist sichtbar — überall** (`:focus-visible`-Ring in
   Akzentfarbe auf Knöpfen, Kacheln, Feldern). Eingabefelder wechselten nur die
   Rahmenfarbe, Knöpfe gar nichts: wer mit TAB durch den Inspektor ging, sah
@@ -2018,7 +2368,7 @@ Regeln beim Erweitern:
   Knopf, der denselben Befehl schickt wie Schritt 1 des Assistenten). Vorher
   nannte der Text einen Knopf, der 400 px weiter links lag.
 - **Der Editor hat ein Rückgängig** (`_edit_commit()` / `undo()` / `redo()` in
-  `bridge_editing.py`, STRG+Z / STRG+Y, „Zurück"/„Wieder" im Kopf). Der
+  `bridge_editing.py`, STRG+Z / STRG+Y, die beiden Pfeile im Kopf). Der
   Scans-Reiter hatte es mit 30 Abzügen, der Editor nichts: Entf auf einer
   Auswahl war endgültig, der einzige Ausweg „Verwerfen & neu laden". Dieselbe
   Bauart wie `_remember()` — ein **vollständiger Abzug** von Board, Punkten
@@ -2188,6 +2538,32 @@ Regeln beim Erweitern:
   dem man suchen geht; der Bericht hat dafür „Session-Log einschalten". Teilen
   sagte „erst speichern" in einem Reiter ohne Speichern-Knopf — die Warnung
   trägt ihn jetzt selbst (`saveEverythingForShare()`).
+- **Die Steuerknöpfe des Live-Runs teilen sich gleiche Spalten**
+  (`button-pair run-buttons`, fest 172 px statt über die volle Zeile), und
+  **jeder trägt sein Hotkey-Kürzel im Tooltip**. Daneben stand „oder
+  CTRL+ALT+S / CTRL+ALT+G im Hauptprozess" — ohne Zuordnung, und K, SHIFT+K
+  und F fehlten.
+- **Die Oberfläche spricht Deutsch, mit Umlauten, ein Wort je Begriff**
+  (`tests/contract/studio_wording.py`). Gefunden an den Rauchtest-Bildern,
+  nicht an einer Meldung: Boss-Kacheln „SKIP CYCLE“/„RESTART“, ELSE-Kacheln
+  mit dem rohen Wert (`skip_cycle`), „50 Schritte“ im Phasenkopf neben
+  „Blöcke 50“, „1 Klicks“, „2 Sitzung(en)“, „WO DIE SEQUENZ HAENGT“. Vier
+  Regeln, die der Test hält:
+  - **Kacheln für Aktionen tragen ein deutsches Schlagwort aus EINER Tabelle**
+    (`ACTION_SHORT` in `models.py`, neben `ACTION_TEXT`) — die ELSE-Kacheln
+    im Editor bekommen sie über `action_short` in der Momentaufnahme, Boss-
+    und Icon-Scan über `scan_detect`. Der Erkennungs-Umschalter heisst
+    „Vorlage“, wie alles daneben.
+  - **Das Studio zählt Blöcke, nicht Schritte** (Glossar in der Wurzel).
+    „Schrittweise“ als Startart bleibt — das ist ein Adverb, keine Zählung.
+  - **Eine Zahl bekommt ihr Wort über `countText(n, one, many)`** (oder die
+    Bedingung in derselben Zeile), nie ein festes Mehrzahlwort und nie eine
+    Klammer („Stelle(n)“). Die Meldungen der Brücke tragen die Klammern
+    noch; sie stehen nicht im Test.
+  - **Angezeigte Texte tragen Umlaute.** Geprüft werden die Zeichenketten der
+    Seite und der Brücken-Module gegen eine Liste von Wortstämmen, die es nur
+    umgeschrieben gibt („fuer“, „haeng“, „pruef“); Kommentare und Docstrings
+    bleiben aussen vor.
 - **Ein Werkzeug hat einen Namen, und er kommt aus `TOOLS`** (`toolsHeader(key,
   text)`). Links stand „Bestand prüfen", im Kopf „Setup prüfen", und
   „Kalibrieren" hiess drüben „Koordinaten kalibrieren". Der Konsolenbefehl

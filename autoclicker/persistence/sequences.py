@@ -17,7 +17,9 @@ from ..models import (
     block_type, drop_position,
 )
 from .schema import SCHEMA_VERSION, VERSION_KEY, from_newer_version, stamp
-from ..utils import compact_json, sanitize_filename, err, info, warn, atomic_write, describe_color
+from ..utils import (
+    compact_json, sanitize_filename, err, info, warn, atomic_write, describe_color, clock_time,
+)
 from .serialization import _parse_steps, _sequence_to_dict
 from ._scan_store import LOAD_EXCEPTIONS
 
@@ -134,6 +136,14 @@ def load_sequence_file(filepath: Path) -> Optional[Sequence]:
             )
             for lp in data.get("loop_phases", [])
         ]
+        # Eine Startzeit, die es nicht gibt („25:99“, von Hand geschrieben),
+        # bleibt in der Datei stehen — aber sie wird gesagt. Der Lauf beendet
+        # sich dann mit Ansage, statt auf sie zu warten (`_wait_for_schedule`).
+        for lp in loop_phases:
+            if lp.scheduled_start and clock_time(lp.scheduled_start) is None:
+                print(warn(f"'{filepath.stem}', Phase '{lp.name}': Startzeit "
+                           f"'{lp.scheduled_start}' ist keine Uhrzeit (00:00–23:59) — "
+                           "die Phase wird nie fällig."))
         seq_points = _points_from_dicts(data.get("points", []))
         seq = Sequence(
             data["name"],

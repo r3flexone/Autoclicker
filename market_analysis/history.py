@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS runs (
     code_version  TEXT NOT NULL,
     config_hash   TEXT NOT NULL,
     items         INTEGER NOT NULL DEFAULT 0,
-    notiz         TEXT NOT NULL DEFAULT ''
+    notiz         TEXT NOT NULL DEFAULT '',
+    uebersicht    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS items (
@@ -67,7 +68,11 @@ CREATE TABLE IF NOT EXISTS items (
     gold_h_real REAL,
     verkaufsweg TEXT,
     rang        INTEGER,
-    warnungen   TEXT
+    warnungen   TEXT,
+    trank_h     REAL,
+    gold_h_standard REAL,
+    lager_h     REAL,
+    werkzeug_h  REAL
 );
 
 CREATE TABLE IF NOT EXISTS orderbook (
@@ -91,6 +96,10 @@ CREATE TABLE IF NOT EXISTS daily (
     kosten_h  REAL,
     gold_h    REAL,
     gold_h_real REAL,
+    trank_h   REAL,
+    gold_h_standard REAL,
+    lager_h   REAL,
+    werkzeug_h REAL,
     PRIMARY KEY (tag, item)
 );
 
@@ -102,7 +111,23 @@ CREATE INDEX IF NOT EXISTS idx_daily_item ON daily(item);
 
 ITEM_COLUMNS = ("item", "item_id", "skill", "bid", "ask", "avg", "bid_vol", "ask_vol",
                 "npc_preis", "kosten_h", "gold_h", "gold_h_real", "verkaufsweg",
-                "rang", "warnungen")
+                "rang", "warnungen", "trank_h", "gold_h_standard", "lager_h", "werkzeug_h")
+
+# Spalten, die nach dem ersten Schema dazukamen: `CREATE TABLE IF NOT EXISTS` legt sie
+# in einer vorhandenen Datei nicht an, `open_db` haengt sie an (s. `_add_missing`).
+# Alte Zeilen tragen dort NULL - "damals nicht erfasst", keine 0.
+ADDED_COLUMNS = {
+    "runs": (("uebersicht", "TEXT"),),
+    "items": (("trank_h", "REAL"), ("gold_h_standard", "REAL"), ("lager_h", "REAL"),
+              ("werkzeug_h", "REAL")),
+    "daily": (("trank_h", "REAL"), ("gold_h_standard", "REAL"), ("lager_h", "REAL"),
+              ("werkzeug_h", "REAL")),
+}
+
+# Der Warnungstext einer Kette, die Zutaten kauft. Die Zusammenfassung zeigt nur
+# selbst farmbare Items und erkennt die anderen an genau diesem Text - deshalb steht
+# er hier und nicht in der Analyse, die ihn schreibt.
+PURCHASE_WARNING = "Zutat muss gekauft werden"
 
 
 # ---------------------------------------------------------------
@@ -171,12 +196,28 @@ def open_db(path: str | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _add_missing(conn)
     conn.commit()
     return conn
 
 
+def _add_missing(conn: sqlite3.Connection) -> None:
+    """Spalten aus `ADDED_COLUMNS` an eine Datenbank von davor anhaengen.
+
+    Kein Umrechnen, keine Kopie: die Spalte kommt dazu, alte Zeilen bleiben NULL.
+    Ohne das schlug jeder Lauf auf einer bestehenden Historie beim INSERT fehl -
+    die Historie ist Beiwerk und haette das still verschluckt.
+    """
+    for table, columns in ADDED_COLUMNS.items():
+        present = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, kind in columns:
+            if name not in present:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+
+
 @contextmanager
-def run_ctx(conn: sqlite3.Connection, timestamp: datetime | None = None):
+def run_ctx(conn: sqlite3.Connection, timestamp: datetime | None = None, *,
+            summary: list | None = None):
     """Ein Lauf als Transaktion: committet erst, wenn der Block sauber durchlaeuft.
 
     Genau das ist "nur erfolgreiche Laeufe uebernehmen" - keine Statusspalte, die
@@ -185,9 +226,10 @@ def run_ctx(conn: sqlite3.Connection, timestamp: datetime | None = None):
     """
     now = timestamp or datetime.now()
     cur = conn.execute(
-        "INSERT INTO runs (ts, tag, code_version, config_hash) VALUES (?,?,?,?)",
+        "INSERT INTO runs (ts, tag, code_version, config_hash, uebersicht) VALUES (?,?,?,?,?)",
         (now.isoformat(timespec="seconds"), now.strftime("%Y-%m-%d"),
-         code_version(), config_hash()),
+         code_version(), config_hash(),
+         json.dumps(summary, ensure_ascii=False, allow_nan=False) if summary is not None else None),
     )
     run_id = cur.lastrowid
     try:
@@ -267,7 +309,7 @@ def tidy_up(conn: sqlite3.Connection, today: datetime | None = None) -> dict:
     gone_items = conn.execute("DELETE FROM items WHERE tag < ?", (limit_detail,)).rowcount
     gone_ob = conn.execute("DELETE FROM orderbook WHERE tag < ?", (limit_ob,)).rowcount
     gone_daily = conn.execute("DELETE FROM daily WHERE tag < ?", (limit_daily,)).rowcount
-    gone_runs = _limit_runs(conn, cfg.HISTORY_RUN_LIMIT)
+    gone_runs = _limit_runs(conn, cfg.HISTORY_RUN_LIMIT, limit_detail)
     conn.commit()
     return {"condensed": condensed, "items": gone_items, "orderbook": gone_ob,
             "daily": gone_daily, "runs": gone_runs}
@@ -282,20 +324,32 @@ def condense_until(conn: sqlite3.Connection, limit_day: str) -> int:
     """
     cur = conn.execute("""
         INSERT OR REPLACE INTO daily
-            (tag, item, item_id, laeufe, bid, ask, npc_preis, kosten_h, gold_h, gold_h_real)
+            (tag, item, item_id, laeufe, bid, ask, npc_preis, kosten_h, gold_h, gold_h_real,
+             trank_h, gold_h_standard, lager_h, werkzeug_h)
         SELECT tag, item, MAX(item_id), COUNT(*),
                AVG(bid), AVG(ask), AVG(npc_preis), AVG(kosten_h),
-               AVG(gold_h), AVG(gold_h_real)
+               AVG(gold_h), AVG(gold_h_real), AVG(trank_h), AVG(gold_h_standard),
+               AVG(lager_h), AVG(werkzeug_h)
         FROM items WHERE tag < ? GROUP BY tag, item
     """, (limit_day,))
     return cur.rowcount
 
 
-def _limit_runs(conn: sqlite3.Connection, limit: int) -> int:
-    """Nur die juengsten `limit` Laufprotokolle behalten; Details haengen per CASCADE dran."""
+def _limit_runs(conn: sqlite3.Connection, limit: int, limit_detail: str) -> int:
+    """Laufprotokolle ueber `limit` hinaus loeschen — aber nur, wenn ihre Details schon weg sind.
+
+    **Das Lauflimit ist keine Aufbewahrungsfrist.** Details und Orderbuchstufen
+    haengen per CASCADE am Lauf: wer mehrmals am Tag laufen liess, verlor mit dem
+    101. Lauf die Details eines Tages, der erst gestern war — ohne Tageswert,
+    denn verdichtet wird erst nach `HISTORY_DETAIL_DAYS`. Die Bilanz meldete dabei
+    „0 Itemzeilen", weil sie indirekt verschwanden. Geloescht wird deshalb nur,
+    was aelter ist als die Detailfrist (und damit schon verdichtet); die
+    Orderbuchfrist ist kuerzer und also ohnehin abgelaufen.
+    """
     cur = conn.execute(
-        "DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT ?)",
-        (max(1, limit),))
+        "DELETE FROM runs WHERE tag < ? AND id NOT IN "
+        "(SELECT id FROM runs ORDER BY id DESC LIMIT ?)",
+        (limit_detail, max(1, limit)))
     return cur.rowcount
 
 
@@ -311,9 +365,11 @@ def trend_rows(conn: sqlite3.Connection, item: str, limit: int = 30) -> list:
     Bestpreisen, Skill, Rang, Warnungen ...). Die Tageswerte kennen davon nur Gebot,
     Angebot, NPC-Preis, Kosten und Gold/h (`condense_until`) - der Rest steht dort als
     NULL, damit beide Sorten Zeilen dieselben Schluessel haben."""
-    daily_columns = ("bid", "ask", "npc_preis", "kosten_h", "gold_h", "gold_h_real")
+    daily_columns = ("bid", "ask", "npc_preis", "kosten_h", "gold_h", "gold_h_real",
+                     "trank_h", "gold_h_standard", "lager_h", "werkzeug_h")
     columns = ("skill", "bid", "ask", "avg", "bid_vol", "ask_vol", "npc_preis", "kosten_h",
-               "gold_h", "gold_h_real", "verkaufsweg", "rang", "warnungen")
+               "gold_h", "gold_h_real", "verkaufsweg", "rang", "warnungen",
+               "trank_h", "gold_h_standard", "lager_h", "werkzeug_h")
     from_items = ", ".join(columns)
     from_daily = ", ".join(c if c in daily_columns else f"NULL AS {c}" for c in columns)
     lines = conn.execute(f"""
@@ -325,6 +381,61 @@ def trend_rows(conn: sqlite3.Connection, item: str, limit: int = 30) -> list:
         ORDER BY tag DESC LIMIT ?
     """, (item, item, max(1, limit))).fetchall()
     return [dict(z) for z in lines]
+
+
+def summary_rows(conn: sqlite3.Connection, runs: int, top: int) -> list:
+    """Die exportierten Plätze und Werte je Lauf, jüngster zuerst.
+
+    Neue Läufe speichern ihren vollständigen Stand zusammen mit den Detailzeilen.
+    Frühere Laufdatenbanken kennen nur einen Teil davon. Bei ihnen kommen Rang
+    und Gebot aus den damals gespeicherten Daten, fehlende Messungen bleiben leer.
+    """
+    if runs <= 0 or top <= 0:
+        return []
+    saved = conn.execute(
+        "SELECT id, ts, uebersicht FROM runs "
+        "WHERE id IN (SELECT DISTINCT run_id FROM items) ORDER BY id DESC LIMIT ?", (runs,))
+    lines = []
+    for run in saved:
+        if run["uebersicht"] is not None:
+            lines.extend(json.loads(run["uebersicht"])[:top])
+        else:
+            lines.extend(_legacy_summary(conn, run, top))
+    return lines
+
+
+def _legacy_summary(conn: sqlite3.Connection, run, top: int) -> list:
+    """Die Zahlen eines Laufs ohne gespeicherte Übersicht, aus seinen Detailzeilen.
+
+    Gold/h enthält dort keinen Trank: `TRICKERY_GOLD_IN_GOLD_H` stand in keinem
+    dieser Läufe auf an, also steht der Trank-Bonus daneben und der Standard
+    gilt, wie er gespeichert ist. Hier wurde einmal aus dem Fingerabdruck
+    (`config_hash`) auf den Schalter geschlossen. Der Abdruck umfasst alle
+    Annahmen in CONFIG_HASH_KEYS, und nach jeder Änderung an einer davon
+    glich er keinem der beiden Schalterwerte mehr: an der echten Historie
+    standen bei 35 von 45 Läufen Standard und Trank leer, obwohl beide
+    gespeichert waren.
+    """
+    rows = conn.execute("""
+        SELECT item, bid, gold_h_standard, gold_h_real, gold_h,
+               trank_h, lager_h, werkzeug_h, verkaufsweg
+        FROM items WHERE run_id = ? AND rang IS NOT NULL
+          AND instr(COALESCE(warnungen, ''), ?) = 0
+        ORDER BY rang LIMIT ?
+    """, (run["id"], PURCHASE_WARNING, top))
+    result = []
+    for place, row in enumerate(rows, 1):
+        measured = row["gold_h_real"] is not None
+        gold = row["gold_h_real"] if measured else row["gold_h"]
+        potion = row["trank_h"]
+        both = gold + potion if gold is not None and potion is not None else None
+        result.append({"run_id": f"sqlite-{run['id']}", "date": run["ts"].replace("T", " ")[:16],
+                       "place": place, "item": row["item"], "rank_gold": gold,
+                       "gear": gold, "with_potion": both, "potion": potion,
+                       "source": "Orderbuch" if measured else "Papier",
+                       "standard": row["gold_h_standard"], "sold_to": row["verkaufsweg"],
+                       "storage": row["lager_h"], "tools": row["werkzeug_h"], "bid": row["bid"] or None})
+    return result
 
 
 def last_runs(conn: sqlite3.Connection, count: int = 5) -> list:

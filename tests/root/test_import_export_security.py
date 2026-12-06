@@ -14,7 +14,7 @@ install_platform_stubs()
 
 from autoclicker.import_export import export_bundle, import_bundle, calibrate_inventory
 from autoclicker.models import (
-    AutoClickerState, ClickPoint, ItemScanConfig, ItemSlot, Sequence,
+    AutoClickerState, BossScanConfig, ClickPoint, ItemScanConfig, ItemSlot, Sequence,
 )
 from autoclicker.persistence import load_item_scan_file
 from autoclicker.persistence.sequences import sequence_dir
@@ -149,6 +149,64 @@ class ImportExportSecurityTest(unittest.TestCase):
         self.assertFalse((original / "templates/neu.png").exists())
         self.assertFalse(Path("sequences/broken").exists())
 
+    def test_gescheitertes_speichern_der_einstellungen_ist_ein_gescheiterter_import(self):
+        # Projektanalyse 23.11.2026: gemeldet wurde „…, Einstellungen", im
+        # laufenden Programm galt 0,22 s, in der Datei weiter 0,01 s.
+        from autoclicker.config import save_config
+        _write_sequence("Farm")
+        state = AutoClickerState()
+        state.config.click_move_delay = 0.22
+        ok, _ = export_bundle(state, "bundle.zip", (0, 0), (10, 10))
+        self.assertTrue(ok)
+        state.config.click_move_delay = 0.01
+        self.assertTrue(save_config(state.config))
+        with patch("autoclicker.config.save_config", return_value=False):
+            ok, message = import_bundle(state, "bundle.zip", import_sequences=False)
+        self.assertFalse(ok, message)
+        self.assertIn("Einstellungen", message)
+        self.assertEqual(0.01, state.config.click_move_delay,
+                         "die laufende Config hält einen Wert, der nicht in der Datei steht")
+        disk = json.loads(Path("config.json").read_text(encoding="utf-8"))
+        flat = {k: v for part in disk.values() if isinstance(part, dict) for k, v in part.items()}
+        flat.update({k: v for k, v in disk.items() if not isinstance(v, dict)})
+        self.assertEqual(0.01, flat["click_move_delay"])
+
+    def test_rollt_nur_importierte_ordner_zurueck_wenn_config_gesperrt_ist(self):
+        original = _write_sequence("farm")
+        template = original / "alt.png"
+        template.write_bytes(b"altes Bild")
+        unrelated = _write_sequence("anderer") / "sequence.json"
+        config = Path("config.json")
+        config.write_text("{}", encoding="utf-8")
+        manifest = dict(_manifest_data(), layout="sequence-folders")
+        with zipfile.ZipFile("bundle.zip", "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("sequences/a/sequence.json", json.dumps(_sequence_data("farm")))
+            zf.writestr("sequences/a/neu.png", b"neues Bild")
+            zf.writestr("config.json", '{"click_move_delay": 0.22}')
+        real_unlink = Path.unlink
+
+        def refuse_config_delete(path, *args, **kwargs):
+            if path.resolve() == config.resolve():
+                raise PermissionError("Config ist geöffnet")
+            return real_unlink(path, *args, **kwargs)
+
+        def refuse_config_save(_):
+            self.assertEqual((original / "neu.png").read_bytes(), b"neues Bild")
+            unrelated.write_text(json.dumps(_sequence_data("Parallel geändert")), encoding="utf-8")
+            return False
+
+        with patch.object(Path, "unlink", new=refuse_config_delete), \
+                patch("autoclicker.config.save_config", side_effect=refuse_config_save):
+            ok, message = import_bundle(AutoClickerState(), "bundle.zip", merge=False)
+
+        self.assertFalse(ok)
+        self.assertIn("Einstellungen", message)
+        self.assertEqual(config.read_text(encoding="utf-8"), "{}")
+        self.assertEqual(template.read_bytes(), b"altes Bild")
+        self.assertFalse((original / "neu.png").exists())
+        self.assertEqual(json.loads(unrelated.read_text(encoding="utf-8"))["name"], "Parallel geändert")
+
     def test_windows_archivpfade_werden_vor_dem_schreiben_abgelehnt(self):
         from autoclicker.import_export import _safe_bundle_path
         for name in ("sequences/farm/..\\..\\fremd.txt",
@@ -264,6 +322,29 @@ class ImportExportSecurityTest(unittest.TestCase):
         self.assertEqual(
             state.item_scans["Live"].capture_window_rect, (50, -10, 150, 90))
         self.assertEqual(counts["item_scans"], 1)
+
+    def test_kalibrierung_zaehlt_nur_was_geschrieben_ist(self):
+        # Projektanalyse 23.11.2026: nach einem Schreibfehler meldete die Bilanz
+        # „1 Punkt", frisch geladen stand er bei x = 10 statt 110.
+        from autoclicker.models import ClickPoint
+        state = AutoClickerState()
+        state.active_sequence = Sequence(name="Farm")
+        state.points = [ClickPoint(id=1, x=10, y=20)]
+        state.boss_scans["Boss"] = BossScanConfig(name="Boss", owner_sequence="Farm",
+                                                  scan_region=(0, 0, 10, 10))
+        transform = {"scale_x": 1.0, "scale_y": 1.0, "offset_x": 100, "offset_y": 0}
+        with patch("autoclicker.persistence.save_points", return_value=False),                 patch("autoclicker.import_export.save_boss_scan", return_value=False):
+            counts = calibrate_inventory(state, transform, with_scans=True,
+                                         with_sequences=False)
+        self.assertEqual(0, counts["points"], "ungeschriebene Punkte zählen mit")
+        self.assertEqual(0, counts["boss_scans"], "ein ungeschriebener Boss-Scan zählt mit")
+        self.assertEqual(["Punkte der geladenen Sequenz", "Boss-Scan 'Boss'"],
+                         counts["not_written"])
+        with patch("autoclicker.persistence.save_points", return_value=True),                 patch("autoclicker.import_export.save_boss_scan", return_value=True):
+            counts = calibrate_inventory(state, transform, with_scans=True,
+                                         with_sequences=False)
+        self.assertEqual((1, 1, []), (counts["points"], counts["boss_scans"],
+                                      counts["not_written"]))
 
     def test_ohne_slots_bleibt_auch_der_fenster_anker_stehen(self):
         # Die Laufzeit rechnet die Slots vom Anker auf die heutige Fensterlage um.
@@ -383,6 +464,117 @@ class ImportExportSecurityTest(unittest.TestCase):
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([110, 10, 120, 20],
                          data["loop_phases"][0]["steps"][0]["screenshot_region"])
+
+
+class ShareFolderTest(unittest.TestCase):
+    """Der Teilen-Ordner: Bündel für OneDrive & Co. — und was dabei nicht passieren darf."""
+
+    def setUp(self):
+        self._old_cwd = os.getcwd()
+        self._temp = tempfile.TemporaryDirectory()
+        os.chdir(self._temp.name)
+
+    def tearDown(self):
+        os.chdir(self._old_cwd)
+        self._temp.cleanup()
+
+    @staticmethod
+    def _state(folder=""):
+        state = AutoClickerState()
+        state.config.share_folder = folder
+        return state
+
+    def test_fehlgeschlagener_export_laesst_das_alte_buendel_stehen(self):
+        # Im Teilen-Ordner ist das alte Bündel die Fassung, die die anderen PCs
+        # gerade haben. Ein Export, der mittendrin scheitert, darf es weder
+        # abschneiden noch einen halben Rest danebenlegen.
+        _write_sequence("A")
+        target = Path("raid.zip")
+        ok, _ = export_bundle(self._state(), str(target), (0, 0), (10, 10))
+        self.assertTrue(ok)
+        before = target.read_bytes()
+
+        ok, message = export_bundle(self._state(), str(target), (0, 0), (10, 10),
+                                    sequences=["gibtsnicht"])
+
+        self.assertFalse(ok)
+        self.assertIn("gibtsnicht", message)
+        self.assertTrue(target.exists(), "das alte Bündel ist weg")
+        self.assertEqual(before, target.read_bytes())
+        self.assertFalse(Path("raid.zip.part").exists())
+
+    def test_fehlender_teilen_ordner_weicht_nicht_auf_exports_aus(self):
+        # Wer den Ordner eingestellt hat, erwartet das Bündel auf den anderen
+        # PCs. Still nach exports/ geschrieben käme es dort nie an.
+        from autoclicker.import_export import export_target
+        folder, problem = export_target(self._state("weg/onedrive").config)
+        self.assertIsNone(folder)
+        self.assertIn("weg", problem)
+        self.assertFalse(Path("exports").exists())
+
+    def test_ohne_teilen_ordner_bleibt_es_bei_exports(self):
+        from autoclicker.import_export import EXPORT_DIR, export_target
+        self.assertEqual((EXPORT_DIR, ""), export_target(self._state().config))
+        Path("teilen").mkdir()
+        self.assertEqual((Path("teilen"), ""), export_target(self._state("teilen").config))
+
+    def test_nur_die_gewaehlte_sequenz_kommt_ins_buendel(self):
+        _write_sequence("A")
+        _write_sequence("B")
+        ok, _ = export_bundle(self._state(), "b.zip", (0, 0), (10, 10), sequences=["B"])
+        self.assertTrue(ok)
+        with zipfile.ZipFile("b.zip") as zf:
+            folders = {name.split("/")[1] for name in zf.namelist()
+                       if name.startswith("sequences/")}
+            manifest = json.loads(zf.read("manifest.json"))
+        self.assertEqual({"B"}, folders)
+        self.assertEqual(["B"], manifest["contents"]["sequences"])
+        # Das Datum, das der Teilen-Reiter anzeigt — vorher schrieb es niemand.
+        self.assertTrue(manifest["created"])
+
+    def test_teilen_ordner_reist_nicht_mit(self):
+        # Der Pfad heisst auf jedem PC anders. Mitgereist zeigte er beim
+        # Empfänger ins Leere — und dessen Export liefe ins Nichts.
+        _write_sequence("A")
+        ok, _ = export_bundle(self._state("C:/Ich/OneDrive"), "a.zip", (0, 0), (10, 10))
+        self.assertTrue(ok)
+        with zipfile.ZipFile("a.zip") as zf:
+            self.assertNotIn("share_folder", json.loads(zf.read("config.json")))
+
+        with zipfile.ZipFile("fremd.zip", "w") as zf:
+            zf.writestr("manifest.json", json.dumps(
+                {**_manifest_data(), "layout": "sequence-folders",
+                 "contents": {"config": True}}))
+            zf.writestr("config.json", json.dumps({"share_folder": "D:/Fremd"}))
+        state = self._state("C:/Ich/OneDrive")
+        ok, _ = import_bundle(state, "fremd.zip", import_sequences=False)
+        self.assertTrue(ok)
+        self.assertEqual("C:/Ich/OneDrive", state.config.share_folder)
+
+    def test_buendelliste_kommt_aus_beiden_ordnern_ohne_sie_zu_oeffnen(self):
+        # OneDrive legt Dateien „bei Bedarf“ als Platzhalter ab — wer die Liste
+        # aus den Manifesten baute, holte jedes Bündel aus der Cloud. Ein
+        # kaputtes ZIP steht deshalb genauso da wie ein heiles.
+        from autoclicker.import_export import list_bundles
+        Path("teilen").mkdir()
+        Path("exports").mkdir()
+        Path("teilen/kaputt.zip").write_bytes(b"kein zip")
+        Path("exports/lokal.zip").write_bytes(b"auch keins")
+        Path("teilen/halb.zip.part").write_bytes(b"noch nicht fertig")
+        found = {e["name"]: e["shared"] for e in list_bundles(self._state("teilen").config)}
+        self.assertEqual({"kaputt.zip": True, "lokal.zip": False}, found)
+        # Zeigt der Teilen-Ordner auf exports/, steht jedes Bündel einmal da.
+        same = list_bundles(self._state("exports").config)
+        self.assertEqual(["lokal.zip"], [e["name"] for e in same])
+
+    def test_sicherung_vor_kalibrierung_bleibt_auf_diesem_pc(self):
+        from autoclicker.import_export import backup_before_calibration
+        _write_sequence("A")
+        Path("teilen").mkdir()
+        path = backup_before_calibration(self._state("teilen"))
+        self.assertIsNotNone(path)
+        self.assertEqual(Path("exports"), Path(path).parent)
+        self.assertEqual([], list(Path("teilen").iterdir()))
 
 
 if __name__ == "__main__":

@@ -21,17 +21,19 @@ from typing import NamedTuple
 
 try:
     from .config import (
-        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GOLD_ITEM_ID, GOLD_ITEM_PRICE,
-        MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
+        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GATHERING_GOLD_SHARE, GOLD_ITEM_ID,
+        GUARDIAN_LAMP_COAL_CHANCE, GUARDIAN_MALLET_PLANK_CHANCE,
+        GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, net_player_price, skill_cfg,
     )
 except ImportError:  # direkter Skriptstart
     from config import (  # type: ignore
-        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GOLD_ITEM_ID, GOLD_ITEM_PRICE,
-        MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
+        AUTO_COOK_CHANCE, AUTO_COOK_SELL_REST, GATHERING_GOLD_SHARE, GOLD_ITEM_ID,
+        GUARDIAN_LAMP_COAL_CHANCE, GUARDIAN_MALLET_PLANK_CHANCE,
+        GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, net_player_price, skill_cfg,
     )
 
 
@@ -74,14 +76,20 @@ def price_anomaly(item: dict | None) -> bool:
     Alle drei Werte sind BRUTTO (so kommen sie aus der API) - hier wird nichts
     versteuert, sonst verglichen man einen Nettopreis mit einem Bruttoschnitt und
     haette bei jedem Item dieselbe kuenstliche Abweichung.
+
+    **Eine fehlende Seite ist kein Preis.** Verglichen wird nur, was im Buch
+    steht: ohne Angebot lag `sell` bei 0, und 0 gegen den Schnitt ist immer eine
+    Abweichung von 100 % - jedes Item ohne Angebot (auch eins, dessen
+    Ausreisser `corrected_top` gerade entfernt hatte) hiess "Preis untypisch" und
+    fiel aus der sauberen Liste der Konsole.
     """
     if not item:
         return False
     avg = item.get("avg", 0)
     if avg <= 0:
         return False
-    return (abs(item["buy"] - avg) / avg > MAX_AVG_DEVIATION_RATIO
-            or abs(item["sell"] - avg) / avg > MAX_AVG_DEVIATION_RATIO)
+    return any(price > 0 and abs(price - avg) / avg > MAX_AVG_DEVIATION_RATIO
+               for price in (item.get("buy", 0), item.get("sell", 0)))
 
 
 def thin_top_bid(item: dict | None, units_per_hour: float) -> bool:
@@ -200,9 +208,28 @@ def export_market_values(market_map: dict, item_info_map: dict, path: str) -> in
     values = sale_values(market_map, item_info_map)
     if not values:
         return 0
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(values, f, ensure_ascii=False, indent=1, sort_keys=True)
+    # **Erst ganz schreiben, dann ersetzen.** Die Datei wurde direkt zum
+    # Überschreiben geöffnet: brach das Schreiben ab, lag ein JSON-Fragment da,
+    # der Autoclicker las eine leere Tabelle und sortierte wieder nach der
+    # getippten Priorität — die letzte gültige Fassung war weg. Die Temp-Datei
+    # liegt im selben Ordner, damit `os.replace` atomar bleibt (kein Wechsel
+    # des Laufwerks). Eine eigene Kopie von `atomic_write`: die Analyse
+    # importiert nichts aus dem Autoclicker.
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    partial = path + ".part"
+    try:
+        with open(partial, "w", encoding="utf-8") as f:
+            json.dump(values, f, ensure_ascii=False, indent=1, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(partial, path)
+    except BaseException:
+        try:
+            os.remove(partial)
+        except OSError:
+            pass
+        raise
     return len(values)
 
 
@@ -213,6 +240,18 @@ def export_market_values(market_map: dict, item_info_map: dict, path: str) -> in
 class IngredientPrice(NamedTuple):
     price: float
     known: bool
+
+
+def gathering_gold(skill: str, item_id, amount: float, item_info_map: dict | None) -> float:
+    """Gold-Beute fuer `amount` gesammelte Stueck von `item_id` (s. GATHERING_GOLD_SHARE).
+
+    Nur in Gathering-Skills, und am GRUNDWERT des Items, nicht am NPC-Preis: das
+    Spiel rechnet sie ohne die Verkaufsboni (coal_ore: 25 % von 11 g, nicht von 12,7 g).
+    """
+    if amount <= 0 or GATHERING_GOLD_SHARE <= 0 or not skill_cfg(skill).is_gathering:
+        return 0.0
+    base = (item_info_map or {}).get(item_id, {}).get("base_value", 0) or 0
+    return amount * base * GATHERING_GOLD_SHARE
 
 
 def ingredient_price(item_id, market_map: dict) -> IngredientPrice:
@@ -301,7 +340,7 @@ class Chain(NamedTuple):
     """Ergebnis einer rekursiven Kettenaufloesung."""
     time_ms: float
     costs: float
-    steps_list: list
+    steps_list: list        # Zutaten stehen vor ihrer Verarbeitung.
     liquidity: float
     self_sufficient: bool
     side_yield: float       # z.B. der rohe Fischrest beim Auto-Cook
@@ -311,11 +350,73 @@ class Chain(NamedTuple):
     # die Begruendung auch den Nebenertrag durchs Orderbuch verkaufen kann statt ihn
     # zum Papier-Wert stehen zu lassen.
     side_items: tuple = ()
+    # Gold-Beute aller Sammelschritte der Kette (s. `gathering_gold`). Eigenes Feld
+    # und nicht Teil von `side_yield`: die Begruendung ersetzt den Nebenertrag durch
+    # seinen Verkauf im Orderbuch, und Gold verkauft man nicht.
+    gathering_gold: float = 0.0
 
 
 def _empty(costs: float = 0.0, liquidity: float = 0.0, self_sufficient: bool = False,
           costs_known: bool = True, missing_ones: tuple = ()) -> Chain:
     return Chain(0.0, costs, [], liquidity, self_sufficient, 0.0, costs_known, missing_ones)
+
+
+def attach_plank_drops(recipes: list, chance: float = GUARDIAN_MALLET_PLANK_CHANCE) -> list:
+    """Guardian's mallet: Woodcutting-Rezepte bekommen ihre Planke als Bonus-Drop.
+
+    Welche Planke zu welchem Stamm gehoert, sagen die Planken-Rezepte selbst
+    (Carpentry, Name `*_plank`, genau eine Zutat ausser Gold). Gibt dieselbe Liste
+    zurueck; jedes Woodcutting-Rezept mit Planke traegt danach
+    ``bonus_drops = ((planke, Chance je Aktion),)``. Ohne Chance aendert sich nichts.
+    """
+    if chance <= 0:
+        return recipes
+    plank_of = {}
+    for r in recipes:
+        logs = [c["Item"] for c in r["costs"] if c.get("Item") != GOLD_ITEM_ID]
+        if r["skill"] == "Carpentry" and str(r["name"]).endswith("_plank") and len(logs) == 1:
+            plank_of[logs[0]] = r["item_id"]
+    for r in recipes:
+        if r["skill"] == "Woodcutting" and r["item_id"] in plank_of:
+            r["bonus_drops"] = ((plank_of[r["item_id"]], chance),)
+    return recipes
+
+
+COAL_RECIPE = "coal_ore"
+
+
+def attach_coal_drops(recipes: list, chance: float = GUARDIAN_LAMP_COAL_CHANCE) -> list:
+    """Guardian's lamp: Erze ueber Kohle bekommen Kohle als Bonus-Drop je Aktion.
+
+    "Higher quality ore" ist hier jedes Mining-Rezept `*_ore` mit hoeherem Level als
+    `coal_ore` - Kohle selbst und die Erze darunter nicht. Kommt zu einem
+    vorhandenen Bonus-Drop dazu, statt ihn zu ersetzen.
+    """
+    if chance <= 0:
+        return recipes
+    coal = next((r for r in recipes if r["skill"] == "Mining" and r["name"] == COAL_RECIPE), None)
+    if coal is None:
+        return recipes
+    for r in recipes:
+        if (r["skill"] == "Mining" and str(r["name"]).endswith("_ore") and r is not coal
+                and (r.get("level") or 0) > (coal.get("level") or 0)):
+            r["bonus_drops"] = tuple(r.get("bonus_drops") or ()) + ((coal["item_id"], chance),)
+    return recipes
+
+
+def bonus_drops(recipe: dict, actions_needed: float, market_map: dict,
+                 item_info_map: dict) -> tuple[float, tuple]:
+    """Was ein Rezept je Aktion zusaetzlich abwirft (`bonus_drops`), verkauft wie
+    jedes Nebenprodukt: ``(Erloes, ((Item, Stueck, NPC-Preis), ...))``. Die
+    Steuergrenze haengt an einer Stunde Drops, wie beim rohen Fisch."""
+    side_yield, side_items = 0.0, ()
+    for drop_id, chance in recipe.get("bonus_drops") or ():
+        amount = actions_needed * chance
+        per_hour = 3_600_000.0 / recipe["base_time_ms"] * chance
+        channel = effective_sell_price(drop_id, market_map, item_info_map, per_hour)
+        side_yield += channel.price * amount
+        side_items += ((drop_id, amount, channel.npc_price),)
+    return side_yield, side_items
 
 
 def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_cooked: dict,
@@ -373,11 +474,14 @@ def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_coo
     visited = visited | {item_id}
     actions_needed = qty_needed / recipe["item_amount"]
     time_ms = actions_needed * recipe["base_time_ms"]
-    steps_list = [(recipe["name"], recipe["skill"], qty_needed, time_ms)]
+    step = (recipe["name"], recipe["skill"], qty_needed, time_ms)
+    gold = gathering_gold(recipe["skill"], item_id, qty_needed, item_info_map)
+    # Guardian's mallet: die Planke, die beim Holzfaellen mit abfaellt.
+    side_yield, side_items = bonus_drops(recipe, actions_needed, market_map, item_info_map)
 
     return _subchains(recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited, depth, max_depth,
-                        time_ms, steps_list, 0.0, ())
+                        time_ms, step, side_yield, side_items, gold)
 
 
 def _bought(item_id, market_map: dict, item_info_map: dict, qty_needed: float) -> Chain:
@@ -414,8 +518,7 @@ def _fishing_with_auto_cook(item_id, fish_source_id, cooked_id, market_map, reci
 
     actions_needed = qty_needed / (per_action * share)
     time_ms = actions_needed * fish_recipe["base_time_ms"]
-    steps_list = [(fish_recipe["name"] + " (mit Auto-Cook)", fish_recipe["skill"],
-                 qty_needed, time_ms)]
+    step = (fish_recipe["name"] + " (mit Auto-Cook)", fish_recipe["skill"], qty_needed, time_ms)
 
     other_amount = actions_needed * per_action * (1.0 - share)
     side_yield, side_items = 0.0, ()
@@ -428,15 +531,19 @@ def _fishing_with_auto_cook(item_id, fish_source_id, cooked_id, market_map, reci
         channel = effective_sell_price(other_id, market_map, item_info_map, other_per_hour)
         side_yield = channel.price * other_amount
         side_items = ((other_id, other_amount, channel.npc_price),)
+    # Der ganze Fang zaehlt, zum Grundwert des rohen Fischs - auch die gekochte
+    # Haelfte (sea_serpent: 14.100 Gold/h = 113 Fische x 500 g x 25 %).
+    gold = gathering_gold(fish_recipe["skill"], fish_source_id,
+                          actions_needed * per_action, item_info_map)
 
     return _subchains(fish_recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited | {fish_source_id, cooked_id},
-                        depth, max_depth, time_ms, steps_list, side_yield, side_items)
+                        depth, max_depth, time_ms, step, side_yield, side_items, gold)
 
 
 def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cooked,
-                 item_info_map, visited, depth, max_depth, time_ms, steps_list,
-                 side_yield, side_items) -> Chain:
+                 item_info_map, visited, depth, max_depth, time_ms, step,
+                 side_yield, side_items, gold=0.0) -> Chain:
     """Die Zutaten einer Stufe aufloesen und alles zu einer Kette zusammenfuehren.
 
     Nebenprodukte werden je Item zusammengezaehlt: power_pizza fischt zander UND
@@ -446,6 +553,7 @@ def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cook
     self_sufficient = True
     costs_known = True
     missing_ones: list = []
+    steps_list: list = []
 
     for c in costs:
         qty = (c.get("Amount", 0) or 0.0) * actions_needed
@@ -454,6 +562,7 @@ def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cook
         time_ms += part.time_ms
         total += part.costs
         side_yield += part.side_yield
+        gold += part.gathering_gold
         max_ratio = max(max_ratio, part.liquidity)
         self_sufficient = self_sufficient and part.self_sufficient
         costs_known = costs_known and part.costs_known
@@ -462,9 +571,10 @@ def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cook
         for item, qty, npc in part.side_items:
             sides.setdefault(item, [0.0, npc])[0] += qty
 
+    steps_list.append(step)
     return Chain(time_ms, total, steps_list, max_ratio, self_sufficient, side_yield,
                  costs_known, tuple(dict.fromkeys(missing_ones)),
-                 tuple((item, qty, npc) for item, (qty, npc) in sides.items()))
+                 tuple((item, qty, npc) for item, (qty, npc) in sides.items()), gold)
 
 
 # ---------------------------------------------------------------

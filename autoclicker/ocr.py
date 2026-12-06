@@ -72,9 +72,57 @@ def _cuda_available() -> bool:
         return False
 
 
+# **Jede Engine hat ihre eigenen Sprachcodes.** EasyOCR will ISO 639-1 („en",
+# „de"), Tesseract die Namen seiner Sprachdaten („eng", „deu"). Die Config trägt
+# „en" bzw. „en,de" und wurde ungeprüft durchgereicht — an Tesseract ging damit
+# „en+de", eine Sprache, die keine Installation hat. Übersetzt wird bei der
+# Übergabe, in beide Richtungen; was keiner der beiden Tabellen bekannt ist,
+# geht unverändert durch (ein Code wie „chi_tra" ist schon der richtige).
+_TESSERACT_CODES = {
+    "en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita",
+    "pt": "por", "nl": "nld", "pl": "pol", "ru": "rus", "uk": "ukr",
+    "cs": "ces", "da": "dan", "fi": "fin", "no": "nor", "sv": "swe",
+    "tr": "tur", "ja": "jpn", "ko": "kor", "ch_sim": "chi_sim", "ch_tra": "chi_tra",
+}
+_EASYOCR_CODES = {v: k for k, v in _TESSERACT_CODES.items()}
+_reported_missing: set = set()
+
+
+def language_codes(backend: str, languages: Optional[list] = None) -> list[str]:
+    """Die Sprachcodes so, wie `backend` sie erwartet — Standard Englisch."""
+    wanted = [str(code).strip().lower() for code in (languages or []) if str(code).strip()]
+    if not wanted:
+        wanted = ["en"]
+    table = _TESSERACT_CODES if backend == "tesseract" else _EASYOCR_CODES
+    result = []
+    for code in wanted:
+        mapped = table.get(code, code)
+        if mapped not in result:
+            result.append(mapped)
+    return result
+
+
+def _report_missing_tesseract(codes: list[str]) -> None:
+    """Fehlende Tesseract-Sprachdaten einmal mit Namen melden.
+
+    Tesseract antwortet auf eine fehlende Sprache mit einem Fehler, der nach
+    allem aussieht ausser „Paket fehlt"; hier steht, welches.
+    """
+    try:
+        installed = set(_pytesseract_mod.get_languages(config=""))
+    except Exception:                                            # noqa: BLE001
+        return
+    missing = [c for c in codes if c not in installed and c not in _reported_missing]
+    if missing:
+        _reported_missing.update(missing)
+        logger.warning("Tesseract: Sprachdaten fehlen für %s — z.B. Paket "
+                       "'tesseract-ocr-%s' bzw. Datei '%s.traineddata' installieren.",
+                       ", ".join(missing), missing[0], missing[0])
+
+
 def _get_easyocr_reader(languages: list[str] = None):
     """EasyOCR-Reader je Sprachkombination cachen (Initialisierung ~2-5s)."""
-    langs = tuple(languages or ["en"])
+    langs = tuple(language_codes("easyocr", languages))
     reader = _easyocr_readers.get(langs)
     if reader is None:
         use_gpu = _cuda_available()
@@ -148,7 +196,9 @@ def _read_easyocr(img: 'Image.Image', languages: list[str] = None,
 def _read_tesseract(img: 'Image.Image', languages: list[str] = None,
                      min_confidence: float = 0.3) -> list[tuple[str, float]]:
     """Liest Text mit Tesseract."""
-    lang_str = "+".join(languages) if languages else "eng"
+    codes = language_codes("tesseract", languages)
+    _report_missing_tesseract(codes)
+    lang_str = "+".join(codes)
     data = _pytesseract_mod.image_to_data(
         img, lang=lang_str, output_type=_pytesseract_mod.Output.DICT)
 

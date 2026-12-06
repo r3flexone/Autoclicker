@@ -17,18 +17,25 @@ import json
 import os
 import threading
 import time
+from textwrap import wrap
+from uuid import uuid4
 from datetime import datetime, timezone
 
 import pandas as pd
 import requests
-from openpyxl.styles import Font, PatternFill
+from openpyxl.chart import BarChart, Reference
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 try:
+    from .activities import farm_activities
     from .config import (
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH,
+        DAY_TEST_HOURS, GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS,
+        SUMMARY_JSON_PATH,
+        SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
@@ -40,26 +47,33 @@ try:
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS,
         SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from .orderbook import (
-        NO_PATIENCE, bids_for_measurement, buy_levels_from_depth, corrected_top,
-        implausible_top, patience_analysis, price_position, sell_levels_from_depth,
-        walk_orderbook,
+        AVERAGE_KEYS, NO_PATIENCE, bids_for_measurement, buy_levels_from_depth,
+        corrected_top, day_share, day_verdict, gold_at_averages, implausible_top,
+        patience_analysis,
+        price_position, sell_levels_from_depth, walk_orderbook,
     )
     from .pricing import (
-        thin_top_bid, chain_reliability, effective_sell_price, is_player_shop_tradeable,
-        cost_per_action, export_market_values, price_anomaly, resolve_chain,
+        thin_top_bid, attach_coal_drops, attach_plank_drops, bonus_drops, chain_reliability,
+        effective_sell_price,
+        gathering_gold,
+        is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
+        resolve_chain,
         weighted_gold, wide_spread,
     )
-    from .recipes import build_all_recipes
+    from .recipes import apply_flax_saving, build_all_recipes
     from .extended_json import load as load_extended_json
     from . import history
 except ImportError:  # direkter Skriptstart bleibt unterstützt
+    from activities import farm_activities  # type: ignore
     from config import (  # type: ignore
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
-        GAME_URL, HISTORY_ENABLED, HISTORY_PATH,
+        DAY_TEST_HOURS, GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS,
+        SUMMARY_JSON_PATH,
+        SUMMARY_TOP_N,
         LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
@@ -71,19 +85,23 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS,
         SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
-        THIN_BID_HOURS, net_player_price,
+        THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from orderbook import (  # type: ignore
-        NO_PATIENCE, bids_for_measurement, buy_levels_from_depth, corrected_top,
-        implausible_top, patience_analysis, price_position, sell_levels_from_depth,
-        walk_orderbook,
+        AVERAGE_KEYS, NO_PATIENCE, bids_for_measurement, buy_levels_from_depth,
+        corrected_top, day_share, day_verdict, gold_at_averages, implausible_top,
+        patience_analysis,
+        price_position, sell_levels_from_depth, walk_orderbook,
     )
     from pricing import (  # type: ignore
-        thin_top_bid, chain_reliability, effective_sell_price, is_player_shop_tradeable,
-        cost_per_action, export_market_values, price_anomaly, resolve_chain,
+        thin_top_bid, attach_coal_drops, attach_plank_drops, bonus_drops, chain_reliability,
+        effective_sell_price,
+        gathering_gold,
+        is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
+        resolve_chain,
         weighted_gold, wide_spread,
     )
-    from recipes import build_all_recipes  # type: ignore
+    from recipes import apply_flax_saving, build_all_recipes  # type: ignore
     from extended_json import load as load_extended_json  # type: ignore
     import history  # type: ignore
 
@@ -185,6 +203,27 @@ def resolve_smelting_magic_exclusions(item_info_map: dict) -> frozenset:
     )
 
 
+def prepare_recipes(tasks: dict, item_info_map: dict, case: str = "best", *,
+                    without_equipment: bool = False, without_storage: bool = False,
+                    without_tools: bool = False) -> list:
+    """Rezepte mit allen Konto- und Ausrüstungsboni für Analyse und Einzelprüfung."""
+    recipes = build_all_recipes(
+        tasks, case, resolve_smelting_magic_exclusions(item_info_map),
+        without_equipment=without_equipment, without_storage=without_storage,
+        without_tools=without_tools)
+    if not without_tools:
+        attach_plank_drops(recipes)
+        attach_coal_drops(recipes)
+    return apply_flax_saving(recipes, item_info_map)
+
+
+def correct_recipe_prices(recipes: list, market_map: dict, item_info_map: dict) -> None:
+    """Identische Ausreißerkorrektur für Hauptanalyse und Einzelprüfung."""
+    item_ids = ({r["item_id"] for r in recipes}
+                | {c["Item"] for r in recipes for c in r["costs"]})
+    print_outlier_changes(drop_outlier_listings(market_map, item_ids), item_info_map)
+
+
 # ---------------------------------------------------------------
 # Markt-/Preis-Hilfsfunktionen
 # ---------------------------------------------------------------
@@ -268,13 +307,18 @@ def build_single_step_df(all_recipes: list, market_map: dict, item_info_map: dic
         in_chains = sell_price > 0
         exclusion_reason = channel.reason
 
-        gold_per_hour = items_per_hour * sell_price
+        # Potion of Trickery (s. GATHERING_GOLD_SHARE) - steht immer als Bonus da,
+        # zaehlt aber nur mit TRICKERY_GOLD_IN_GOLD_H ins Gold/h.
+        gathering_gold_h = gathering_gold(r["skill"], r["item_id"], items_per_hour, item_info_map)
+        drops_h, _ = bonus_drops(r, actions_per_hour, market_map, item_info_map)
+        gold_per_hour = items_per_hour * sell_price + drops_h + _counted(gathering_gold_h)
         xp_per_hour = actions_per_hour * r["xp"]
 
         # Ø-Preis-Variante: dailyAveragePrice statt Bid, fuer Sell-Order-Strategie statt
         # Sofortverkauf (realistischer bei breitem Spread, siehe SpreadWarning). Nur
         # relevant, wenn ueberhaupt am Player-Markt verkauft wird.
         revenue_per_hour_avg = (items_per_hour * net_player_price(m["avg"], items_per_hour)
+                                + drops_h + _counted(gathering_gold_h)
                                 if (not sold_to_npc and m["avg"] > 0) else None)
 
         picture = cost_per_action(r["costs"], market_map, actions_per_hour, item_info_map)
@@ -345,6 +389,7 @@ def build_single_step_df(all_recipes: list, market_map: dict, item_info_map: dic
             "Stück/h": items_per_hour,
             "Revenue/h": gold_per_hour,
             "Revenue/h (Ø-Preis)": revenue_per_hour_avg,
+            "Trank-Bonus/h": gathering_gold_h,
             "Cost/h": cost_per_hour,
             "SoldToNPC": sold_to_npc,
             "NPCPreis": channel.npc_price,
@@ -443,10 +488,16 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
         # `side_yield` steht pro Stueck Endprodukt, also mit derselben Rate wie alles
         # andere in dieser Zeile.
         side_yield_per_hour = actions_per_hour * chain.side_yield
+        # Trank-Bonus aller Sammelschritte (auch das Erz im Barren), steht neben dem
+        # Nebenertrag, weil er nicht durchs Orderbuch geht - und zaehlt nur mit
+        # TRICKERY_GOLD_IN_GOLD_H ins Gold/h.
+        gathering_gold_per_hour = actions_per_hour * chain.gathering_gold
+        counted_gold_per_hour = _counted(gathering_gold_per_hour)
         cost_per_hour = actions_per_hour * chain.costs
 
         if chain.costs_known:
-            profit_per_hour = revenue_per_hour + side_yield_per_hour - cost_per_hour
+            profit_per_hour = (revenue_per_hour + side_yield_per_hour + counted_gold_per_hour
+                               - cost_per_hour)
         else:
             profit_per_hour = None
             cost_per_hour = None
@@ -454,7 +505,8 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
         # Ø-Preis-Variante (siehe Kommentar in build_single_step_df)
         revenue_per_hour_avg = (actions_per_hour * net_player_price(m["avg"], actions_per_hour)
                                 if (not sold_to_npc and m["avg"] > 0) else None)
-        profit_per_hour_avg = (revenue_per_hour_avg + side_yield_per_hour - cost_per_hour
+        profit_per_hour_avg = (revenue_per_hour_avg + side_yield_per_hour
+                               + counted_gold_per_hour - cost_per_hour
                                if (revenue_per_hour_avg is not None and chain.costs_known)
                                else None)
 
@@ -463,6 +515,7 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
             max_liquidity_ratio = max(max_liquidity_ratio, actions_per_hour / m["buyVol"])
 
         skills_involved = sorted(set(s[1] for s in chain.steps_list))
+        activities = farm_activities(chain.steps_list)
         # Auto-Cook: die Kette FISCHT nur, der Kochschritt findet nie statt (s.
         # resolve_chain). Das Koch-Rezept als "letzten Schritt" abzurechnen kreidete
         # XP fuer eine Aktion an, die niemand ausfuehrt - bei cooked_tuna 72.000
@@ -475,12 +528,19 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
                 and AUTO_COOK_CHANCE > 0:
             final_recipe = recipe_by_output[auto_cook_source]
             final_xp_divisor = final_recipe["item_amount"] * AUTO_COOK_CHANCE
+        elif item_id in fish_to_cooked and 0 < AUTO_COOK_CHANCE < 1:
+            # Roher Fisch kommt aus demselben Zug, nur der Rest ist roh (s.
+            # `_fishing_with_auto_cook`): je rohem Stueck faellt mehr Fishing-XP an,
+            # als das Rezept je Fang ausweist. Die Zeile steht, wenn der gekochte
+            # Fisch keine eigene hat - und stand dort mit der Haelfte der XP/h.
+            final_xp_divisor = recipe["item_amount"] * (1.0 - AUTO_COOK_CHANCE)
 
         xp_per_unit_final_step = final_recipe["xp"] / final_xp_divisor
 
         chain_results.append({
             "Item": recipe["name"], "ItemID": item_id, "Level": final_recipe["level"],
             "FinalSkill": final_recipe["skill"],
+            "Farmaktivität": " → ".join(activities), "Farm-Schritte": len(activities),
             "ChainSkills": " -> ".join(skills_involved),
             "ChainDepth": len(chain.steps_list),
             "FullySelfSufficient": chain.self_sufficient,
@@ -494,6 +554,7 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
             "Revenue/h": revenue_per_hour,
             "Revenue/h (Ø-Preis)": revenue_per_hour_avg,
             "Nebenertrag/h": side_yield_per_hour,
+            "Trank-Bonus/h": gathering_gold_per_hour,
             "Nebenprodukte": ", ".join(
                 f"{item_info_map.get(item, {}).get('name', item)} {qty * actions_per_hour:,.1f}/h"
                 for item, qty, _ in chain.side_items),
@@ -557,6 +618,76 @@ def merge_worst_case_chain(df_chain_best: pd.DataFrame, df_chain_worst: pd.DataF
         merged["Gold/h (Eigenherstellung)"] - merged["Gold/h (Eigenherstellung)_Worst"]
     ).abs() > 1e-6
     return merged
+
+
+PLAIN_COLUMN = "Gold/h ohne Ausrüstung"
+NO_STORAGE_COLUMN = "Gold/h ohne Lager"
+STORAGE_COLUMN = "Lager-Bonus/h"
+NO_TOOLS_COLUMN = "Gold/h ohne Werkzeuge"
+TOOLS_COLUMN = "Werkzeug-Bonus/h"
+
+
+def merge_chain_variant(df_chain: pd.DataFrame, df_variant: pd.DataFrame,
+                        column: str = PLAIN_COLUMN) -> pd.DataFrame:
+    """Haengt Gold/h derselben Kette unter anderen Annahmen als Spalte `column` an.
+
+    Zwei Varianten gibt es: ohne Ausruestung, die Zeit spart (der Standard,
+    `normalize_recipe(without_equipment=True)`), und ohne Lager-Upgrades
+    (`without_storage=True`). Gerechnet wie das Papier-Gold/h und nicht durchs
+    Orderbuch gemessen - ein Vergleichswert, kein Rang.
+    """
+    if df_chain.empty:
+        return df_chain
+    other = (df_variant.set_index("ItemID")["Gold/h (Eigenherstellung)"]
+             if not df_variant.empty else pd.Series(dtype="float64"))
+    if column == PLAIN_COLUMN and TRICKERY_GOLD_IN_GOLD_H and not df_variant.empty:
+        # Der Standardbalken zeigt die Variante ohne Trank. Sie sammelt mit
+        # ihrer eigenen Geschwindigkeit und bekommt entsprechend weniger Trankgold.
+        other = other - df_variant.set_index("ItemID")["Trank-Bonus/h"]
+    return df_chain.assign(**{column: df_chain["ItemID"].map(other)})
+
+
+def add_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame, without_column: str,
+              bonus_column: str, variant_key: str) -> pd.DataFrame:
+    """Gold/h mit gegen ohne etwas, beides Papier - die Differenz als `bonus_column`."""
+    merged = merge_chain_variant(df_chain, df_without, without_column)
+    if merged.empty:
+        return merged
+    # Die Messung verkauft diese zweite Produktion ins selbe Buch. So werden bei
+    # einer anderen Produktionsrate auch Steuern, Preisstufen und Nebenertrag neu bewertet.
+    fields = ["Stück/h", "RawMaterialCost/h", "Nebenertrag/h", "Trank-Bonus/h", "_side_items"]
+    variants = (df_without.set_index("ItemID").filter(items=fields).to_dict("index")
+                if not df_without.empty else {})
+    return merged.assign(**{bonus_column: merged["Gold/h (Eigenherstellung)"] - merged[without_column],
+                            variant_key: [variants.get(i) for i in merged["ItemID"]]})
+
+
+def add_tools_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
+    """Was die Guardian-Werkzeuge einbringen: Mallet (Planken) und Lamp (Kohle) als
+    Drops, der Brewing spoon als gesparte Zutaten - dieselbe Rechnung wie beim
+    Lager-Bonus. Fest ausgeruestet, also im Rang.
+
+    Dazu `_tool_drops`: welche Nebenprodukte erst die Werkzeuge bringen (die
+    Planke, die Kohle). Sie werden zum jeweiligen Schnitt ihres Produkts bewertet."""
+    merged = add_bonus(df_chain, df_without, NO_TOOLS_COLUMN, TOOLS_COLUMN, "_without_tools")
+    if merged.empty or "_side_items" not in merged.columns:
+        return merged
+    plain = ({} if df_without.empty or "_side_items" not in df_without.columns
+             else df_without.set_index("ItemID")["_side_items"].to_dict())
+    def drops(item_id, side_items):
+        before = {int(i) for i, _, _ in plain.get(item_id) or ()}
+        return frozenset(int(i) for i, _, _ in side_items or () if int(i) not in before)
+
+    return merged.assign(
+        _tool_drops=[drops(i, s) for i, s in zip(merged["ItemID"], merged["_side_items"])])
+
+
+def add_storage_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.DataFrame:
+    """Was die gebauten Lager (Seed, Material) je Stunde einbringen: Gold/h mit
+    gegen ohne sie, beides Papier. Das Lager spart Material - in einer Kette, die
+    alles selbst farmt, heisst das weniger Sammelzeit je Stueck, beim Zukauf weniger
+    Einkauf. Anders als der Trank ist es kein Verbrauchsgut: es steckt im Rang."""
+    return add_bonus(df_chain, df_without, NO_STORAGE_COLUMN, STORAGE_COLUMN, "_without_storage")
 
 
 # Ein Orderbuch je Item und Lauf. Drei Stellen fragen denselben Endpoint (Begruendung,
@@ -772,7 +903,8 @@ def build_price_sensitivity_data(df_chain: pd.DataFrame) -> tuple[pd.DataFrame, 
         cost_per_item = (_num(row["RawMaterialCost/h"]) / units_h) if units_h > 0 else 0.0
         # Auto-Cook-Nebenertrag gehoert dazu: er faellt bei jedem Preispunkt gleich an
         # und verschoebe sonst die ganze Kurve nach unten.
-        side_per_unit = (_num(row.get("Nebenertrag/h")) / units_h) if units_h > 0 else 0.0
+        side_per_unit = ((_num(row.get("Nebenertrag/h")) + _counted(_num(row.get("Trank-Bonus/h"))))
+                         / units_h) if units_h > 0 else 0.0
         npc_price = row.get("NPCPreis", 0) or 0.0
         # Vergleichslinie: was dasselbe Zeitbudget beim NPC einbraechte (steuerfrei)
         npc_gold_h = (units_h * (npc_price + side_per_unit - cost_per_item)
@@ -880,6 +1012,7 @@ def build_price_sensitivity_chart(df_sens: pd.DataFrame, npc_items: list[str],
 
 RECOMMENDATION_COLUMNS = [
     "Rang", "Item", "Skills", "Gold/h realistisch", "Gold/h Quelle", "Gold/h gewichtet", "Gold/h",
+    "Trank-Bonus/h", "Lager-Bonus/h", "Werkzeug-Bonus/h", "Gold/h ohne Ausrüstung",
     "Verlässlichkeit",
     "Gold/h (ungünstigster Fall)",
     "Sek pro Stück", "Stück/h", "Gold pro Stück",
@@ -891,7 +1024,8 @@ RECOMMENDATION_COLUMNS = [
 def _reliability(r) -> tuple[float, str]:
     """`chain_reliability()` fuer eine Zeile des Ketten-Sheets."""
     return chain_reliability(r["ChainSkills"], bool(r.get("FullySelfSufficient", True)),
-                             _num(r.get("Revenue/h")) + _num(r.get("Nebenertrag/h")),
+                             _num(r.get("Revenue/h")) + _num(r.get("Nebenertrag/h"))
+                             + _counted(_num(r.get("Trank-Bonus/h"))),
                              _num(r.get("RawMaterialCost/h")))
 
 
@@ -941,7 +1075,7 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
         if r.get("PriceAnomaly"):
             warn.append("Preis untypisch")
         if not r.get("FullySelfSufficient"):
-            warn.append("Zutat muss gekauft werden")
+            warn.append(history.PURCHASE_WARNING)
 
         worst = r.get("Gold/h (Eigenherstellung)_Worst")
         rows.append({
@@ -950,6 +1084,18 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
             "Skills": r["ChainSkills"],
             "Gold/h gewichtet": round(weighted_gold(r["Gold/h (Eigenherstellung)"], factor)),
             "Gold/h": round(r["Gold/h (Eigenherstellung)"]),
+            # Was Potion of Trickery dazu brächte - zählt nur mit
+            # TRICKERY_GOLD_IN_GOLD_H schon im Gold/h.
+            "Trank-Bonus/h": round(_num(r.get("Trank-Bonus/h"))) or None,
+            # Was die Lager einbringen - steckt im Gold/h, steht zum Ablesen daneben.
+            "Lager-Bonus/h": (round(r[STORAGE_COLUMN])
+                              if pd.notna(r.get(STORAGE_COLUMN)) else None),
+            "Werkzeug-Bonus/h": (round(r[TOOLS_COLUMN])
+                                 if pd.notna(r.get(TOOLS_COLUMN)) else None),
+            # Der Standard ohne Zeit-Ausruestung (s. merge_chain_variant) - zum
+            # Vergleich, nicht fuer den Rang.
+            "Gold/h ohne Ausrüstung": (round(r["Gold/h ohne Ausrüstung"])
+                                      if pd.notna(r.get("Gold/h ohne Ausrüstung")) else None),
             "Verlässlichkeit": round(factor, 3),
             "Gold/h (ungünstigster Fall)": round(worst) if pd.notna(worst) else None,
             "Sek pro Stück": round(r["TimePerItem_sec"], 2),
@@ -969,41 +1115,17 @@ def build_recommendation_df(df_chain: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=RECOMMENDATION_COLUMNS)
 
 
-def print_recommendation(df_rec: pd.DataFrame, top_n: int = 15):
-    """Antwort auf die eigentliche Frage direkt in der Konsole - ohne Excel zu oeffnen."""
-    if df_rec.empty:
-        print("Keine farmbaren Items gefunden.")
+def print_recommendation(summary: pd.DataFrame):
+    """Dieselbe Netto-Rangfolge wie im Studio und im ersten Excel-Blatt."""
+    if summary.empty:
+        print("Keine selbst farmbaren Items mit bekanntem Ertrag gefunden.")
         return
-    clean = df_rec[df_rec["Alles selbst farmbar"] & (df_rec["Warnung"] == "")]
-    listing = clean if not clean.empty else df_rec
-
-    print(f"\n=== TOP {min(top_n, len(listing))}: BESTES GOLD PRO ZEIT ===")
-    if not clean.empty:
-        print("(komplett selbst farmbar, ohne Warnungen)")
-    print(f"{'#':>3}  {'Item':<26}{'Gold/h':>22}  {'Sek/Stk':>8}  {'an':<11}{'Erloes':>10}  Skills")
-    for _, r in listing.head(top_n).iterrows():
-        # Abgewertete Ketten mit beiden Zahlen zeigen, sonst wirkt die Reihenfolge falsch
-        if r.get("Gold/h Quelle") == SOURCE_ORDERBOOK:
-            # Gemessen schlaegt gerechnet: das ist die Zahl, nach der auch sortiert wird
-            gold = f"{int(r['Gold/h realistisch']):,} ({r['Gold/h']:,})"
-        elif r["Verlässlichkeit"] < 1:
-            gold = f"{r['Gold/h gewichtet']:,} ({r['Gold/h']:,})"
-        else:
-            gold = f"{r['Gold/h']:,}"
-        print(f"{r['Rang']:>3}  {str(r['Item']):<26}{gold:>22}  {r['Sek pro Stück']:>8.2f}  "
-              f"{r['Verkauf an']:<11}{r['Erlös pro Stück']:>10,.0f}  {r['Skills']}")
-
-    downgraded = listing.head(top_n)[listing.head(top_n)["Verlässlichkeit"] < 1]
-    if not downgraded.empty:
-        print("  (Klammerwert = ungewichtetes Gold/h; abgewertet wegen: "
-              + "; ".join(sorted(set(downgraded["Hinweis"]))) + ")")
-
-    npc = df_rec[df_rec["Verkauf an"] == "NPC-Vendor"]
-    print(f"\nVerkaufsweg: {len(df_rec) - len(npc)} Items an Spieler, {len(npc)} an den NPC-Vendor.")
-    if not npc.empty:
-        best = npc.iloc[0]
-        print(f"  Bester NPC-Kandidat: {best['Item']} mit {best['Gold/h']:,} Gold/h "
-              f"({best['Erlös pro Stück']:,.0f}g/Stueck).")
+    print("\n=== SELBST FARMEN: NETTO-GOLD PRO STUNDE ===")
+    print(f"{'#':>3}  {'Item':<26}{'Gold/h':>12}  {'Quelle':<12}Verkaufsweg")
+    for _, row in summary.iterrows():
+        name = row["Produkt"] if pd.notna(row["Produkt"]) else row["Item"]
+        print(f"{row['Platz']:>3}  {name:<26}{row['Gold/h aktuell']:>12,.0f}  "
+              f"{row['Gold/h Quelle']:<12}{row['Verkauf an']}")
 
 
 # ---------------------------------------------------------------
@@ -1091,17 +1213,38 @@ def _verdict(to_npc: bool, npc: float, top_price: float, hours_coverage: float,
     return "; ".join(parts) + "."
 
 
+BONUS_REASON_COLUMNS = [f"{part} {label}" for part in ("Werkzeuge", "Lager")
+                        for label in ("zum Ø 1 Tag", "zum Ø 7 Tage", "zum Ø 30 Tage",
+                                      "über 24 h")]
+
 REASON_COLUMNS = [
     "Rang", "Item", "Gold/h realistisch", "Gold/h (Papier)", "Verlässlichkeit",
-    "Verkauf an", "Stück/h",
+    "Verkauf an", "Vorteil", "Stück/h",
     "Bestes Gebot (brutto)", "Menge am besten Gebot", "Deckt Stunden",
     "Schnitt bei 1h Produktion (netto)", "Preisverlust",
     # Wer nicht sofort verkaufen muss: eigenes Angebot einstellen statt ins Gebot
     "Ansetzbarer Preis", "Erlös dabei (netto)", "Gold/h mit Geduld",
     "Aufschlag vs Sofort", "Wartezeit (h)", "Angebot im Buch",
     "Preis vs 30-Tage-Schnitt", "Markt-Trend",
+    # Was-waere-wenn: dieselbe Stunde zum gehandelten Schnitt verkauft (s.
+    # `gold_at_averages`). Nicht im Rang - zum Schnitt verkauft man nicht sofort.
+    "Ø 1 Tag", "Ø 7 Tage", "Ø 30 Tage",
+    "Gold/h zum Ø 1 Tag", "Gold/h zum Ø 7 Tage", "Gold/h zum Ø 30 Tage",
+    # 24-h-Test: eine Tagesproduktion durchs Buch.
+    "Gold/h über 24 h", "Ø Preis über 24 h", "Tiefster Preis über 24 h",
+    "Höchster Preis über 24 h", "24 h vom Tageshandel", "24 h machbar",
+    # Werkzeug- und Lager-Bonus zum selben Preis wie die Gold/h daneben (`_bonus_cells`).
+    TOOLS_COLUMN, STORAGE_COLUMN, *BONUS_REASON_COLUMNS,
     "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung",
 ]
+
+
+def _counted(gold: float) -> float:
+    """Der Trank-Bonus, soweit er ins Gold/h zaehlt (s. TRICKERY_GOLD_IN_GOLD_H).
+
+    Der Trank ist ein Verbrauchsgut: der Normalfall rechnet ohne, die Spalte
+    `Trank-Bonus/h` zeigt trotzdem, was er braechte."""
+    return gold if TRICKERY_GOLD_IN_GOLD_H else 0.0
 
 
 def _num(value) -> float:
@@ -1156,22 +1299,150 @@ def _book_revenue(levels: list, units: float, npc: float) -> float:
     entscheidet er selbst ueber die 100-Gold-Schwelle (deshalb Menge 1). Was nicht
     mehr ins Buch passt, geht an den NPC (steuerfrei) statt verloren.
     """
-    worth_it = [(price, amount) for price, amount in levels
-                if net_player_price(price, units) > npc]
-    gross, sold, _ = walk_orderbook(worth_it, units)
+    gross, sold, _ = _book_walk(levels, units, npc)
     return net_player_price(gross, 1.0) + (units - sold) * npc
 
 
-def _side_revenue(side_items) -> float | None:
-    """Der Nebenertrag einer Stunde durchs Buch - None, wenn ein Buch fehlt
-    (dann gibt es keine Messung, wie beim Hauptprodukt)."""
-    total = 0.0
-    for side_id, units, npc in side_items:
-        depth = fetch_orderbook_depth(int(side_id))
+def _book_walk(levels: list, units: float, npc: float) -> tuple[float, float, list]:
+    """Brutto-Erloes, verkaufte Menge und die bedienten Gebote - nur die ueber dem NPC."""
+    worth_it = [(price, amount) for price, amount in levels
+                if net_player_price(price, units) > npc]
+    gross, sold, last = walk_orderbook(worth_it, units)
+    served = [price for price, amount in worth_it if amount > 0 and price >= last] if sold else []
+    return gross, sold, served
+
+
+def _day_price(levels: list, units: float, npc: float) -> dict | None:
+    """Was eine Tagesproduktion je Stueck bringt: Mittel, tiefster und hoechster Preis.
+
+    Buch brutto, der Rest zum NPC - brutto wie Gebot und Schnitte, damit die Preise
+    nebeneinander vergleichbar sind. Die Spanne reicht vom besten bedienten Gebot bis
+    zum tiefsten; bleibt ein Rest fuer den NPC, ist dessen Preis das untere Ende.
+    """
+    if units <= 0:
+        return None
+    gross, sold, served = _book_walk(levels, units, npc)
+    # Ohne NPC-Preis findet der Rest keinen Kaeufer - das ist kein Preis von 0 g.
+    low = npc if (sold < units and npc > 0) or not served else min(served)
+    high = max(served) if served else npc
+    paid_units = units if npc > 0 else sold
+    if not paid_units:
+        return None
+    return {"avg": (gross + (units - sold) * npc) / paid_units, "low": low, "high": high}
+
+
+
+
+def _day_price_cells(price: dict | None) -> dict:
+    """Die Preis-Spalten des 24-h-Tests: Mittel und Spanne."""
+    names = {"avg": "Ø Preis über 24 h", "low": "Tiefster Preis über 24 h",
+             "high": "Höchster Preis über 24 h"}
+    return {name: round(price[key], 2) if price else None for key, name in names.items()}
+
+
+
+
+AVERAGE_LABELS = {"Avg1D": "1 Tag", "Avg7D": "7 Tage", "Avg30D": "30 Tage"}
+DAY_KEY = "24h"
+
+
+def _side_values(side_items, hours: float = DAY_TEST_HOURS) -> dict | None:
+    """Nettoerloes je Nebenprodukt und Preisbasis. Ein fehlendes Buch macht die
+    Messung unvollstaendig. Gleiche Item-IDs teilen sich ihren Gebotsvorrat."""
+    quantities = {}
+    for item, qty, npc in side_items:
+        units, _ = quantities.get(item, (0.0, npc))
+        quantities[item] = (units + qty, npc)
+    out = {}
+    for item, (units, npc) in quantities.items():
+        depth = fetch_orderbook_depth(int(item))
         if depth is None:
             return None
-        total += _book_revenue(buy_levels_from_depth(depth), units, npc)
-    return total
+        levels = buy_levels_from_depth(depth)
+        row = {"now": _book_revenue(levels, units, npc),
+               DAY_KEY: _book_revenue(levels, units * hours, npc) / hours}
+        for key in AVERAGE_KEYS:
+            price = float(depth.get(COMPREHENSIVE_AVG_FIELDS[key]) or 0)
+            row[key] = (units * max(net_player_price(price, units), npc) if price > 0
+                        else row["now"])
+        out[item] = row
+    return out
+
+
+def _side_at_averages(values: dict, drops, extra: float = 0.0) -> dict:
+    """Der Nebenertrag einer Stunde zu jedem Schnitt: die Drops der Werkzeuge zu
+    IHREM Schnitt (die Planke zum Planken-Schnitt), alles andere wie gemessen.
+
+    Nur die Drops: ein roher Rest (cooked_piranha: 1.943 Fische je Stunde, 321 am
+    Gebot) ganz zum Schnitt verkauft hiesse, das Buch zu vergessen, das ihn nicht
+    nimmt. Ein Drop ist ein
+    paar Prozent der Aktionen, wie das Hauptprodukt ein Was-waere-wenn."""
+    drops = drops or ()
+    return {key: sum(v[key] if item in drops else v["now"] for item, v in values.items())
+            + extra for key in AVERAGE_KEYS}
+
+
+def _measure_production(row: dict, item_id: int, depth, levels: list, npc: float,
+                        to_npc: bool, drops) -> dict | None:
+    """Verkauft die Produktion einer Kette. Identische Planken aus dem Schnitt
+    und dem Mallet gelangen als ein Posten ins Buch, auch beim Tagesverkauf."""
+    side_items = row.get("_side_items") or ()
+    units = _num(row.get("Stück/h")) + sum(q for i, q, _ in side_items if i == item_id)
+    sides = _side_values(s for s in side_items if s[0] != item_id)
+    if sides is None:
+        return None
+    # Manche Ketten liefern nur den bereits bewerteten Nebenertrag.
+    extra = _counted(_num(row.get("Trank-Bonus/h")))
+    if not side_items:
+        extra += _num(row.get("Nebenertrag/h"))
+    cost = _num(row.get("RawMaterialCost/h"))
+    side_now = sum(v["now"] for v in sides.values()) + extra
+    measured, skipped = bids_for_measurement(levels, units)
+    lot = max(1.0, units)
+    average = _book_revenue(measured, lot, npc) / lot
+    # Das Detailbuch ist juenger als die Preisuebersicht. Nur handelbare Items
+    # erhalten oben Gebote; eine bessere erreichbare Stufe schlaegt den NPC.
+    if depth is not None:
+        to_npc = npc > 0 and not any(net_player_price(p, lot) > npc for p, _ in measured)
+    best_bid = max((p for p, _ in measured), default=0.0)
+    if to_npc:
+        measured = []
+        average = npc
+    day_units = units * DAY_TEST_HOURS
+    day = _book_revenue(measured, day_units, npc) / DAY_TEST_HOURS
+    day += sum(v[DAY_KEY] for v in sides.values()) + extra - cost
+    averages = (gold_at_averages(depth, units, cost, _side_at_averages(sides, drops, extra))
+                if not to_npc else {key: (None, None) for key in AVERAGE_KEYS})
+    return {"units": units, "average": average, "side_now": side_now, "cost": cost,
+            "now": average * units + side_now - cost, DAY_KEY: day, "averages": averages,
+            "price": _day_price(measured, day_units, npc), "to_npc": to_npc,
+            "best_net_bid": net_player_price(best_bid, lot),
+            "share": None if to_npc else day_share(depth, day_units), "skipped": skipped}
+
+
+def _bonus_cells(full: dict, without: dict | None, part: str, column: str) -> dict:
+    """Gold/h mit dem Upgrade minus Gold/h derselben Stunde ohne das Upgrade.
+    Beide Produktionsmengen durchlaufen jeweils das gesamte gleiche Orderbuch."""
+    def difference(current, other):
+        return round(current - other) if current is not None and other is not None else None
+
+    cells = {column: difference(full["now"], without["now"]) if without else None,
+             f"{part} über 24 h": difference(full[DAY_KEY], without[DAY_KEY]) if without else None}
+    for key, label in AVERAGE_LABELS.items():
+        cells[f"{part} zum Ø {label}"] = (difference(full["averages"][key][1],
+                                                     without["averages"][key][1])
+                                         if without else None)
+    return cells
+
+
+def _average_cells(averages: dict) -> dict:
+    """Die Spalten "Ø …" und "Gold/h zum Ø …" einer Begruendungs-Zeile."""
+    cells = {}
+    for key, label in AVERAGE_LABELS.items():
+        price, gold = averages.get(key, (None, None))
+        cells[f"Ø {label}"] = round(price, 2) if price is not None else None
+        cells[f"Gold/h zum Ø {label}"] = round(gold) if gold is not None else None
+    return cells
 
 
 def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.DataFrame, list]:
@@ -1188,116 +1459,78 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
     if df_rec.empty:
         return pd.DataFrame(columns=REASON_COLUMNS), []
 
-    costs_per_h = df_chain.set_index("ItemID")["RawMaterialCost/h"].to_dict() if not df_chain.empty else {}
-    # Stück/h kommt ungerundet aus der Kette, wie die Kosten daneben. Hier stand
-    # die Spalte der Empfehlung, und die ist fuer die Anzeige gerundet: eine Kette
-    # mit 0,065 Stk/h wurde mit 0,1 verkauft (fast doppelter Ertrag, Platz 1), eine
-    # mit 0,034 mit 0,0 - sie verkaufte nichts und zahlte die vollen Zutaten.
-    units_per_h = df_chain.set_index("ItemID")["Stück/h"].to_dict() if not df_chain.empty else {}
-    id_of_item = df_chain.set_index("Item")["ItemID"].to_dict() if not df_chain.empty else {}
-    side_per_h = df_chain.set_index("ItemID")["Nebenertrag/h"].to_dict() if not df_chain.empty else {}
-    side_items_of = df_chain.set_index("ItemID")["_side_items"].to_dict() if not df_chain.empty else {}
+    chains = {row["Item"]: row for row in df_chain.to_dict("records")}
     books: list = []      # fuer die Historie - abgerufen wird ohnehin schon
 
     candidates_df = reason_candidates(df_rec)
     print(f"\nHole Kaufgebot-Stufen fuer {len(candidates_df)} von {len(df_rec)} Items "
           f"({ORDERBOOK_PARALLEL} Requests parallel), sortiere danach nach 'Gold/h realistisch'...")
-    candidate_ids = [id_of_item[n] for n in candidates_df["Item"] if n in id_of_item]
-    preload_orderbooks(candidate_ids + [side for item_id in candidate_ids
-                                        for side, _, _ in side_items_of.get(item_id) or ()],
+    candidates = [chains[n] for n in candidates_df["Item"] if n in chains]
+    preload_orderbooks([row["ItemID"] for row in candidates]
+                       + [i for row in candidates for i, _, _ in row.get("_side_items") or ()],
                        "Kaufgebot-Stufen")
 
     rows = []
     unreachable: list[str] = []     # Buch nicht abrufbar - keine Messung
     for _, r in candidates_df.iterrows():
-        item_id = id_of_item.get(r["Item"])
-        to_npc = r["Verkauf an"] == "NPC-Vendor"
+        chain = chains.get(r["Item"])
+        if chain is None:
+            continue
+        item_id = int(chain["ItemID"])
         npc = _num(r["NPC-Preis"])
-        units_h = _num(units_per_h.get(item_id))
-        material_h = _num(costs_per_h.get(item_id))
-        side_yield_h = _num(side_per_h.get(item_id))
-        # Bezugsgroesse ist der Preis, auf dem das ausgewiesene Gold/h beruht - sonst
-        # widersprechen sich "Preisverlust" und "Gold/h realistisch".
-        reference_value = _num(r["Erlös pro Stück"])
-        # Und BRUTTO daneben, fuer den Vergleich mit den API-Durchschnitten: die sind
-        # Bruttopreise. Mit dem Netto-Erloes gefuettert meldete `price_position()` bei
-        # jedem Item dieselben -1%, also einen Messfehler, der wie eine Marktlage
-        # aussieht.
-        #
-        # Es zaehlt nur ein SPIELER-Preis. Der NPC-Preis gehoert nicht auf diese
-        # Skala - er ist fest und hat mit dem 30-Tage-Schnitt des Player Shops nichts
-        # zu tun; ihn dort einzusetzen ergaebe eine Abweichung, die nichts misst.
-        reference_gross = _num(r.get("Spieler-Gebot (brutto)"))
-
-        depth = fetch_orderbook_depth(int(item_id)) if item_id is not None else None
-        # Ein Buch, das nicht abrufbar war, ist keine Messung - und schon gar keine,
-        # die "verkauft nichts" sagt. Gelesen wie ein leeres Buch, standen nach einem
-        # API-Limit 18 von 30 Items mit 0 Gold/h da. Ohne Messung bleibt der
-        # Papier-Wert stehen (sort_by_measurement). Der NPC braucht kein Buch.
-        # Der Nebenertrag geht durchs Buch wie das Hauptprodukt. Zum Papier-Wert stand
-        # cooked_piranha auf Platz 5: 92 % seines Ertrags war der rohe Rest, gerechnet
-        # zu 134 g - am Gebot lagen 321 Stueck, die Stunde liefert 1.943, darunter
-        # stehen 16 g. Durchs Buch sind es 68.971 statt 257.800 Gold/h.
-        side_measured = _side_revenue(side_items_of.get(item_id) or ())
-        if (depth is None and not to_npc) or side_measured is None:
+        bulk_npc = r["Verkauf an"] == "NPC-Vendor"
+        depth = fetch_orderbook_depth(item_id)
+        if depth is None and not bulk_npc:
             unreachable.append(str(r["Item"]))
             continue
-        if side_items_of.get(item_id):
-            side_yield_h = side_measured
-        levels = buy_levels_from_depth(depth) if depth else []
-        if depth is not None and item_id is not None:
-            books.append({"item": r["Item"], "item_id": int(item_id),
-                            "kauf": levels,
-                            "verkauf": sell_levels_from_depth(depth)})
+        tradeable = chain.get("SpielerVerkaufMoeglich", not bulk_npc)
+        levels = buy_levels_from_depth(depth) if tradeable else []
+        if depth is not None:
+            books.append({"item": r["Item"], "item_id": item_id, "kauf": levels,
+                          "verkauf": sell_levels_from_depth(depth)})
 
-        # Verkauft wird mindestens EIN ganzes Stueck. Eine Kette mit 0,03 Stueck je
-        # Stunde bietet nie 0,03 Stueck an: otherworldly_bar (30 h je Barren) verkaufte
-        # einen Bruchteil ins Top-Gebot, und die Begruendung sagte "eine Stunde
-        # Produktion bewegt den Preis kaum" und "1 h Produktion ist in unter 1 h weg".
-        # Gemessen wird am Stueck, umgerechnet auf die Stunde.
-        lot = max(units_h, 1.0) if units_h > 0 else 0.0
-        # Angezeigt wird das Buch, wie es ist; verkauft wird bei langsamen Ketten
-        # ohne das beste Gebot (s. bids_for_measurement).
-        measured, dropped_bid = bids_for_measurement(levels, units_h)
-        if levels:
-            top_price, top_amount = max(levels, key=lambda x: x[0])
-            if top_price > 0:
-                reference_gross = reference_gross or top_price
-            coverage = top_amount / units_h if units_h > 0 else 0.0
-        else:
-            top_price, top_amount, coverage = 0.0, 0.0, 0.0
-        if measured:
-            revenue = _book_revenue(measured, lot, npc) * (units_h / lot) if lot else 0.0
-            average = revenue / units_h if units_h > 0 else 0.0
-        else:
-            # Ein Buch ohne Gebot: alles geht an den NPC, wie oben der Rest, der
-            # nicht mehr ins Buch passt.
-            average = npc
-            revenue = average * units_h
-        loss = (1 - average / reference_value) if reference_value > 0 else 0.0
+        drops = chain.get("_tool_drops") or ()
+        full = _measure_production(chain, item_id, depth, levels, npc, bulk_npc, drops)
+        if full is None:
+            unreachable.append(str(r["Item"]))
+            continue
+        bonus = {}
+        for part, column, variant in (("Werkzeuge", TOOLS_COLUMN, "_without_tools"),
+                                      ("Lager", STORAGE_COLUMN, "_without_storage")):
+            other = chain.get(variant)
+            without = (_measure_production(other, item_id, depth, levels, npc, bulk_npc, drops)
+                       if isinstance(other, dict) else None)
+            bonus.update(_bonus_cells(full, without, part, column))
 
-        if to_npc:   # NPC hat unbegrenztes Volumen, das Buch ist dann egal
-            average, revenue, loss = npc, npc * units_h, 0.0
-
-        # Orderbuch und Bulk-Endpoint sind zwei Momentaufnahmen - weichen sie stark ab,
-        # ist das eher ein Zeitversatz als ein echter Preissturz.
-        deviation = ((abs(net_player_price(top_price, units_h) - reference_value) / reference_value)
-                      if (reference_value > 0 and top_price > 0) else 0.0)
-
-        # Aus derselben Antwort, ohne zusaetzlichen Request. BRUTTO gegen BRUTTO:
-        # der 30-Tage-Schnitt kennt keine Steuer.
+        to_npc, units_h, average = full["to_npc"], full["units"], full["average"]
+        now, averages = full["now"], full["averages"]
+        dropped_bid = full["skipped"]
+        top_price, top_amount = max(levels, default=(0.0, 0.0))
+        coverage = top_amount / units_h if units_h > 0 else 0.0
+        reference_value = _num(r["Erlös pro Stück"])
+        reference_gross = top_price
+        loss = 1 - average / reference_value if reference_value > 0 and not to_npc else 0.0
+        deviation = (abs(net_player_price(top_price, units_h) - reference_value) / reference_value
+                     if reference_value > 0 and top_price > 0 else 0.0)
         position, trend = price_position(reference_gross, depth)
-        costs_per_unit = (material_h / units_h) if units_h > 0 else 0.0
-        # Beim NPC gibt es nichts zu verhandeln — der zahlt immer denselben Preis.
-        patience = (patience_analysis(depth, top_price, units_h, costs_per_unit)
-                    if not to_npc else NO_PATIENCE)
+        patience = (patience_analysis(depth, top_price, units_h, full["cost"] / units_h,
+                                      full["side_now"] / units_h)
+                    if units_h > 0 and not to_npc else NO_PATIENCE)
+        alternative = full["best_net_bid"] if to_npc else npc
+        if alternative > 0:
+            advantage = f"{average / alternative - 1:+.0%}"
+        elif to_npc:
+            advantage = "kein nutzbares Spielergebot" if tradeable else "kein Spielerverkauf erlaubt"
+        else:
+            advantage = "kein NPC-Verkauf erlaubt"
 
         rows.append({
             "Rang": 0,   # wird nach der Neusortierung vergeben
             "Item": r["Item"],
             "Gold/h (Papier)": r["Gold/h"],
             "Verlässlichkeit": _num(r.get("Verlässlichkeit")) or 1.0,
-            "Verkauf an": r["Verkauf an"],
+            "Verkauf an": "NPC-Vendor" if to_npc else "Spieler",
+            "Vorteil": advantage,
             "Stück/h": _display_rate(units_h),
             "Bestes Gebot (brutto)": round(top_price, 2) if top_price else None,
             "Menge am besten Gebot": round(top_amount) if top_amount else None,
@@ -1315,7 +1548,13 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
                                 if patience["offers_in_book"] is not None else None),
             "Preis vs 30-Tage-Schnitt": f"{position:+.0%}" if position is not None else None,
             "Markt-Trend": trend or None,
-            "Gold/h realistisch": round(revenue + side_yield_h - material_h),
+            **_average_cells(averages),
+            "Gold/h über 24 h": round(full[DAY_KEY]),
+            **_day_price_cells(full["price"]),
+            **bonus,
+            "24 h vom Tageshandel": round(full["share"], 3) if full["share"] is not None else None,
+            "24 h machbar": day_verdict(full[DAY_KEY], now),
+            "Gold/h realistisch": round(now),
             "NPC-Preis": round(npc, 2) if npc else None,
             "NPC besser": bool(npc > average) if not to_npc else True,
             "Kaufgebote (Stufen)": _format_levels(levels) if levels else "keine",
@@ -1365,7 +1604,8 @@ SOURCE_ORDERBOOK = "Orderbuch"
 SOURCE_PAPER = "Papier"
 
 
-def sort_by_measurement(df_rec: pd.DataFrame, df_reason: pd.DataFrame) -> pd.DataFrame:
+def sort_by_measurement(df_rec: pd.DataFrame,
+                        df_reason: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Bringt die Empfehlung in die Reihenfolge der einen Zahl, die im Blatt steht.
 
     `Gold/h realistisch` ist bei jeder Zeile gefuellt: gemessen, wo das Orderbuch
@@ -1388,19 +1628,31 @@ def sort_by_measurement(df_rec: pd.DataFrame, df_reason: pd.DataFrame) -> pd.Dat
     `Gold/h realistisch`. Die Spalte `Gold/h realistisch` bleibt in beiden Faellen
     die Sofort-Zahl, die im Blatt steht - nur die Reihenfolge folgt der Basis.
 
-    `Rang` wird durchgezaehlt und in `df_reason` zurueckgeschrieben, damit
-    Empfehlung und Begruendung dieselbe Nummer meinen.
+    Rueckgabe: ``(Empfehlung, Begruendung)``. `Rang` wird durchgezaehlt und in
+    die Begruendung uebernommen, damit beide dieselbe Nummer meinen. Die
+    Begruendung kommt als neuer Frame zurueck, statt den uebergebenen zu
+    veraendern: hier stand ein `sort_values(..., inplace=True)`, das pandas 3.1
+    abkuendigt - und eine Funktion, die ein Argument heimlich umsortiert, sieht
+    man dem Aufruf nicht an.
     """
     if df_rec.empty:
-        return df_rec
+        return df_rec, df_reason
     out = df_rec.copy()
     if df_reason.empty:
         out["Gold/h realistisch"] = out["Gold/h"]
         out["Gold/h Quelle"] = SOURCE_PAPER
-        return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]]
+        return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]], df_reason
     measured_values = dict(zip(df_reason["Item"], df_reason["Gold/h realistisch"]))
     measurement = out["Item"].map(measured_values)
     out["Gold/h realistisch"] = measurement.fillna(out["Gold/h"])
+    # Verkauf, Preis und Bonus stammen fuer gemessene Zeilen aus derselben Momentaufnahme.
+    details = df_reason.set_index("Item")
+    for column, source in ((TOOLS_COLUMN, TOOLS_COLUMN), (STORAGE_COLUMN, STORAGE_COLUMN),
+                           ("Verkauf an", "Verkauf an"), ("Vorteil", "Vorteil"),
+                           ("Spieler-Gebot (brutto)", "Bestes Gebot (brutto)"),
+                           ("Erlös pro Stück", "Schnitt bei 1h Produktion (netto)")):
+        if source in details and column in out:
+            out[column] = out[column].where(measurement.isna(), out["Item"].map(details[source]))
     out["Gold/h Quelle"] = measurement.notna().map({True: SOURCE_ORDERBOOK, False: SOURCE_PAPER})
     ranking = out["Item"].map(dict(zip(df_reason["Item"], _ranking_values(df_reason))))
     factor = pd.to_numeric(out["Verlässlichkeit"], errors="coerce").fillna(1.0)
@@ -1411,10 +1663,10 @@ def sort_by_measurement(df_rec: pd.DataFrame, df_reason: pd.DataFrame) -> pd.Dat
         "_rank_value", ascending=False, kind="stable").drop(columns=["_rank_value"]).reset_index(drop=True)
     out["Rang"] = range(1, len(out) + 1)
     ranks = dict(zip(out["Item"], out["Rang"]))
-    df_reason["Rang"] = df_reason["Item"].map(ranks).fillna(df_reason["Rang"]).astype(int)
-    df_reason.sort_values("Rang", inplace=True)
-    df_reason.reset_index(drop=True, inplace=True)
-    return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]]
+    df_reason = (df_reason.assign(Rang=df_reason["Item"].map(ranks)
+                                  .fillna(df_reason["Rang"]).astype(int))
+                 .sort_values("Rang").reset_index(drop=True))
+    return out[[c for c in RECOMMENDATION_COLUMNS if c in out.columns]], df_reason
 
 
 def print_reason_highlights(df_reason: pd.DataFrame):
@@ -1427,7 +1679,7 @@ def print_reason_highlights(df_reason: pd.DataFrame):
               "Stunde Produktion ins Buch verkauft:")
         for _, r in pretty.head(8).iterrows():
             # Der Preisverlust gilt dem Hauptprodukt; steht er auf 0, kam der Abschlag
-            # vom Nebenertrag (s. _side_revenue) - "0% Preisverlust" daneben las sich
+            # vom Nebenertrag - "0% Preisverlust" daneben las sich
             # wie ein Widerspruch.
             why = (f"{r['Preisverlust']} Preisverlust" if r["Preisverlust"] != "0%"
                    else "der Nebenertrag gibt das Buch nicht her")
@@ -1461,11 +1713,422 @@ SKILL_LEVEL_COLUMNS = ["Skill", "Level", "Item", "Gold/h", "Gold/h_Worst", "Gold
                         "XP/h", "SoldToNPC", "NPCPreis", "ItemID"]
 
 
+# ---------------------------------------------------------------
+# Zusammenfassung und Verlauf: das Wichtigste je Lauf, ueber die Zeit
+# ---------------------------------------------------------------
+
+SUMMARY_COLUMNS = ["Datum", "Platz", "Item", "Gold/h aktuell", "Gold/h Quelle",
+                   "Standard ohne Ausrüstung", "Mit Ausrüstung",
+                   "Trank-Bonus/h", "Mit Trank", "Verkauf an", "Lager-Bonus/h",
+                   "Werkzeug-Bonus/h",
+                   # Jetzt gegen den gehandelten Schnitt: Preise und was eine Stunde
+                   # dazu braechte (aus der Begruendung, nur fuer gemessene Items).
+                   "Gebot", "Ø Tag", "Ø Woche", "Ø Monat", "vs Ø Monat", "Trend",
+                   "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat",
+                   "Gold/h 24 h", "Preis 24 h", "Preis 24 h tief", "Preis 24 h hoch",
+                   "24 h vom Tageshandel", "24 h machbar",
+                   # Werkzeuge und Lager zum Schnitt: sie folgen dem Preis wie das Gold/h.
+                   "Werkzeuge Ø Tag", "Werkzeuge Ø Woche", "Werkzeuge Ø Monat",
+                   "Werkzeuge 24 h", "Lager Ø Tag", "Lager Ø Woche", "Lager Ø Monat",
+                   "Lager 24 h", "Produkt", "Lauf-ID"]
+
+# Spalte der Zusammenfassung -> Spalte der Begruendung, aus der sie kommt.
+SUMMARY_FROM_REASON = {
+    "Ø Tag": "Ø 1 Tag", "Ø Woche": "Ø 7 Tage", "Ø Monat": "Ø 30 Tage",
+    "Trend": "Markt-Trend", "Gold/h Ø Tag": "Gold/h zum Ø 1 Tag",
+    "Gold/h Ø Woche": "Gold/h zum Ø 7 Tage", "Gold/h Ø Monat": "Gold/h zum Ø 30 Tage",
+    "Gold/h 24 h": "Gold/h über 24 h", "Preis 24 h": "Ø Preis über 24 h",
+    "Preis 24 h tief": "Tiefster Preis über 24 h", "Preis 24 h hoch": "Höchster Preis über 24 h",
+    "24 h vom Tageshandel": "24 h vom Tageshandel", "24 h machbar": "24 h machbar",
+    **{f"{part} {short}": f"{part} {long}" for part in ("Werkzeuge", "Lager")
+       for short, long in (("Ø Tag", "zum Ø 1 Tag"), ("Ø Woche", "zum Ø 7 Tage"),
+                           ("Ø Monat", "zum Ø 30 Tage"), ("24 h", "über 24 h"))},
+}
+
+
+def build_summary_df(df_rec: pd.DataFrame, when: datetime | None = None,
+                     top: int | None = SUMMARY_TOP_N,
+                     df_reason: pd.DataFrame | None = None, products: dict | None = None) -> pd.DataFrame:
+    """Die besten `top` selbst farmbaren Items dieses Laufs, bei None alle.
+
+    Gemessene Erträge führen die Liste an. Unter den Messungen und den
+    Schätzungen zählt jeweils das Netto-Gold einer Stunde mit den eingestellten
+    Boni. Die Vergleichsstufen zeigen dieselbe Ausrüstung ohne und mit Trank.
+
+    Aus der Begruendung (`df_reason`) kommen Gebot gegen Schnitt: die drei
+    gehandelten Schnitte, wie weit das Gebot unter dem Monatsschnitt liegt, der
+    Trend - und was eine Stunde zum jeweiligen Schnitt braechte. Ein Item ohne
+    Messung hat das nicht (leer, nicht 0).
+    """
+    if df_rec.empty or "Alles selbst farmbar" not in df_rec.columns:
+        return pd.DataFrame(columns=SUMMARY_COLUMNS)
+    own = df_rec.loc[df_rec["Alles selbst farmbar"].astype(bool)]
+    stamp = (when or datetime.now()).strftime("%Y-%m-%d %H:%M")
+    measured = ({z["Item"]: z for z in df_reason.to_dict("records")}
+                if df_reason is not None and not df_reason.empty else {})
+    # Die Empfehlung ist zusätzlich nach Verlässlichkeit gewichtet. Hier geht
+    # es um den unmittelbar erzielbaren Ertrag. Erst danach die Topliste kappen.
+    source = own.get("Gold/h Quelle", own["Item"].isin(measured).map(
+        {True: SOURCE_ORDERBOOK, False: SOURCE_PAPER}))
+    own = own.assign(_source=source, _measured=source.eq(SOURCE_ORDERBOOK)).sort_values(
+        ["_measured", "Gold/h realistisch"], ascending=False, kind="stable")
+    if top is not None:
+        own = own.head(top)
+    run_id = uuid4().hex
+    products = products or {}
+    rows = []
+    for n, (_, r) in enumerate(own.iterrows(), 1):
+        gold = _num(r.get("Gold/h realistisch"))
+        bonus = _num(r.get("Trank-Bonus/h"))
+        gear = gold - _counted(bonus)
+        row = {"Datum": stamp, "Lauf-ID": run_id, "Platz": n, "Item": r["Item"],
+               "Produkt": products.get(r["Item"]), "Gold/h Quelle": r["_source"],
+               "Gold/h aktuell": round(gold),
+               "Standard ohne Ausrüstung": _rounded(r.get(PLAIN_COLUMN)),
+               "Mit Ausrüstung": round(gear), "Trank-Bonus/h": round(bonus),
+               "Mit Trank": round(gear + bonus), "Verkauf an": r.get("Verkauf an"),
+               "Lager-Bonus/h": _rounded(r.get("Lager-Bonus/h")),
+               "Werkzeug-Bonus/h": _rounded(r.get("Werkzeug-Bonus/h"))}
+        row.update(_summary_averages(r, measured.get(r["Item"])))
+        rows.append(row)
+    return pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
+
+
+def _summary_averages(rec_row, reason_row) -> dict:
+    """Gebot, Schnitte, Abstand zum Monat, Trend und Gold/h zum Schnitt einer Zeile."""
+    bid = rec_row.get("Spieler-Gebot (brutto)")
+    out = {"Gebot": None if bid is None or pd.isna(bid) else bid}
+    if reason_row is None:
+        return out
+    for column, source in SUMMARY_FROM_REASON.items():
+        value = reason_row.get(source)
+        out[column] = None if value is None or (not isinstance(value, str) and pd.isna(value)) else value
+    # Auch der Balken beim anderen Preis bekommt den Trank im Studio als
+    # eigenes Stück. Die zugrunde liegende Messung kann ihn bereits enthalten.
+    counted = _counted(_num(rec_row.get("Trank-Bonus/h")))
+    for column in ("Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat", "Gold/h 24 h"):
+        if out[column] is not None:
+            out[column] -= counted
+    month = out.get("Ø Monat")
+    # Brutto gegen brutto, wie `price_position`: die Schnitte kennen keine Steuer.
+    out["vs Ø Monat"] = (round(out["Gebot"] / month - 1.0, 4)
+                         if out["Gebot"] and month else None)
+    return out
+
+
+def build_excel_rankings(all_farms: pd.DataFrame, df_chain: pd.DataFrame,
+                         df_rec: pd.DataFrame, df_reason: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Zwei vollständige Ranglisten mit denselben Kontoboni für beide Zeiträume."""
+    def by_item(frame, columns):
+        return frame.reindex(columns=["Item", *columns]).set_index("Item")
+
+    activities = by_item(df_chain, ["Farmaktivität", "Farm-Schritte"])
+    hour = all_farms.join(activities, on="Item")
+    warnings = by_item(df_rec, ["Warnung"])["Warnung"]
+    hour["Absatzwarnung"] = hour["Item"].map(warnings)
+    # Das Studio schichtet den Trank als eigenen Balken. Excel vergleicht den
+    # kompletten konfigurierten Ertrag beider Horizonte direkt aus der Messung.
+    daily_gold = by_item(df_reason, ["Gold/h über 24 h"])["Gold/h über 24 h"]
+    hour["Gold/h 24 h"] = hour["Item"].map(daily_gold)
+
+    day = hour.sort_values("Gold/h 24 h", ascending=False, kind="stable").reset_index(drop=True)
+    # Ohne Tagesmessung bleibt der Platz leer. Ein gemessener Nullertrag ist
+    # dagegen ein Ergebnis und erhält seinen regulären Platz.
+    day["Platz"] = pd.Series(range(1, len(day) + 1), dtype="Int64").where(day["Gold/h 24 h"].notna())
+    return hour, day
+
+
+def build_history_df(df_summary: pd.DataFrame, path: str = HISTORY_PATH,
+                     runs: int = SUMMARY_HISTORY_RUNS, top: int = SUMMARY_TOP_N) -> pd.DataFrame:
+    """Der Verlauf: dieser Lauf oben, darunter die gespeicherten aus der Historie.
+
+    Gelesen wird VOR dem Schreiben der Historie (die kommt ganz am Ende, s. main) -
+    der aktuelle Lauf steht also noch nicht in der Datenbank und kommt aus
+    `df_summary`, sonst stuende er doppelt da. Laeufe von vor diesen Spalten tragen
+    beim Standard und beim Trank nichts: damals nicht erfasst, nicht 0.
+    """
+    try:
+        conn = history.open_db(path)
+        try:
+            stored = history.summary_rows(conn, runs - 1, top)
+        finally:
+            conn.close()
+    except Exception as e:      # noqa: BLE001 - der Verlauf ist Beiwerk
+        print(f"⚠ Verlauf konnte nicht gelesen werden: {e}")
+        stored = []
+    past = pd.DataFrame(stored).rename(columns={v: k for k, v in SUMMARY_JSON_KEYS.items()})
+    past = past.reindex(columns=SUMMARY_COLUMNS)
+    if past.empty:
+        return df_summary
+    if df_summary.empty:
+        return past
+    return pd.concat([df_summary, past], ignore_index=True)
+
+
+# Spaltenname im Blatt -> Schluessel in `zusammenfassung.json`. Die Datei liest das
+# Sequenz-Studio (Reiter "Markt"); ihre Schluessel sind Code, die Blattspalten Anzeige.
+SUMMARY_JSON_KEYS = {
+    "Datum": "date", "Platz": "place", "Item": "item",
+    "Lauf-ID": "run_id", "Gold/h Quelle": "source", "Gold/h aktuell": "rank_gold", "Produkt": "product",
+    "Standard ohne Ausrüstung": "standard", "Mit Ausrüstung": "gear",
+    "Trank-Bonus/h": "potion", "Mit Trank": "with_potion", "Verkauf an": "sold_to",
+    "Lager-Bonus/h": "storage", "Werkzeug-Bonus/h": "tools",
+    "Gebot": "bid", "Ø Tag": "avg_day", "Ø Woche": "avg_week", "Ø Monat": "avg_month",
+    "vs Ø Monat": "vs_month", "Trend": "trend",
+    "Gold/h Ø Tag": "gold_day", "Gold/h Ø Woche": "gold_week", "Gold/h Ø Monat": "gold_month",
+    "Gold/h 24 h": "gold_24h", "Preis 24 h": "price_24h",
+    "Preis 24 h tief": "price_24h_low", "Preis 24 h hoch": "price_24h_high",
+    "24 h vom Tageshandel": "day_share", "24 h machbar": "day_verdict",
+    **{f"{part} {short}": f"{key}_{suffix}" for part, key in (("Werkzeuge", "tools"),
+                                                             ("Lager", "storage"))
+       for short, suffix in (("Ø Tag", "day"), ("Ø Woche", "week"), ("Ø Monat", "month"),
+                             ("24 h", "24h"))},
+}
+
+
+def _summary_records(frame: pd.DataFrame, products: dict | None = None) -> list:
+    """Dasselbe Zeilenformat für das Studio und für den gespeicherten Lauf."""
+    rows = []
+    for row in frame.to_dict("records"):
+        record = {key: _json_value(row.get(column)) for column, key in SUMMARY_JSON_KEYS.items()}
+        if not record["product"]:
+            record.pop("product")
+            if products and record["item"] in products:
+                record["product"] = products[record["item"]]
+        rows.append(record)
+    return rows
+
+
+def product_names(df_chain: pd.DataFrame, item_info_map: dict) -> dict:
+    """Rezeptname -> Name des Produkts, wo beide verschieden heissen.
+
+    Beim Holzfaellen heisst das Rezept nach dem Baum (`oak`, `magical`), verkauft
+    wird das Log (`oak_log`, `magical_log`). Die Analyse rechnet weiter mit dem
+    Rezeptnamen - an ihm haengt der Verlauf in der Historie -, das Studio zeigt
+    das Produkt (gewuenscht am 03.12.2026: "was ist magical?").
+    """
+    if df_chain.empty or "ItemID" not in df_chain.columns:
+        return {}
+    out = {}
+    for name, item_id in zip(df_chain["Item"], df_chain["ItemID"]):
+        product = (item_info_map.get(int(item_id)) or {}).get("name")
+        if product and product != name:
+            out[str(name)] = str(product)
+    return out
+
+
+def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
+                        path: str = SUMMARY_JSON_PATH, when: datetime | None = None,
+                        products: dict | None = None) -> int:
+    """Zusammenfassung und Verlauf als JSON - fuer den Reiter "Markt" im Studio.
+
+    Dieselben Zeilen wie die beiden Blaetter, also keine zweite Rechnung. Leer
+    bleibt leer (`null`), nicht 0: ein Lauf von vor dem Trank-Bonus kennt ihn
+    nicht. Geschrieben wird erst ganz, dann ersetzt (wie `export_market_values`):
+    das Studio liest die Datei, waehrend die Analyse laeuft, und ein halbes JSON
+    hiesse dort "keine Daten". Gibt die Zahl der Zeilen der Zusammenfassung zurueck.
+    """
+    payload = {"created": (when or datetime.now()).strftime("%Y-%m-%d %H:%M"),
+               "top": _summary_records(df_summary, products), "history": _summary_records(df_history, products)}
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    partial = path + ".part"
+    try:
+        with open(partial, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
+        os.replace(partial, path)
+    except BaseException:
+        try:
+            os.remove(partial)
+        except OSError:
+            pass
+        raise
+    return len(payload["top"])
+
+
+def _json_value(value):
+    """Ein Zellwert als JSON: leer wird `null`, numpy-Zahlen werden Python-Zahlen,
+    ganze Gold-Werte ganze Zahlen (eine Zahlenspalte mit Luecken ist float)."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return None
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _rounded(value):
+    """Gerundet, aber leer bleibt leer - eine 0 waere eine Behauptung."""
+    return None if value is None or pd.isna(value) else round(value)
+
+
+_FARM_COLUMNS = (
+    "Platz", "Farmaktivität", "Farm-Schritte", "Gold/h aktuell", "Gold/h 24 h",
+    "Verkauf an", "Gold/h Quelle", "24 h machbar", "Absatzwarnung",
+)
+_FARM_HEADERS = {"Gold/h aktuell": "Netto-Gold/h (1 h)", "Gold/h 24 h": "Ø Netto-Gold/h (24 h)",
+                 "Gold/h Quelle": "Preisquelle", "24 h machbar": "Absatz über 24 h"}
+_FARM_DETAILS = {
+    "Absatzwarnung": ["24 h vom Tageshandel", "Gebot", "Preis 24 h",
+                      "Preis 24 h tief", "Preis 24 h hoch", "Ø Tag", "Ø Woche", "Ø Monat",
+                      "vs Ø Monat", "Trend", "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat"],
+    "Mit Trank": ["Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h",
+                  "Werkzeug-Bonus/h", "Lager-Bonus/h",
+                  *(c for c in SUMMARY_COLUMNS if c.startswith(("Werkzeuge ", "Lager ")))],
+    "Produkt": ["Item", "Datum", "Lauf-ID"],
+}
+
+
+def _write_overview(writer, df_summary, df_history, *, df_rank_hour=None, df_rank_day=None):
+    hour = df_rank_hour if df_rank_hour is not None else df_summary
+    if hour is not None:
+        _write_farm_sheet(writer, hour, "Zusammenfassung", "1 Stunde",
+                          "Farmen 24 h" if df_rank_day is not None else None)
+    if df_rank_day is not None:
+        _write_farm_sheet(writer, df_rank_day, "Farmen 24 h", "24 Stunden",
+                          "Zusammenfassung" if hour is not None else None)
+    if df_history is not None and not df_history.empty:
+        df_history.to_excel(writer, sheet_name="Verlauf", index=False)
+        ws = writer.sheets["Verlauf"]
+        _format_overview(ws, df_history)
+        ws.auto_filter.ref = ws.dimensions
+
+
+def _write_farm_sheet(writer, frame, sheet_name, horizon, other_sheet):
+    """Beide Horizonte zeigen dieselben Spalten, jeder mit seinem eigenen Platz."""
+    order = list(_FARM_COLUMNS)
+    for label, details in _FARM_DETAILS.items():
+        if label not in order:
+            order.append(label)
+        order.extend(details)
+    table = frame.reindex(columns=order)
+    table["Produkt"] = table["Produkt"].fillna(table["Item"])
+    table["Farmaktivität"] = table["Farmaktivität"].fillna(table["Produkt"])
+    table.to_excel(writer, sheet_name=sheet_name, startrow=1, index=False)
+    ws = writer.sheets[sheet_name]
+    _farm_title(ws, horizon, other_sheet, table["Datum"].iloc[0] if not table.empty else None)
+    _format_farm_sheet(ws, table, "Gold/h aktuell" if sheet_name == "Zusammenfassung" else "Gold/h 24 h")
+    if table.empty:
+        ws["B3"] = "Keine auswertbaren Farmaktivitäten für diesen Zeitraum."
+    elif sheet_name == "Zusammenfassung":
+        _add_overview_chart(ws, table)
+
+
+def _farm_title(ws, horizon, other_sheet, stamp):
+    ws.merge_cells("A1:B1")
+    ws["A1"] = f"Farmen für {horizon}"
+    ws["A1"].font = Font(bold=True, size=14, color="243848")
+    if other_sheet:
+        ws.merge_cells("C1:E1")
+        link = ws["C1"]
+        link.value = "Zur 24-Stunden-Rangliste" if other_sheet == "Farmen 24 h" else "Zur Stundenrangliste"
+        link.hyperlink = Hyperlink(ref="C1", location=f"'{other_sheet}'!A1", display=link.value)
+        link.style = "Hyperlink"
+    ws.merge_cells("F1:H1")
+    if pd.notna(stamp):
+        ws["F1"] = f"Marktstand {stamp}"
+    ws.row_dimensions[1].height = 25
+
+
+def _format_farm_sheet(ws, table, rank_column):
+    positions = {name: index for index, name in enumerate(table.columns, 1)}
+    widths = {"Platz": 8, "Farmaktivität": 48, "Farm-Schritte": 15, "Gold/h aktuell": 17,
+              "Gold/h 24 h": 19, "Verkauf an": 15, "Gold/h Quelle": 14, "24 h machbar": 16,
+              "Absatzwarnung": 25,
+              "Produkt": 25, "Datum": 23, "Item": 25, "Lauf-ID": 36}
+    ranked = positions[rank_column]
+    plain = PatternFill(fill_type="solid", fgColor="DFE8EA")
+    ws.freeze_panes = "C3"
+    ws.sheet_view.showGridLines = False
+    ws.auto_filter.ref = f"A2:{get_column_letter(len(table.columns))}{2 + len(table)}"
+    ws.sheet_properties.outlinePr.summaryRight = False
+    ws.sheet_format.outlineLevelCol = 1
+    # Excel benötigt bei 100 % Zoom rund 30 pt für zwei Zeilen mit Filterpfeil.
+    ws.row_dimensions[2].height = 32
+    for name, col in positions.items():
+        ws.column_dimensions[get_column_letter(col)].width = widths.get(name, max(13, len(name) + 5))
+        cell = ws.cell(2, col)
+        cell.value = _FARM_HEADERS.get(name, name)
+        cell.font = HIGHLIGHT_HEADER_FONT
+        cell.fill = HIGHLIGHT_HEADER_FILL if col == ranked else plain
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    for label, details in _FARM_DETAILS.items():
+        ws.column_dimensions[get_column_letter(positions[label])].collapsed = True
+        for name in details:
+            dimension = ws.column_dimensions[get_column_letter(positions[name])]
+            dimension.outlineLevel = 1
+            dimension.hidden = True
+    amounts = [name for name in table if "Gold/h" in name and name != "Gold/h Quelle"]
+    amounts += _FARM_DETAILS["Mit Trank"] + ["Mit Trank"]
+    wrapped = ("Farmaktivität", "Absatzwarnung")
+    for row in range(3, 3 + len(table)):
+        lines = 1
+        for name in wrapped:
+            cell = ws.cell(row, positions[name])
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            lines = max(lines, len(wrap(str(cell.value or ""), width=widths[name] - 5)))
+        ws.row_dimensions[row].height = min(409, 16 * lines)
+        for name in amounts:
+            ws.cell(row, positions[name]).number_format = "#,##0"
+        for name in ("vs Ø Monat", "24 h vom Tageshandel"):
+            ws.cell(row, positions[name]).number_format = "0.0%"
+        gold = ws.cell(row, ranked)
+        if ws.cell(row, positions["Gold/h Quelle"]).value == SOURCE_PAPER:
+            gold.font = PAPER_FONT
+        elif gold.value not in (None, ""):
+            gold.fill = HIGHLIGHT_FILL
+
+
+def _format_overview(ws, frame: pd.DataFrame):
+    number_columns = ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Trank-Bonus/h", "Mit Trank",
+                      "Lager-Bonus/h", "Werkzeug-Bonus/h", "Gold/h 24 h",
+                      "Gold/h Ø Tag", "Gold/h Ø Woche", "Gold/h Ø Monat",
+                      *(c for c in SUMMARY_COLUMNS if c.startswith(("Werkzeuge ", "Lager "))))
+    ws.freeze_panes = "A2"
+    for idx, column in enumerate(frame.columns, 1):
+        letter = get_column_letter(idx)
+        ws[f"{letter}1"].font = HIGHLIGHT_HEADER_FONT
+        ws.column_dimensions[letter].width = 22 if column == "Item" else max(10, len(str(column)) + 2)
+        if column == "Lauf-ID":
+            ws.column_dimensions[letter].hidden = True
+        if column in number_columns:
+            for row in range(2, ws.max_row + 1):
+                ws[f"{letter}{row}"].number_format = "#,##0"
+
+
+def _add_overview_chart(ws, frame: pd.DataFrame):
+    """Die Boni der Stunden-Topliste direkt unter der filterbaren Tabelle."""
+    columns = list(frame.columns)
+    chart = BarChart()
+    chart.type = "bar"
+    count = min(SUMMARY_TOP_N, len(frame))
+    chart.title = f"Top {count} der Stundenrangliste · Gold/h mit Ausrüstung und Trank"
+    chart.height, chart.width = 14, 24
+    # Die drei Datenreihen liegen teils in eingeklappten Detailspalten.
+    chart.visible_cells_only = False
+    for column in ("Standard ohne Ausrüstung", "Mit Ausrüstung", "Mit Trank"):
+        col = columns.index(column) + 1
+        chart.add_data(Reference(ws, min_col=col, min_row=2, max_row=count + 2),
+                       titles_from_data=True)
+    item_col = columns.index("Produkt") + 1
+    chart.set_categories(Reference(ws, min_col=item_col, min_row=3, max_row=count + 2))
+    chart.x_axis.scaling.orientation = "maxMin"
+    ws.add_chart(chart, f"A{len(frame) + 5}")
+
+
 def export_excel(df: pd.DataFrame, df_chain: pd.DataFrame, path: str,
                  df_sensitivity: pd.DataFrame | None = None,
                  df_recommendation: pd.DataFrame | None = None,
-                 df_reason: pd.DataFrame | None = None):
+                 df_reason: pd.DataFrame | None = None,
+                 df_summary: pd.DataFrame | None = None,
+                 df_history: pd.DataFrame | None = None, *,
+                 df_rank_hour: pd.DataFrame | None = None,
+                 df_rank_day: pd.DataFrame | None = None):
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        # Ganz vorn das Wichtigste dieses Laufs und sein Verlauf ueber die Zeit.
+        _write_overview(writer, df_summary, df_history,
+                        df_rank_hour=df_rank_hour, df_rank_day=df_rank_day)
         # Empfehlung zuerst: beantwortet die Frage "was farmen, an wen verkaufen?"
         if df_recommendation is not None and not df_recommendation.empty:
             df_recommendation.to_excel(writer, sheet_name="Empfehlung", index=False)
@@ -1545,32 +2208,32 @@ def export_excel(df: pd.DataFrame, df_chain: pd.DataFrame, path: str,
 # Historie
 # ---------------------------------------------------------------
 
-def history_rows(df_chain: pd.DataFrame, df_reason: pd.DataFrame) -> list:
+def history_rows(df_chain: pd.DataFrame, df_reason: pd.DataFrame, df_rec: pd.DataFrame) -> list:
     """Eine Zeile je Endprodukt fuer die Historie - aus dem, was ohnehin dasteht.
 
     Bezugspunkt ist die Kette und nicht Rohdaten: sie ist die Sicht, nach der man
     handelt (Zutaten selbst farmen), und sie hat genau eine Zeile je Item. Die
-    gemessene Zahl und der Rang kommen aus der Begruendung, soweit sie dort steht -
-    fuer alles Weitere bleibt das Feld leer, statt eine Zahl zu behaupten, die
-    niemand durchs Orderbuch gerechnet hat.
+    gemessene Zahl kommt aus der Begründung, der Rang aus der fertigen Empfehlung.
+    Ein geschätztes Item kann einen Rang haben, seine Messung bleibt leer.
     """
     if df_chain.empty:
         return []
-    measured, ranks = {}, {}
+    measured = {}
+    recommendations = {row["Item"]: row for row in df_rec.to_dict("records")}
     if not df_reason.empty:
         measured = dict(zip(df_reason["Item"], df_reason["Gold/h realistisch"]))
-        ranks = dict(zip(df_reason["Item"], df_reason["Rang"]))
 
     lines = []
     for _, r in df_chain.iterrows():
         name = str(r["Item"])
+        rec = recommendations.get(name, {})
         warnings_list = [text for flag, text in (
             (r.get("LiquidityWarning"), "Liquiditaet"),
             (r.get("SpielerMarktDuenn"), "Top-Gebot duenn"),
             (r.get("PriceAnomaly"), "Preisanomalie"),
             (r.get("SpreadWarning"), "Spread"),
             (not r.get("KostenVollstaendig", True), "Zutatenpreis unbekannt"),
-            (not r.get("FullySelfSufficient"), "Zutat muss gekauft werden"),
+            (not r.get("FullySelfSufficient"), history.PURCHASE_WARNING),
         ) if bool(flag)]
         lines.append({
             "item": name,
@@ -1585,27 +2248,32 @@ def history_rows(df_chain: pd.DataFrame, df_reason: pd.DataFrame) -> list:
             "kosten_h": r.get("RawMaterialCost/h"),
             "gold_h": r.get("Gold/h (Eigenherstellung)"),
             "gold_h_real": measured.get(name),
-            "verkaufsweg": "NPC-Vendor" if bool(r.get("SoldToNPC")) else "Spieler",
-            "rang": ranks.get(name),
+            "verkaufsweg": rec.get("Verkauf an", "NPC-Vendor" if r.get("SoldToNPC") else "Spieler"),
+            "rang": rec.get("Rang"),
             "warnungen": ", ".join(warnings_list),
+            "trank_h": r.get("Trank-Bonus/h"),
+            "gold_h_standard": r.get(PLAIN_COLUMN),
+            "lager_h": rec.get(STORAGE_COLUMN, r.get(STORAGE_COLUMN)),
+            "werkzeug_h": rec.get(TOOLS_COLUMN, r.get(TOOLS_COLUMN)),
         })
     return lines
 
 
 def write_history(df_chain: pd.DataFrame, df_reason: pd.DataFrame, books: list,
-                      path: str = HISTORY_PATH) -> str:
+                  df_rec: pd.DataFrame, df_summary: pd.DataFrame,
+                  path: str = HISTORY_PATH, when: datetime | None = None) -> str:
     """Den fertigen Lauf in die SQLite-Historie schreiben und alte Bestaende aufraeumen.
 
     Laeuft ganz am Ende, NACH dem Excel-Export: was hier landet, ist damit ein Lauf,
     der auch ein Ergebnis produziert hat. Ein Fehlschlag kostet nur die Historie -
     die Excel-Datei ist das eigentliche Ergebnis und steht bereits.
     """
-    lines = history_rows(df_chain, df_reason)
+    lines = history_rows(df_chain, df_reason, df_rec)
     if not lines:
         return ""
     conn = history.open_db(path)
     try:
-        with history.run_ctx(conn) as run_id:
+        with history.run_ctx(conn, timestamp=when, summary=_summary_records(df_summary)) as run_id:
             history.write_items(conn, run_id, lines)
             history.write_orderbook(conn, run_id, books)
         tidied = history.tidy_up(conn)
@@ -1777,13 +2445,13 @@ def print_summary(df: pd.DataFrame, df_chain: pd.DataFrame):
         print(f"ℹ {len(spread_warnings)} Items mit SpreadWarning (Ask >{int(MAX_SPREAD_RATIO * 100)}% ueber Bid - tiefer Markt, ggf. per Sell-Order statt Sofortverkauf handeln).")
 
 
-def main():
+def main() -> int:
     # Ein unbekannter Wert fiel frueher still auf den Sofortverkauf zurueck - so lief
     # "geduld" nach der Englisch-Umbenennung ins Leere, ohne dass es jemand merkte.
     if RANKING_BASIS not in RANKING_BASES:
         print(f"⚠ Abbruch: RANKING_BASIS = {RANKING_BASIS!r} in config.py - erlaubt sind "
               + ", ".join(repr(b) for b in RANKING_BASES))
-        return
+        return 1
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     previous_run_stats = load_last_run_stats()
 
@@ -1792,28 +2460,23 @@ def main():
         game = load_game_data()
     except RuntimeError as exc:
         print(f"⚠ Abbruch: {exc}")
-        return
+        return 1
 
     item_info_map = build_item_info_map(game)
     tasks = game.get("Tasks", {})
     if not tasks:
         print("⚠ Abbruch: Game-Data enthaelt keinen 'Tasks'-Block - Endpunkt/Schema pruefen.")
-        return
+        return 1
 
     # Best-/Worst-Case parallel aufbauen (Smelting-Magic-Reichweite, s. README,
     # "Offene Punkte")
-    smelting_exclusions = resolve_smelting_magic_exclusions(item_info_map)
-    all_recipes_best = build_all_recipes(tasks, case="best", excluded_cost_items=smelting_exclusions)
-    all_recipes_worst = build_all_recipes(tasks, case="worst", excluded_cost_items=smelting_exclusions)
+    all_recipes_best = prepare_recipes(tasks, item_info_map)
+    all_recipes_worst = prepare_recipes(tasks, item_info_map, case="worst")
+    all_recipes_plain = prepare_recipes(tasks, item_info_map, without_equipment=True)
+    all_recipes_no_storage = prepare_recipes(tasks, item_info_map, without_storage=True)
+    all_recipes_no_tools = prepare_recipes(tasks, item_info_map, without_tools=True)
     check_action_time_plausibility(all_recipes_best)
-
-    # Vor jeder Rechnung: ein einzelner Eintrag weit weg vom gehandelten Schnitt
-    # truege sonst als Bestpreis eine ganze Stunde Produktion. Ein Orderbuch fuer
-    # den Ersatz holen nur die Items, mit denen gerechnet wird.
-    recipe_items = ({r["item_id"] for r in all_recipes_best}
-                    | {c["Item"] for r in all_recipes_best for c in r["costs"]})
-    print_outlier_changes(drop_outlier_listings(market_map, recipe_items), item_info_map)
-
+    correct_recipe_prices(all_recipes_best, market_map, item_info_map)
     recipe_by_output_best = build_recipe_by_output(all_recipes_best)
     recipe_by_output_worst = build_recipe_by_output(all_recipes_worst)
     fish_to_cooked = build_fish_to_cooked_map(all_recipes_best, recipe_by_output_best)
@@ -1821,7 +2484,7 @@ def main():
     df_best = build_single_step_df(all_recipes_best, market_map, item_info_map)
     if df_best.empty:
         print("Keine brauchbaren Farming-Daten gefunden.")
-        return
+        return 1
     df_worst = build_single_step_df(all_recipes_worst, market_map, item_info_map)
     df = merge_worst_case_single_step(df_best, df_worst)
     if SHOW_LONGTERM_AVERAGES:
@@ -1830,10 +2493,19 @@ def main():
     df_chain_best = build_chain_df(recipe_by_output_best, market_map, item_info_map, fish_to_cooked)
     df_chain_worst = build_chain_df(recipe_by_output_worst, market_map, item_info_map, fish_to_cooked)
     df_chain = merge_worst_case_chain(df_chain_best, df_chain_worst)
+    # Der Standard ohne Zeit-Ausruestung, als Vergleichsspalte.
+    df_chain = merge_chain_variant(df_chain, build_chain_df(
+        build_recipe_by_output(all_recipes_plain), market_map, item_info_map, fish_to_cooked))
+    # Und ohne Lager-Upgrades: die Differenz ist der Lager-Bonus.
+    df_chain = add_storage_bonus(df_chain, build_chain_df(
+        build_recipe_by_output(all_recipes_no_storage), market_map, item_info_map,
+        fish_to_cooked))
+    df_chain = add_tools_bonus(df_chain, build_chain_df(
+        build_recipe_by_output(all_recipes_no_tools), market_map, item_info_map,
+        fish_to_cooked))
 
     current_run_stats = compute_run_stats(tasks, all_recipes_best, item_info_map, market_map, df, df_chain)
     print_run_sanity_check(current_run_stats, previous_run_stats)
-    save_run_stats(current_run_stats)
 
     df_recommendation = build_recommendation_df(df_chain)
 
@@ -1845,9 +2517,8 @@ def main():
     if SHOW_REASON_ANALYSIS and not df_recommendation.empty:
         df_reason, books = build_reason_df(df_recommendation, df_chain)
     # Auch ohne Messung: die Spalte steht bei jeder Zeile, dann eben als Papier-Wert.
-    df_recommendation = sort_by_measurement(df_recommendation, df_reason)
+    df_recommendation, df_reason = sort_by_measurement(df_recommendation, df_reason)
 
-    print_recommendation(df_recommendation)
     if not df_reason.empty:
         print_reason_highlights(df_reason)
 
@@ -1857,29 +2528,56 @@ def main():
         df_sensitivity, npc_items = build_price_sensitivity_data(df_chain)
         build_price_sensitivity_chart(df_sensitivity, npc_items)
 
+    # Das Wichtigste dieses Laufs, und der Verlauf aus der Historie darunter.
+    when = datetime.now()
+    products = product_names(df_chain, item_info_map)
+    all_farms = build_summary_df(df_recommendation, when=when, top=None, df_reason=df_reason, products=products)
+    df_rank_hour, df_rank_day = build_excel_rankings(all_farms, df_chain, df_recommendation, df_reason)
+    df_summary = all_farms.head(SUMMARY_TOP_N)
+    print_recommendation(df_summary)
+    df_history = build_history_df(df_summary) if HISTORY_ENABLED else df_summary
+
     export_path = EXPORT_PATH
     try:
-        export_excel(df, df_chain, export_path, df_sensitivity, df_recommendation, df_reason)
+        export_excel(df, df_chain, export_path, df_sensitivity, df_recommendation, df_reason,
+                     df_summary, df_history, df_rank_hour=df_rank_hour, df_rank_day=df_rank_day)
     except PermissionError:
         print(f"⚠ '{export_path}' ist gesperrt (meist: Datei ist noch in Excel geoeffnet).")
         fallback_path = f"{EXPORT_PATH.removesuffix('.xlsx')}_{datetime.now():%Y%m%d_%H%M%S}.xlsx"
         print(f"  Schliesse die Datei in Excel fuer den Standardnamen - speichere stattdessen unter: {fallback_path}")
-        export_excel(df, df_chain, fallback_path, df_sensitivity, df_recommendation, df_reason)
+        export_excel(df, df_chain, fallback_path, df_sensitivity, df_recommendation, df_reason,
+                     df_summary, df_history, df_rank_hour=df_rank_hour, df_rank_day=df_rank_day)
         export_path = fallback_path
-    sheets = "Empfehlung, Begruendung, Ketten, Realistisch_Farmbar, Nach_Skill_Level, Rohdaten"
+    sheets = ("Zusammenfassung, Farmen 24 h, Verlauf, Empfehlung, Begruendung, Ketten, Realistisch_Farmbar, "
+              "Nach_Skill_Level, Rohdaten")
     if not df_sensitivity.empty:
         sheets += ", Preis_Sensitivitaet"
     print(f"\nExcel gespeichert: {export_path} (Sheets: {sheets})")
+
+    # Scheitert die Datei fuers Studio, ist der Lauf trotzdem durchgerechnet:
+    # Historie, Laufkennzahlen und Marktwerte haengen nicht an ihr. Der Fehler
+    # kommt erst als Rueckgabewert, damit der Reiter "Markt" ihn meldet.
+    status = 0
+    try:
+        export_summary_json(df_summary, df_history, when=when, products=products)
+    except OSError as e:
+        print(f"⚠ Zusammenfassung fuers Studio konnte nicht geschrieben werden: {e}")
+        status = 1
 
     # Historie zuletzt: nur ein Lauf, der bis hierher gekommen ist, gehoert hinein.
     # Ein halber Lauf saehe in der Zeitreihe wie ein Markteinbruch aus.
     if HISTORY_ENABLED:
         try:
-            report = write_history(df_chain, df_reason, books)
+            report = write_history(df_chain, df_reason, books, df_recommendation, df_summary, when=when)
             if report:
                 print(f"Historie ergaenzt: {HISTORY_PATH} - {report}")
         except Exception as e:      # noqa: BLE001 - die Historie ist Beiwerk
             print(f"⚠ Historie konnte nicht geschrieben werden: {e}")
+
+    try:
+        save_run_stats(current_run_stats)
+    except OSError as e:
+        print(f"⚠ Laufkennzahlen konnten nicht gespeichert werden: {e}")
 
     # Schlanke Wertetabelle nebenher - schlaegt sie fehl, ist das kein Grund, den
     # ganzen Lauf zu verlieren: die Excel-Datei ist das eigentliche Ergebnis.
@@ -1891,6 +2589,7 @@ def main():
                   "'scan_market_value_file') und sortiert seine Item-Klicks danach.")
     except (IOError, OSError) as e:
         print(f"⚠ Marktwerte konnten nicht geschrieben werden: {e}")
+    return status
 
 
 if __name__ == "__main__":
@@ -1902,4 +2601,8 @@ if __name__ == "__main__":
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-    main()
+    if __package__:
+        from .run import run_locked
+    else:
+        from run import run_locked
+    sys.exit(run_locked(main))

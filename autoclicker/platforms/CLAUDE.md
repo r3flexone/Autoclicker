@@ -48,6 +48,21 @@ Primitiven des Backends (`list_windows`, `get_virtual_desktop`, `get_screen_size
 patcht deshalb `winapi._backend`, nicht die Fassade. Wer eine fünfte solche Funktion
 schreibt, prüft zuerst, ob sie ein Systemaufruf ist.
 
+**`flush_hotkey_messages()` sagt, was es verworfen hat** (Liste der IDs), und
+die Hauptschleife leert nur nach einem Handler, der wirklich blockiert hat
+(`HOTKEY_BURST_SECONDS`, `_drop_burst()` in `main.py`). Vorher wurde nach JEDEM
+Handler geleert: „Hilfe“ und „Beenden“ dicht hintereinander ergaben nur die
+Hilfe, und der Prozess lief weiter. Unter dem Verworfenen wird „Beenden“ noch
+ausgeführt; ein Start/Stopp bleibt verworfen — nach einem Editor wüsste niemand
+mehr, in welche Richtung er schalten sollte.
+
+**`send_click(..., allowed)` fragt in der Pause nach dem Hinsetzen**
+(`wait_allowed()` in `common.py`, 10-ms-Schritte, die letzte Frage unmittelbar
+vor dem Drücken). Dort stand ein blinder Schlaf, und ein Stopp darin kam erst
+nach dem Klick an. Drücken und Loslassen gehen danach gemeinsam raus — ein
+begonnener Klick wird nie halb abgebrochen. Testersatz heisst oft
+`lambda x, y, *a`; `safe_click` übergibt `allowed` deshalb positional.
+
 **Es gibt keine Nachricht, die der Hauptthread abholt.** `poll_hotkey()` fragt
 `PeekMessage` nur nach `WM_HOTKEY`, und die Hauptschleife endet über
 `state.quit_event`. Ein `post_quit()`, das ein `WM_QUIT` in die Queue des
@@ -62,6 +77,9 @@ die Fenstergrösse oder den virtuellen Desktop braucht, nimmt:
 - `get_virtual_desktop()` → `(l, t, r, b)` über alle Monitore, oder `None`
 - `get_virtual_origin()` → linke/obere Kante, `(0, 0)` als Rückfall
 - `get_screen_size()` → Primärmonitor, oder `None`
+- `get_screen_scale()` → dessen Skalierung (1.0 = 100 %, Linux immer 1.0). Nur
+  nötig, wo Bildschirmpixel auf logische treffen — das Studio-Fenster legt pywebview
+  in logischen Pixeln an, `get_screen_size()` misst in echten (`window_geometry()`)
 - `get_screen_center()` → Mitte, mit Rückfallkette bis `(960, 540)`
 
 `None` statt `(0, 0, 0, 0)` ist Absicht: eine Fläche von 0×0 würde jede Koordinate als

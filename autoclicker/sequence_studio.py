@@ -14,6 +14,7 @@ Hauptprozess CTRL+ALT+L. Die Oberfläche ist eine Webseite
 import json
 import sys
 from pathlib import Path
+from typing import Optional
 
 from .config import SEQUENCES_DIR, STUDIO_LAST_SEQUENCE_FILE
 from .models import Sequence
@@ -25,6 +26,45 @@ from .utils import sanitize_filename, atomic_write, compact_json, col
 
 WINDOW_TITLE = "Sequenz-Studio"
 INDEX = Path(__file__).parent / "editors" / "sequence_studio" / "web" / "index.html"
+# Wunschgrösse in logischen Pixeln; auf einem kleineren Bildschirm wird es weniger.
+WINDOW_SIZE = (1600, 1000)
+# So viel vom Bildschirm darf das Fenster höchstens nehmen — der Rest bleibt
+# für Taskleiste und Rand, damit Titelleiste und Fusszeile erreichbar sind.
+WINDOW_SHARE = 0.9
+
+
+def window_geometry(screen, scale: float = 1.0) -> dict:
+    """Grösse und Lage des Fensters: mittig auf dem Hauptmonitor, nie grösser als er.
+
+    **Die Lage wird ausdrücklich gesetzt.** pywebview verlangt ohne `x`/`y`
+    „mittig“ von WinForms, setzt das aber erst, nachdem das Fenster schon
+    existiert — und dann gilt es nicht mehr. Gemessen ging das Studio auf dem
+    Hauptmonitor (3440×1440) bei (312, 312) auf: die Kaskaden-Ecke von Windows.
+
+    `screen` kommt in Bildschirmpixeln (`get_screen_size()`), pywebview rechnet
+    in logischen und multipliziert mit `scale` — deshalb wird erst geteilt.
+    Ohne Bildschirm gibt es nur die Grösse, und Windows wählt die Lage.
+    """
+    width, height = WINDOW_SIZE
+    try:
+        logical_w, logical_h = screen[0] / scale, screen[1] / scale
+    except (TypeError, IndexError, ZeroDivisionError):
+        return {"width": width, "height": height}
+    if logical_w <= 0 or logical_h <= 0:
+        return {"width": width, "height": height}
+    width = min(width, int(logical_w * WINDOW_SHARE))
+    height = min(height, int(logical_h * WINDOW_SHARE))
+    return {"x": int((logical_w - width) // 2), "y": int((logical_h - height) // 2),
+            "width": width, "height": height}
+
+
+def _start_geometry() -> dict:
+    """Die Fensterlage für diesen Rechner; scheitert die Abfrage, nur die Grösse."""
+    try:
+        from . import winapi
+        return window_geometry(winapi.get_screen_size(), winapi.get_screen_scale())
+    except Exception:          # noqa: BLE001 - eine Fensterlage ist kein Startgrund
+        return window_geometry(None)
 
 
 def last_edited() -> "Path | None":
@@ -106,20 +146,47 @@ def _resolve_sequence(name: str) -> tuple[Sequence, Path]:
     return Sequence(name=base), path
 
 
-def _save_scans_on_close(bridge) -> bool:
-    """Speichert offene Scan-Änderungen synchron vor dem Fensterschliessen."""
+def _save_scans_on_close(bridge) -> Optional[Path]:
+    """Speichert offene Scan-Änderungen vor dem Fensterschliessen — oder sichert sie.
+
+    Gibt den Ordner der Sicherung zurück, wenn `scan_save()` nicht speichern
+    durfte oder konnte, sonst None. Ob gespeichert wurde, sagt `_scan_dirty`,
+    nicht die Art der Meldung: eine fremd geänderte Sequenz kommt als Warnung
+    zurück, und hier stand dann „gespeichert", obwohl keine Scan-Datei
+    geschrieben war.
+    """
     if not getattr(bridge, "_scan_dirty", False):
-        return False
+        return None
 
     answer = bridge.scan_save()
-    status = answer.get("status", {}) if isinstance(answer, dict) else {}
-    if status.get("kind") == "err":
-        print(f"\nItem-Scans konnten nicht gespeichert werden: "
-              f"{status.get('text', 'unbekannter Fehler')}")
-        return False
+    if not bridge._scan_dirty:
+        print("\nUngespeicherte Scan-Aenderungen gespeichert.")
+        return None
 
-    print("\nUngespeicherte Item-Scan-Aenderungen gespeichert.")
-    return True
+    print(f"\nScans nicht gespeichert: {_scan_refusal(answer)}")
+    target = bridge.scan_rescue_write()
+    if target is None:
+        print("  Auch die Sicherung nach backups/ ist gescheitert.")
+    else:
+        print(f"  Stand aus dem Fenster gesichert: {target}")
+        print("  Zum Weiterarbeiten den Inhalt in den Ordner der Sequenz kopieren.")
+    return target
+
+
+def _scan_refusal(answer) -> str:
+    """Warum `scan_save()` nicht gespeichert hat, ohne Verweis auf einen Reiter.
+
+    Die Meldungen der Brücke schicken einen in den Scans- bzw. Sequenz-Reiter;
+    beim Schliessen gibt es beide nicht mehr.
+    """
+    answer = answer if isinstance(answer, dict) else {}
+    status = answer.get("status") or {}
+    if answer.get("foreign"):
+        return "ein anderer Prozess hat die Scan-Dateien geaendert, sie bleiben so."
+    if status.get("kind") != "err":
+        # `scan_save()` warnt nur in einem Fall: die Sequenz ist fremd geändert.
+        return "die Sequenz wurde ausserhalb geaendert."
+    return status.get("text") or "unbekannter Fehler"
 
 
 def _on_close(bridge, quit_with_window: bool = False) -> None:
@@ -133,9 +200,12 @@ def _on_close(bridge, quit_with_window: bool = False) -> None:
         bridge.reclick_on_close()
     except Exception:
         pass
-    _save_scans_on_close(bridge)
-
-    target = bridge.rescue_write()
+    # Die Scan-Sicherung enthält die Sequenz schon (`scan_rescue_write`); eine
+    # zweite Kopie daneben liesse nur die Frage offen, welche gilt.
+    if _save_scans_on_close(bridge) is not None:
+        target = None
+    else:
+        target = bridge.rescue_write()
     if target is not None:
         print(f"\nUngespeicherte Aenderungen gesichert: {target}")
         print("  Zum Weiterarbeiten in den sequences/-Ordner kopieren.")
@@ -188,9 +258,8 @@ def main(argv: list[str]) -> int:
         WINDOW_TITLE,
         url=INDEX.as_uri(),
         js_api=bridge,
-        width=1600,
-        height=1000,
         background_color="#0C0F14",
+        **_start_geometry(),
     )
     # Ohne den Haken geht die Rettungskopie verloren. (Bis pywebview 3.5 hiess das
     # Ereignis `window.closing`; requirements.txt holt die aktuelle Fassung.)

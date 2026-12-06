@@ -4,12 +4,13 @@ Exportiert komplette Setups als ZIP-Archiv und importiert sie
 mit optionalem Koordinaten-Remapping für andere Bildschirme.
 """
 
-import copy
 import json
 import logging
+import os
 import shutil
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Optional, TYPE_CHECKING
 
@@ -23,6 +24,9 @@ logger = logging.getLogger("autoclicker")
 
 EXPORT_VERSION = 1
 MANIFEST_FILE = "manifest.json"
+# Wohin ein Bündel ohne Teilen-Ordner kommt — und wo die Sicherung vor einer
+# Kalibrierung immer liegt: die gehört diesem PC, nicht dem Teilen-Ordner.
+EXPORT_DIR = Path("exports")
 
 # Import-Dateien kommen von aussen. Diese Grenzen verhindern, dass ein kleines
 # Archiv beim Prüfen/Entpacken unkontrolliert Speicher oder Platte belegt.
@@ -174,8 +178,9 @@ def backup_before_calibration(state: 'AutoClickerState') -> str | None:
     import time as _time
 
     # Derselbe Ordner, in dem der Editor seine Exporte sucht — damit die Sicherung
-    # im Import-Menue ohne Pfadeingabe auftaucht.
-    target = Path("exports") / f"vor_kalibrierung_{_time.strftime('%Y%m%d_%H%M%S')}.zip"
+    # im Import-Menue ohne Pfadeingabe auftaucht. Bewusst NICHT der Teilen-Ordner:
+    # eine Sicherung gehört diesem PC und hätte auf den anderen nichts verloren.
+    target = EXPORT_DIR / f"vor_kalibrierung_{_time.strftime('%Y%m%d_%H%M%S')}.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
     # Referenzpunkte sind hier bedeutungslos (es wird nichts remappt beim
     # Zurückspielen), aber identisch dürfen sie nicht sein — sonst rechnet ein
@@ -204,7 +209,11 @@ def calibrate_inventory(state: 'AutoClickerState', transform: dict,
     `with_slots` ist getrennt schaltbar, obwohl Slots zu den Scans gehören: nach
     einer `slot_repair()`-Reparatur dürfen sie kein zweites Mal wandern.
 
-    Gibt eine Zählung nach Bereich zurück.
+    Gibt eine Zählung nach Bereich zurück — **gezählt wird, was geschrieben
+    ist**, und unter `"not_written"` steht, was nicht (Liste lesbarer Namen).
+    Hier zählte die Umrechnung im Speicher: nach einem Schreibfehler meldete das
+    Studio „Kalibriert: 1 Punkt", und frisch geladen stand der Punkt am alten
+    Ort. Wer die Zählung ausgibt, nimmt `"not_written"` vorher heraus.
     """
     from .persistence import sequence_file
 
@@ -235,11 +244,33 @@ def calibrate_inventory(state: 'AutoClickerState', transform: dict,
         written_from_memory = (sequence_file(state.active_sequence.name).resolve()
                                if state.active_sequence is not None else None)
 
-    _save_calibrated(state, scans)
+    failed = _save_calibrated(state, scans)
+    not_written = _discount_unsaved(number, failed, with_slots)
     if with_sequences:
-        number["sequences"] = _remap_sequence_files(transform, written_from_memory,
-                                                    with_scans, with_slots)
+        number["sequences"], lost = _remap_sequence_files(
+            transform, written_from_memory, with_scans, with_slots)
+        not_written += lost
+    number["not_written"] = not_written
     return number
+
+
+def _discount_unsaved(number: dict, failed: list, with_slots: bool) -> list:
+    """Nimmt aus der Zählung, was nicht geschrieben ist; gibt die Namen zurück."""
+    names = []
+    for kind, cfg in failed:
+        if kind == "points":
+            number["points"] = 0
+            names.append("Punkte der geladenen Sequenz")
+            continue
+        names.append(f"{kind} '{cfg.name}'")
+        if kind == "Item-Scan" and with_slots:
+            number["slots"] -= len(cfg.slots)
+            number["item_scans"] -= 1 if cfg.capture_window_rect else 0
+        elif kind == "Boss-Scan":
+            number["boss_scans"] -= 1
+        elif kind == "Icon-Scan":
+            number["icon_scans"] -= 1
+    return names
 
 
 def _own(cfg, owner: Optional[str]) -> None:
@@ -282,7 +313,7 @@ def _remap_detection_scans(state: 'AutoClickerState', transform: dict,
         number["icon_scans"] += 1
 
 
-def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> None:
+def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> list:
     """Punkte und (mit `scans`) alle Scans schreiben.
 
     Die Boss-Bibliothek gehört nicht dazu: sie trägt nur Punkt-IDs, und die Punkte
@@ -291,12 +322,17 @@ def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> None:
     Jeder Saver meldet seinen Fehler selbst — dieselbe Zeile wie bei den
     Sequenzdateien, damit ein Fehlschlag im Log neben der Bilanz steht. Vor dem
     Durchgang liegt ohnehin ein Export-ZIP (backup_before_calibration).
+
+    Gibt zurück, was NICHT geschrieben ist: `("points", None)` bzw.
+    `(Art, Konfiguration)` — `calibrate_inventory` zieht es von der Zählung ab.
     """
     from .persistence import save_points
+    failed = []
     if not save_points(state):
         logger.warning("Kalibrierung: Punkte der aktiven Sequenz nicht geschrieben")
+        failed.append(("points", None))
     if scans is None:
-        return
+        return failed
     item_scans, boss_scans, icon_scans = scans
     for kind, saver, configs in (("Item-Scan", save_item_scan, item_scans),
                                  ("Boss-Scan", save_boss_scan, boss_scans),
@@ -304,10 +340,12 @@ def _save_calibrated(state: 'AutoClickerState', scans: Optional[tuple]) -> None:
         for cfg in configs:
             if not saver(cfg):
                 logger.warning("Kalibrierung: %s '%s' nicht geschrieben", kind, cfg.name)
+                failed.append((kind, cfg))
+    return failed
 
 
 def _remap_sequence_files(transform: dict, written_from_memory: Optional[Path],
-                          with_scans: bool, with_slots: bool) -> int:
+                          with_scans: bool, with_slots: bool) -> tuple[int, list]:
     """Die übrigen Sequenzen über ihre Ordner — vollständig, wie ein importierter.
 
     Hier wurde nur die `sequence.json` angefasst und darin nur die Screenshot-
@@ -316,10 +354,12 @@ def _remap_sequence_files(transform: dict, written_from_memory: Optional[Path],
     ihrer Sequenz stehen, blieb jede nicht geladene halb verschoben zurück —
     Screenshot-Bereiche am neuen Ort, Punkte, Slots und Scan-Regionen am alten.
     Jetzt dieselbe Rechnung wie für einen importierten Ordner, mit denselben
-    Schaltern wie für die geladene Sequenz. Gibt zurück, wie viele umgerechnet sind.
+    Schaltern wie für die geladene Sequenz. Gibt zurück, wie viele umgerechnet
+    sind, und welche Ordner nicht (Namen).
     """
     from .persistence import list_available_sequences
     count = 0
+    lost = []
     for _name, path in list_available_sequences():
         # Die aktive Sequenz kam eben aus dem Speicher — Punkte über
         # `save_points()`, Scans über `_save_calibrated()`, schon umgerechnet.
@@ -333,7 +373,8 @@ def _remap_sequence_files(transform: dict, written_from_memory: Optional[Path],
             count += 1
         except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
             logger.warning("Kalibrierung: %s nicht umgerechnet (%s)", Path(path).parent.name, e)
-    return count
+            lost.append(f"Sequenz '{_name}'")
+    return count, lost
 
 
 # =============================================================================
@@ -343,7 +384,8 @@ def _remap_sequence_files(transform: dict, written_from_memory: Optional[Path],
 def export_bundle(state: 'AutoClickerState', filepath: str,
                   ref_point1: tuple[int, int], ref_point2: tuple[int, int],
                   include_sequences: bool = True, include_config: bool = True,
-                  source_window: tuple[int, int, int, int] = None) -> tuple[bool, str]:
+                  source_window: tuple[int, int, int, int] = None,
+                  sequences: Optional[list[str]] = None) -> tuple[bool, str]:
     """Exportiert Setup als ZIP-Archiv: die Sequenzordner unverändert, dazu die Config.
 
     include_sequences: die Sequenzordner. Eine Sequenz ist samt Punkten, Scans,
@@ -354,60 +396,154 @@ def export_bundle(state: 'AutoClickerState', filepath: str,
     vergessener den Export wieder ein. Drei Tests taten genau das, ohne es zu
     sagen.
 
+    sequences: welche Sequenzen (Anzeigenamen) — None heisst alle. Ein Name, den
+    es nicht gibt, ist ein Fehler und kein stilles Weglassen: ein Bündel, dem
+    die eine gewollte Sequenz fehlt, merkt man erst beim Empfänger.
+
     source_window: Client-Rect (l,t,r,b) des Spielfensters beim Export. Wird im
     Manifest abgelegt, damit der Import die Skalierung automatisch aus der
     Fenstergrösse ableiten kann (Fallback bleibt das 2-Punkt-Verfahren).
 
+    **Geschrieben wird unter `<datei>.part` und erst am Ende umbenannt.** Liegt
+    das Ziel in einem synchronisierten Ordner (OneDrive & Co.), sähe der andere
+    PC sonst ein halb geschriebenes ZIP — und die eigene Liste ebenso.
+
     Returns:
         (success, message)
     """
-    from .persistence import list_available_sequences
-
     manifest = {
         "version": EXPORT_VERSION,
         "layout": "sequence-folders",
+        # Ortszeit, sekundengenau: die Frage an ein Bündel aus dem
+        # Teilen-Ordner ist „von wann ist das", und die Dateizeit sagt nach
+        # einem Sync nur, wann es HIER angekommen ist.
+        "created": datetime.now().isoformat(timespec="seconds"),
         "reference_points": {"point1": list(ref_point1), "point2": list(ref_point2)},
         "contents": {},
     }
     if source_window:
         manifest["source_window"] = list(source_window)
 
+    target = Path(filepath)
+    partial = target.with_name(target.name + ".part")
     try:
-        with zipfile.ZipFile(filepath, "w", zipfile.ZIP_DEFLATED) as zf:
-            names = []
-            counters = {"item_scans": 0, "boss_scans": 0, "icon_scans": 0,
-                       "templates": 0}
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
             if include_sequences:
-                for name, main_file in list_available_sequences():
-                    folder = Path(main_file).parent
-                    archive_root = PurePosixPath("sequences", folder.name)
-                    for source in sorted(p for p in folder.rglob("*") if p.is_file()):
-                        rel_path = PurePosixPath(source.relative_to(folder).as_posix())
-                        zf.write(source, str(archive_root / rel_path))
-                        parts = rel_path.parts
-                        if parts and parts[0] in counters and source.suffix.lower() == ".json":
-                            counters[parts[0]] += 1
-                        if parts and parts[0] == "templates" and source.suffix.lower() == ".png":
-                            counters["templates"] += 1
-                    names.append(name)
+                names, counters = _write_sequence_folders(zf, sequences)
                 manifest["contents"]["sequences"] = names
                 manifest["contents"].update({k: v for k, v in counters.items() if v})
             if include_config:
                 zf.writestr("config.json", compact_json(_export_config(state.config)))
                 manifest["contents"]["config"] = True
             zf.writestr(MANIFEST_FILE, compact_json(manifest))
+        os.replace(partial, target)
         return True, filepath
-    except (IOError, OSError, zipfile.BadZipFile) as e:
+    except (IOError, OSError, zipfile.BadZipFile, ValueError) as e:
         logger.error("Export fehlgeschlagen: %s", e)
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
         return False, str(e)
 
 
+def _write_sequence_folders(zf: zipfile.ZipFile,
+                            wanted: Optional[list[str]]) -> tuple[list, dict]:
+    """Die Sequenzordner ins Archiv — alle oder die genannten. Gibt Namen und Zähler zurück."""
+    from .persistence import list_available_sequences
+
+    available = list_available_sequences()
+    if wanted is not None:
+        wanted_set = set(wanted)
+        missing = sorted(wanted_set - {name for name, _ in available})
+        if missing:
+            raise ValueError("Sequenz nicht gefunden: " + ", ".join(missing))
+        available = [(n, p) for n, p in available if n in wanted_set]
+    names = []
+    counters = {"item_scans": 0, "boss_scans": 0, "icon_scans": 0, "templates": 0}
+    for name, main_file in available:
+        folder = Path(main_file).parent
+        archive_root = PurePosixPath("sequences", folder.name)
+        for source in sorted(p for p in folder.rglob("*") if p.is_file()):
+            rel_path = PurePosixPath(source.relative_to(folder).as_posix())
+            zf.write(source, str(archive_root / rel_path))
+            parts = rel_path.parts
+            suffix = source.suffix.lower()
+            if parts and parts[0] in counters and suffix == ".json":
+                counters[parts[0]] += 1
+            if parts and parts[0] == "templates" and suffix == ".png":
+                counters["templates"] += 1
+        names.append(name)
+    return names, counters
+
+
+# =============================================================================
+# TEILEN-ORDNER
+# =============================================================================
+#
+# Ein Ordner, den der Nutzer wählt — gedacht für OneDrive, Dropbox, ein
+# Netzlaufwerk. Geteilt werden darin BÜNDEL, nicht die Sequenzordner selbst:
+# jeder PC hat seine eigenen Monitore und seine eigene Fensterlage, und erst
+# der Import rechnet die Punkte darauf um. Ein synchronisiertes `sequences/`
+# übernähme sie 1:1 — und zwei PCs, die gleichzeitig speichern, hinterliessen
+# Konfliktkopien statt einer Sequenz.
+
+def share_folder(config) -> Optional[Path]:
+    """Der eingestellte Teilen-Ordner — oder None, wenn keiner gesetzt ist."""
+    raw = str(getattr(config, "share_folder", "") or "").strip().strip('"')
+    return Path(raw).expanduser() if raw else None
+
+
+def export_target(config) -> tuple[Optional[Path], str]:
+    """Wohin ein Bündel geschrieben wird: `(Ordner, "")` oder `(None, Grund)`.
+
+    Ohne Teilen-Ordner `exports/`. Ist einer gesetzt, aber nicht da (USB-Platte
+    ab, OneDrive umgezogen), wird **nicht** still nach `exports/` ausgewichen:
+    wer den Ordner eingestellt hat, erwartet das Bündel auf den anderen PCs, und
+    ein lokal abgelegtes käme dort nie an.
+    """
+    folder = share_folder(config)
+    if folder is None:
+        EXPORT_DIR.mkdir(exist_ok=True)
+        return EXPORT_DIR, ""
+    if not folder.is_dir():
+        return None, f"Teilen-Ordner nicht gefunden: {folder}"
+    return folder, ""
+
+
+def list_bundles(config) -> list[dict]:
+    """Die Bündel im Teilen-Ordner und unter `exports/`, neueste zuerst.
+
+    **Gezählt, nicht geöffnet**: OneDrive legt Dateien „bei Bedarf“ nur als
+    Platzhalter ab, und wer hier jedes Manifest läse, holte bei jedem Blick
+    in den Reiter jedes Bündel aus der Cloud. Was drinsteht, liest erst
+    `read_manifest()` für das eine, das man anklickt. Eine Datei, die in beiden
+    Ordnern liegt (Teilen-Ordner = `exports/`), steht einmal da.
+    """
+    found: dict = {}
+    for folder, shared in ((share_folder(config), True), (EXPORT_DIR, False)):
+        if folder is None or not folder.is_dir():
+            continue
+        for path in folder.glob("*.zip"):
+            try:
+                stat = path.stat()
+                key = path.resolve()
+            except OSError:
+                continue
+            found.setdefault(key, {"path": str(path), "name": path.name,
+                                   "kb": round(stat.st_size / 1024, 1),
+                                   "stamp": stat.st_mtime, "shared": shared})
+    return sorted(found.values(), key=lambda e: e["stamp"], reverse=True)
+
+
 # Maschinen-/sicherheitsspezifische Config-Felder, die NIE zwischen Setups
-# wandern sollen (Failsafe-Position, Log-Pfad). Werden weder exportiert noch
-# beim Import übernommen.
+# wandern sollen (Failsafe-Position, Log-Pfad, Teilen-Ordner). Werden weder
+# exportiert noch beim Import übernommen — der Teilen-Ordner heisst auf jedem
+# PC anders, und ein mitgereister Pfad zeigte beim Empfänger ins Leere.
 _SENSITIVE_CONFIG_KEYS = {
     "failsafe_enabled", "failsafe_x", "failsafe_y",
     "session_log_enabled", "session_log_dir",
+    "share_folder",
 }
 # Beim Export zusätzlich weggelassen: Debug/Anzeige — für den Empfänger irrelevant.
 _EXPORT_SKIP_CONFIG_KEYS = _SENSITIVE_CONFIG_KEYS | {
@@ -498,51 +634,27 @@ def _check_bundle_sizes(zf: zipfile.ZipFile, names: list[str]) -> None:
 
 
 class _ImportTransaction:
-    """Sichert die Config und die importrelevanten Dateien und rollt bei Fehlern zurück.
+    """Tauscht nur die importierten Sequenzordner aus und behält ihre Vorgänger."""
 
-    Der State bleibt dabei ausser Betracht: ein Import schreibt Sequenzordner auf die
-    Platte und die Config; Punkte, Scans und Bestand im Speicher fasst er nicht an
-    (geladen wird danach von dort).
-    """
+    def __init__(self):
+        self.directory: Optional[Path] = None
+        self.moves: list[tuple[Path, Path, Path, os.stat_result]] = []
 
-    # Was ausserhalb der Sequenzordner liegt und ein Import anfassen kann.
-    # Hier standen einmal `points.json`, `slots/slots.json`, `items/items.json`
-    # und `boss_scans/global/bosses.json` — alle vier gibt es nicht mehr, sie
-    # sind in die Besitzeinheit gewandert.
-    _FIXED_FILES = ("config.json",)
-    _ROOTS = ("sequences",)
-
-    def __init__(self, state):
-        self.state = state
-        with state.lock:
-            self.config_snapshot = copy.deepcopy(state.config)
-        self.temp = tempfile.TemporaryDirectory(prefix="autoclicker_import_")
-        self.backup_root = Path(self.temp.name)
-        self.initial_dirs = {
-            path.resolve()
-            for raw in self._ROOTS
-            for path in ([Path(raw)] + list(Path(raw).rglob("*")) if Path(raw).exists() else [])
-            if path.is_dir()
-        }
-        self.backed_up_files: set[Path] = set()
-        for source in self._managed_files():
-            relative = source.resolve().relative_to(Path.cwd().resolve())
-            self.backed_up_files.add(relative)
-            target = self.backup_root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-
-    @classmethod
-    def _managed_files(cls) -> set[Path]:
-        files = {Path(raw) for raw in cls._FIXED_FILES if Path(raw).is_file()}
-        # Ein Ordner-Bundle ersetzt ganze Sequenzordner, einschliesslich ihrer
-        # Vorlagen und gemerkten Bilder. Fuer ein echtes Rollback werden deshalb
-        # saemtliche Dateien darunter gesichert, nicht nur die JSON-Struktur —
-        # ein `rglob("*.json")` liesse die PNGs zurueck.
-        sequences = Path("sequences")
-        if sequences.exists():
-            files.update(path for path in sequences.rglob("*") if path.is_file())
-        return files
+    def install(self, source: Path, target: Path, merge: bool) -> None:
+        if self.directory is None:
+            # Derselbe Datenträger wie das Ziel ermöglicht das Umbenennen ganzer Ordner.
+            self.directory = Path(tempfile.mkdtemp(prefix=".import-", dir=target.parent))
+        operation = self.directory / str(len(self.moves))
+        staged = operation / "neu" / target.name
+        previous = operation / "vorher"
+        shutil.copytree(source, staged)
+        identity = staged.stat()
+        if target.exists():
+            if merge:
+                raise FileExistsError(f"Sequenzordner inzwischen belegt: {target}")
+            target.rename(previous)
+        self.moves.append((target, staged, previous, identity))
+        staged.rename(target)
 
     def __enter__(self):
         return self
@@ -550,35 +662,32 @@ class _ImportTransaction:
     def __exit__(self, exc_type, exc, traceback):
         if exc_type is not None:
             self.rollback()
-        self.temp.cleanup()
+        if self.directory is not None:
+            try:
+                shutil.rmtree(self.directory)
+            except OSError as error:
+                logger.warning("Import-Ordner %s konnte nicht aufgeräumt werden: %s",
+                               self.directory, error)
         return False
 
     def rollback(self) -> None:
-        from .config import apply_config
-
-        with self.state.lock:
-            apply_config(self.state.config, self.config_snapshot)
-
-        for target in self._managed_files():
-            target.unlink()
-        for relative in self.backed_up_files:
-            backup = self.backup_root / relative
-            target = Path(relative)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(backup, target)
-
-        # Nur vom fehlgeschlagenen Import neu angelegte, jetzt leere Ordner entfernen.
-        current_dirs = [
-            path
-            for raw in self._ROOTS
-            for path in ([Path(raw)] + list(Path(raw).rglob("*")) if Path(raw).exists() else [])
-            if path.is_dir() and path.resolve() not in self.initial_dirs
-        ]
-        for path in sorted(current_dirs, key=lambda p: len(p.parts), reverse=True):
+        failures = []
+        for target, staged, previous, identity in reversed(self.moves):
             try:
-                path.rmdir()
-            except OSError:
-                pass
+                if not staged.exists() and target.exists():
+                    if not os.path.samestat(identity, target.stat()):
+                        raise FileExistsError(f"Sequenzordner inzwischen belegt: {target}")
+                    target.rename(staged)
+                if previous.exists():
+                    if target.exists():
+                        raise FileExistsError(f"Sequenzordner inzwischen belegt: {target}")
+                    previous.rename(target)
+            except OSError as error:
+                failures.append(f"{target.name}: {error}")
+        if failures:
+            details = "; ".join(failures)
+            raise OSError(f"Import konnte nicht vollständig zurückgenommen werden ({details}). "
+                          f"Sicherungen liegen in {self.directory}.")
 
 
 def _safe_bundle_path(name: str) -> Optional[PurePosixPath]:
@@ -652,17 +761,17 @@ def _remap_item_scan_data(data: dict, transform: dict, with_slots: bool = True) 
 def _import_sequence_bundle(state: 'AutoClickerState', zf: zipfile.ZipFile,
                             names: list[str], transform: dict,
                             import_sequences: bool, import_config: bool,
-                            merge: bool) -> tuple[bool, str]:
+                            merge: bool, transaction: _ImportTransaction) -> tuple[bool, str]:
     """Importiert das nach Sequenzordnern geordnete Bundle."""
     imported_ones = []
-    with tempfile.TemporaryDirectory(prefix="autoclicker_import_") as temp:
-        temp_root = Path(temp)
-        if import_sequences:
+    if import_sequences:
+        with tempfile.TemporaryDirectory(prefix="autoclicker_import_") as temp:
+            temp_root = Path(temp)
             _unpack_bundle(zf, names, temp_root)
             for source in sorted(p for p in temp_root.iterdir() if p.is_dir()):
-                imported_ones.append(_import_sequence_folder(source, transform, merge))
-        if import_config and "config.json" in names:
-            _import_bundle_config(state, zf)
+                imported_ones.append(_import_sequence_folder(source, transform, merge, transaction))
+    if import_config and "config.json" in names:
+        _import_bundle_config(state, zf)
 
     parts = [f"{len(imported_ones)} Sequenz(en) mit zugehörigen Scans und Vorlagen"]
     if import_config and "config.json" in names:
@@ -683,11 +792,128 @@ def _unpack_bundle(zf: zipfile.ZipFile, names: list[str], temp_root: Path) -> No
         target.write_bytes(zf.read(name))
 
 
-def _import_sequence_folder(source: Path, transform: dict, merge: bool) -> str:
+def _sequence_target(name: str, merge: bool, taken) -> tuple[str, str]:
+    """Wohin eine importierte Sequenz kommt: (Ordner, Anzeigename).
+
+    **Die EINE Regel für Import und Vorschau** — der Teilen-Reiter zeigt vor
+    dem Import, was aus jeder Sequenz wird, und eine zweite Rechnung dort
+    wäre eine Vorschau, die etwas anderes verspricht als das, was passiert.
+    `taken(ordner)` sagt, ob ein Ordner schon belegt ist.
+
+    Ohne `merge` ersetzt die Sequenz einen gleichnamigen Ordner. Mit `merge`
+    bekommt der **Anzeigename** einen Zähler („Raid“ → „Raid 2“), und der
+    Ordner folgt ihm (`raid_2`) — dieselbe Form wie beim Duplizieren im
+    Studio. Hier stand der bereinigte Ordnername als neuer Anzeigename: aus
+    „Raid“ wurde `raid_2`, also genau die Verwechslung, gegen die die Regel
+    „`sanitize_filename()` gehört an den Pfad, nie an den Anzeigenamen“ steht.
+    """
+    folder = sanitize_filename(name)
+    if not merge:
+        return folder, name
+    shown, number = name, 2
+    while taken(folder):
+        shown = f"{name} {number}"
+        folder = sanitize_filename(shown)
+        number += 1
+    return folder, shown
+
+
+def _bundle_sequences(names: list[str]) -> list[tuple[str, Optional[str]]]:
+    """Die Sequenzordner eines Bündels: (Ordner, Archivname ihrer sequence.json).
+
+    Sortiert wie der Import sie einliest (`sorted()` über die entpackten
+    Ordner, also nach `Path`) — die Reihenfolge entscheidet, welche von zwei
+    gleichnamigen Sequenzen den Zähler bekommt.
+    """
+    found: dict[str, Optional[str]] = {}
+    for name in names:
+        archive = _safe_bundle_path(name)
+        if archive is None or name.endswith("/"):
+            continue
+        main = name if archive.parts[2:] == ("sequence.json",) else None
+        found[archive.parts[1]] = found.get(archive.parts[1]) or main
+    return sorted(found.items(), key=lambda entry: Path(entry[0]))
+
+
+def _bundle_sequence_name(zf: zipfile.ZipFile, folder: str,
+                          main: Optional[str]) -> Optional[str]:
+    """Der Name, unter dem der Import die Sequenz anlegt — None, wenn unlesbar."""
+    if main is None:
+        return None
+    try:
+        data = json.loads(zf.read(main).decode("utf-8"))
+    except (KeyError, ValueError, UnicodeDecodeError):
+        return None
+    return str(data.get("name") or folder) if isinstance(data, dict) else None
+
+
+def _plan_targets(entries: list, merge: bool, root: Path) -> list[dict]:
+    """Was der Import mit jeder Sequenz täte, ohne etwas zu schreiben."""
+    planned: set[str] = set()
+    plan = []
+    for folder, name in entries:
+        if name is None:
+            # Der Import bricht an dieser Sequenz ab („sequence.json fehlt").
+            plan.append({"name": folder, "target": None, "action": "unreadable"})
+            continue
+        target, shown = _sequence_target(
+            name, merge, lambda f: (root / f).exists() or f in planned)
+        occupied = (root / target).exists() or target in planned
+        planned.add(target)
+        action = "renamed" if shown != name else ("replace" if occupied else "new")
+        plan.append({"name": name, "target": shown, "action": action})
+    return plan
+
+
+def import_plan(filepath: str) -> tuple[bool, dict | str]:
+    """Was ein Import mit den Sequenzen eines Bündels täte — für beide Modi.
+
+    Liest nur das Bündel und schaut nach, welche Ordner es gibt; geschrieben
+    wird nichts. Eine Sequenz ist `new` (kommt dazu), `renamed` (bekommt einen
+    Zähler, `target` ist der neue Name), `replace` (ersetzt die vorhandene)
+    oder `unreadable` (der Import bräche an ihr ab).
+
+    Returns:
+        (True, {"merge": [...], "replace": [...]}) oder (False, Meldung)
+    """
+    from .config import SEQUENCES_DIR
+    try:
+        with zipfile.ZipFile(filepath, "r") as zf:
+            names = zf.namelist()
+            _check_bundle_sizes(zf, names)
+            entries = [(folder, _bundle_sequence_name(zf, folder, main))
+                       for folder, main in _bundle_sequences(names)]
+    except zipfile.BadZipFile:
+        return False, "Datei ist kein gültiges ZIP-Archiv"
+    except (OSError, ValueError) as e:
+        return False, str(e)
+    root = Path(SEQUENCES_DIR)
+    return True, {"merge": _plan_targets(entries, True, root),
+                  "replace": _plan_targets(entries, False, root)}
+
+
+def import_kept_settings() -> list[str]:
+    """Welche Einstellungen ein Import nie überschreibt — als Beschriftungen.
+
+    Abhängige Felder (Fail-Safe X/Y, Log-Ordner) gehen in ihrem Schalter auf;
+    die Liste nennt, was man in den Einstellungen als Zeile sucht.
+    """
+    from .config_meta import META
+    labels = []
+    for key in sorted(_SENSITIVE_CONFIG_KEYS):
+        meta = META.get(key)
+        if meta is not None and meta.dep not in _SENSITIVE_CONFIG_KEYS:
+            labels.append(meta.label)
+    return labels
+
+
+def _import_sequence_folder(source: Path, transform: dict, merge: bool,
+                            transaction: _ImportTransaction) -> str:
     """Einen entpackten Sequenzordner umrechnen und an seinen Platz bringen.
 
-    Mit `merge` weicht ein vergebener Ordnername auf `<name>_2` aus, sonst
-    wird der vorhandene ersetzt. Gibt den Namen der importierten Sequenz zurück.
+    Wohin, sagt `_sequence_target()`: mit `merge` bekommt ein vergebener Name
+    einen Zähler, sonst wird der vorhandene Ordner ersetzt. Gibt den Namen der
+    importierten Sequenz zurück.
     """
     from .persistence import ensure_sequences_dir, load_sequence_file
     main_file = source / "sequence.json"
@@ -698,22 +924,17 @@ def _import_sequence_folder(source: Path, transform: dict, merge: bool) -> str:
     if not isinstance(data, dict):
         raise ValueError(f"{source.name}/sequence.json ist ungültig")
 
-    base_name = sanitize_filename(str(data.get("name") or source.name))
-    target = ensure_sequences_dir() / base_name
-    if merge:
-        number = 2
-        while target.exists():
-            target = ensure_sequences_dir() / f"{base_name}_{number}"
-            number += 1
-        if target.name != base_name:
-            data["name"] = target.name
-            atomic_write(main_file, compact_json(data))
-    elif target.exists():
-        shutil.rmtree(target)
-    shutil.copytree(source, target)
-    seq = load_sequence_file(target / "sequence.json")
+    name = str(data.get("name") or source.name)
+    root = ensure_sequences_dir()
+    folder, shown = _sequence_target(name, merge, lambda f: (root / f).exists())
+    target = root / folder
+    if shown != name:
+        data["name"] = shown
+        atomic_write(main_file, compact_json(data))
+    seq = load_sequence_file(main_file)
     if seq is None:
         raise ValueError(f"{target.name}: importierte Sequenz ist nicht lesbar")
+    transaction.install(source, target, merge)
     return seq.name
 
 
@@ -730,10 +951,14 @@ def _import_bundle_config(state: 'AutoClickerState', zf: zipfile.ZipFile) -> Non
     # ungeprueft im laufenden Config-Objekt, und unbekannte
     # Schluessel gleich mit. Hineingeschrieben statt getauscht,
     # weil `state.config` das Modul-CONFIG ist (s. apply_config).
-    merged = AppConfig.from_dict({**state.config.to_dict(), **allowed})
+    with state.lock:
+        merged = AppConfig.from_dict({**state.config.to_dict(), **allowed})
+    # Atomar auf Platte schreiben, dann die laufende Config aktualisieren.
+    # Bei einem Schreibfehler bleibt die alte Config bestehen.
+    if not save_config(merged):
+        raise OSError("Einstellungen konnten nicht gespeichert werden.")
     with state.lock:
         apply_config(state.config, merged)
-    save_config(state.config)
 
 
 def import_bundle(state: 'AutoClickerState', filepath: str,
@@ -779,9 +1004,9 @@ def import_bundle(state: 'AutoClickerState', filepath: str,
                     "Bundle aus einer aelteren Fassung (vor den Sequenzordnern) — "
                     "es laesst sich nicht mehr einlesen. Die Sequenz im Studio neu "
                     "bauen; das ist inzwischen billiger als der Umweg.")
-            with _ImportTransaction(state):
+            with _ImportTransaction() as transaction:
                 return _import_sequence_bundle(
-                    state, zf, names, transform, import_sequences, import_config, merge)
+                    state, zf, names, transform, import_sequences, import_config, merge, transaction)
 
     except Exception as e:
         logger.error(f"Import fehlgeschlagen: {e}")

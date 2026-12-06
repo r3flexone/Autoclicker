@@ -6,6 +6,26 @@ APP_ID = "Autoclicker.SequenzStudio"
 class PlatformError(RuntimeError):
     """Eine angeforderte Systemaktion konnte nicht ausgeführt werden."""
 
+
+def wait_allowed(seconds: float, allowed=None) -> bool:
+    """Wartet `seconds`, aber fragt `allowed()` dazwischen. False = abbrechen.
+
+    Die Pause zwischen „Maus hinsetzen“ und „drücken“ in `send_click` war ein
+    blinder Schlaf: ein Stopp darin kam nicht mehr an, der Klick ging trotzdem
+    raus. Gefragt wird in 10-ms-Schritten und ein letztes Mal danach, damit
+    die Antwort für den Zeitpunkt des Drückens gilt. Ohne `allowed` ist es der
+    Schlaf von vorher.
+    """
+    import time
+    end = time.monotonic() + max(0.0, seconds)
+    while True:
+        if allowed is not None and not allowed():
+            return False
+        rest = end - time.monotonic()
+        if rest <= 0:
+            return allowed is None or bool(allowed())
+        time.sleep(min(0.01, rest))
+
 HOTKEY_RECORD = 1
 HOTKEY_UNDO = 2
 HOTKEY_CLEAR = 3

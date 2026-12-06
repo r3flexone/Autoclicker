@@ -4,6 +4,15 @@ Zieht Marktpreise und Rezepte aus der Idle-Clans-API, rechnet für jedes farmbar
 Gold/h unter Berücksichtigung der Account-Upgrades und exportiert das Ergebnis nach
 Excel. Läuft eigenständig – kein Import aus `autoclicker/`, kein Windows nötig.
 
+**Was soll ich jetzt farmen?** Im Studio unter „Markt“ und im ersten Excel-Blatt
+steht auf Platz 1 das selbst farmbare Produkt mit dem höchsten gemessenen
+Nettoertrag je Stunde. Die Rechnung berücksichtigt die Zeit aller Arbeitsschritte,
+die in `config.py` eingestellten Boni, Nebenprodukte, Marktsteuer und Materialkosten.
+Sie verkauft die Stundenproduktion in die aktuellen Gebote und nutzt bei Bedarf den NPC.
+Das zweite Excel-Blatt „Farmen 24 h“ ordnet die Aktivitäten nach dem mittleren
+Nettoertrag je Stunde, wenn du einen ganzen Tag farmst und in dieselben Gebote verkaufst.
+Fehlt die Messung, erscheint die Stundenschätzung als „Papier“. Der Tagesrang bleibt leer.
+
 ```bash
 pip install -r market_analysis/requirements.txt
 python market_analysis/analysis.py
@@ -17,8 +26,10 @@ python market_analysis/analysis.py
 | Datei | Zweck |
 |---|---|
 | `analysis.py` | Hauptlauf: API → Rechnung → Excel + Chart |
+| `run.py` | Startet den Lauf für das Studio und sperrt parallele Analysen aus Studio und Konsole |
 | `pricing.py` | Verkaufsweg, Zutatenpreise, Ketten, Verlässlichkeit – die rechnende Schicht – und die Marktwert-Datei für den Autoclicker (`export_market_values`) |
 | `recipes.py` | Reine, separat getestete Rezept-Normalisierung |
+| `activities.py` | Bezeichnungen und Anzahl der Tätigkeiten aus den aufgelösten Rezeptketten |
 | `orderbook.py` | Reine Orderbuch-, Geduld- und Trendberechnungen |
 | `history.py` | Laufhistorie in SQLite: was das Überschreiben der Excel-Datei verliert |
 | `verify.py` | Einzelne Items nachrechnen: jeder Zwischenschritt, dazu eine Ingame-Checkliste |
@@ -31,12 +42,12 @@ Dateien musst du normalerweise nicht anfassen.
 **Warum `pricing.py` und `history.py` eigene Module sind:** dort stehen die
 Entscheidungen, an denen der ganze Lauf hängt – an wen wird verkauft, was kostet eine
 Zutat, was kostet eine Kette. Solange sie in `analysis.py` zwischen DataFrames und
-Excel-Formatierung lagen, waren sie nur prüfbar, wenn pandas installiert ist; die CI
-installiert es nicht, also lief genau der rechnende Teil in keinem Test. Beide Module
+Excel-Formatierung lagen, waren sie nur mit pandas prüfbar. Beide Module
 kommen ohne pandas, Excel und Netz aus und stehen deshalb in `test_market_analysis.py`.
 Dasselbe gilt für das Schreiben von `marktwert.json`: `export_market_values` lag in
 `analysis.py`, brauchte pandas aber nie – und sein Test hing deshalb an pandas und lief
-in der CI nicht.
+in der schlanken Testumgebung nicht. Die volle CI-Variante installiert auch die
+Analysepakete und prüft die Stundenrechnung, die Rangfolge und den Export.
 
 ```bash
 python market_analysis/verify.py oak titanium_bar tuna   # beliebige Rezeptnamen
@@ -47,13 +58,24 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 
 | Sheet | Bedeutung |
 |---|---|
-| **Empfehlung** | **Die Antwort:** was bringt am meisten Gold pro Zeit, und geht es an Spieler oder NPC. Eine Zeile pro Item, nach `Gold/h realistisch` sortiert (s. „Wonach die Empfehlung sortiert ist") |
-| **Begruendung** | **Warum** ist ein Item gut oder nicht: eine Stunde Produktion durch die echten Kaufgebot-Stufen im Player Shop gerechnet – für die besten `REASON_CANDIDATES` (30) der Papier-Liste |
-| **Ketten** | Alles selbst gefarmt, nichts zugekauft. **Das ist die Zahl, die zählt.** |
+| **Zusammenfassung** | Alle selbst farmbaren Kandidaten nach Netto-Gold/h für eine Stunde. Messungen stehen vor Schätzungen. |
+| **Farmen 24 h** | Dieselben Kandidaten nach dem mittleren Netto-Gold/h über 24 Stunden. Aktivitäten mit fehlendem Tageswert stehen am Ende ohne Platz. |
+| **Verlauf** | Die besten `SUMMARY_TOP_N` (15) der Stundenrangliste je Lauf, für die letzten `SUMMARY_HISTORY_RUNS` (30) Läufe. Der neueste steht oben. |
+| **Empfehlung** | Vergleich aller Kandidaten mit Verkaufsweg, Zukauf und Verlässlichkeit. Die Sortierung berücksichtigt auch die eingestellte Verkaufsstrategie. |
+| **Begruendung** | Erlös beim Verkauf einer Stunde Produktion durch die echten Kaufgebote, dazu Preisvergleiche und 24-h-Rechnung |
+| **Ketten** | Zeit, Produktion, Nebenprodukte und nötiger Zukauf je Herstellungskette |
 | **Realistisch_Farmbar** | Nur Ketten mit `FullySelfSufficient` – keine Zutat muss gekauft werden |
 | **Nach_Skill_Level** | Verkaufbare Items sortiert nach Skill und Level |
 | **Rohdaten** | Jedes Rezept einzeln, Zutaten zum Ask-Preis gekauft. Ungefiltert |
 | **Preis_Sensitivitaet** | Gold/h über die 10 aktuellen Orderbook-Preispunkte je Item, plus NPC-Vergleichswert |
+
+Der Link oberhalb jeder Rangliste wechselt den Zeitraum. Für eine einzige
+Tätigkeit im Spielfenster wähle im Spaltenfilter **Farm-Schritte** den Wert
+**1**. Beim Angeln zählt Auto-Cook zum selben Schritt. Bei Titanbarren zeigt die
+Spalte **Farmaktivität** Titanerz abbauen → Kohle abbauen → Titanbarren schmelzen.
+Der Marktstand steht in der Titelzeile. Die **+**-Zeichen über den Spalten öffnen
+Preisvergleiche, Bonuswerte und technische Angaben. „Absatz über 24 h“ bewertet
+den Verkauf in die Gebote dieses Marktstands.
 
 ### Empfehlung lesen
 
@@ -65,6 +87,8 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 | `Gold/h Quelle` | `Orderbuch` (gemessen, gelb) oder `Papier` (nicht gemessen, grau und kursiv) |
 | `Gold/h gewichtet` | `Gold/h` mal Verlässlichkeit – der Sortierwert für Items **ohne** Messung |
 | `Gold/h` | der echte Ertrag pro Stunde, alles selbst gefarmt |
+| `Trank-Bonus/h` | was Potion of Trickery beim Sammeln dazubrächte – nicht im Rang (s. „Geklärte Abweichungen") |
+| `Gold/h ohne Ausrüstung` | der Standard: dieselbe Kette ohne Ausrüstung, die Zeit spart (Kleidung, Schmuck, Werkzeug). Clan-Bonus, Handschuhe und Perks bleiben. Papier-Wert, nicht gemessen, nicht im Rang |
 | `Verlässlichkeit` | 1,0 = planbar farmbar, kleiner = Nachschub nur zufällig oder ein Teil des Erlöses geht an den Zukauf |
 | `Gold/h (ungünstigster Fall)` | wie `Gold/h`, aber mit dem schlechteren Fall der Smelting-Magic-Reichweite (s. „Offene Punkte") |
 | `Hinweis` | warum abgewertet wurde |
@@ -113,9 +137,9 @@ mit etwas Zukauf ist so unplanbar wie das Schwächere von beiden. **Ein Verlust 
 gewichtet** – mit dem Faktor mal genommen stünde eine verlustreiche Kette mit Zukauf
 (Faktor 0) über jedem anderen Verlust.
 
-Der Lauf druckt dieselbe Top-Liste auch in die Konsole – für die schnelle Antwort
-braucht man die Excel gar nicht zu öffnen. Abgewertete Ketten zeigen dort beide Zahlen:
-`3.227.359 (6.454.719)`.
+Die Konsole druckt dieselbe Farmrangliste wie das erste Excel-Blatt und das Studio.
+Die Gewichtung für Verlässlichkeit und die konfigurierbare Geduldsstrategie stehen
+im separaten Blatt „Empfehlung“.
 
 ### Preis-Sensitivität und Chart
 
@@ -165,10 +189,12 @@ den NPC wie bei jedem leeren Buch.
 Weicht das Orderbuch stark vom Listenpreis ab, sagt die Bewertung das dazu: Bulk-Endpoint
 und Orderbuch sind zwei Momentaufnahmen.
 
-Gemessen werden die besten `REASON_CANDIDATES` (30) der nach Papier-Gold/h vorsortierten
-Liste – parallel (`ORDERBOOK_PARALLEL`), ein paar Sekunden. Alle Items zu messen (`0`) geht,
-bringt aber nichts: ein Papier-Wert ist eine Obergrenze, das Buch kann ihn nur drücken, und
-Platz 80 wird dadurch nicht zu Platz 5. Abschalten mit `SHOW_REASON_ANALYSIS = False`.
+Standardmäßig misst die Analyse alle auf dem Papier rentablen Kandidaten
+(`REASON_CANDIDATES = 0`). Ist das beste Gebot nach wenigen Stücken aufgebraucht,
+kann ein zunächst niedriger platziertes Farmziel gewinnen. Die parallelen Abrufe
+(`ORDERBOOK_PARALLEL`) brauchen bei gedrosselter API mehrere Minuten. Ein positiver
+Wert für `REASON_CANDIDATES` begrenzt die Anzahl. `SHOW_REASON_ANALYSIS = False`
+liefert eine ausdrücklich als Papier gekennzeichnete Rangliste.
 
 **`Gold/h realistisch` ist in der Empfehlung bei jeder Zeile gefüllt.** Bei den gemessenen
 steht die Messung (gelb), bei allen anderen der Papier-Wert (grau, kursiv), und die Spalte
@@ -283,10 +309,25 @@ wäre kürzer und liesse sich für den eigenen Account nicht mehr richtig einste
 
 | Upgrade | Schalter | spart | wirkt auf |
 |---|---|---|---|
-| Potion of Trickery | `POTION_OF_TRICKERY_ACTIVE` | 25 % (vorher 50 %) | Saatgut beim Farming |
+| Farming trickery (Konto-Upgrade) | `FARMING_TRICKERY_ACTIVE` | 50 % | Saatgut beim Farming – stand bis 02.12.2026 als „Potion of Trickery 25 %“ falsch da |
+| Plank bargain | `PLANK_BARGAIN_SAVE` | 100 % | Gold in allen Carpentry-Rezepten |
+| Delicate manufacturing | `DELICATE_MANUFACTURING_SAVE` | 20 % | Flachs in Stoff-Rezepten (Crafting), ausser Astronomical |
+| Potion of Trickery | `TRICKERY_GOLD_IN_GOLD_H` (aus) | 25 % Chance | Verkaufspreis (Grundwert) obendrauf beim Sammeln – immer als `Trank-Bonus/h` sichtbar |
 | Seed Storage | `SEED_STORAGE_ACTIVE` | 10 % | Saatgut beim Farming |
-| Ore Storage | `ORE_STORAGE_ACTIVE` | 10 % | Erz-Zeile der `*_bar`-Rezepte |
+| Material Storage (intern Ore Storage) | `ORE_STORAGE_ACTIVE` | 10 % | Erz-Zeilen der `*_bar`-Rezepte **und** die Stämme beim Planken-Schneiden (Carpentry-Block `planks`); Gold, Barren und Planken nie |
 | Smelting Magic | `SMELTING_MAGIC_ACTIVE` | 30 % | Erz-Zeile der `*_bar`-Rezepte |
+
+**Was die Lager einbringen, steht als eigene Zahl da** (`Lager-Bonus/h` in Empfehlung,
+Zusammenfassung und Historie, `storage` in der JSON): jede Kette wird ein zweites Mal ohne
+Seed und Material Storage gerechnet (`without_storage`), die Differenz ist der Bonus. Er
+steckt im Gold/h und damit im Rang – anders als der Trank sind die Lager fest gebaut.
+Selbst gefarmt heisst er weniger Sammelzeit je Stück (titanium_bar: 51,8 statt 56,1 s).
+
+**Seit dem 02.12.2026 sind Seed und Material Storage eingeschaltet** – alle
+Lager-Upgrades sind gebaut. Die übrigen Lager sind geprüft (Spieltexte, 02.12.2026) und
+ändern kein Gold/h: Food (Essen heilt 10 % mehr), Ammunition (+5 % Bogenschaden) und Key
+(10 % Schlüssel behalten) wirken nur im Kampf, Potion (Tränke halten 10 % länger) trifft
+keine Rezept-Kosten. „Seed Storage“ heisst im Spiel **Farming storage**.
 
 **Kombiniert wird multiplikativ** (`saving_factor`): zwei Upgrades, die je 10 % sparen,
 sparen zusammen 19 %, nicht 20 % – jedes greift auf das, was nach dem vorigen noch
@@ -307,8 +348,9 @@ Diese Perks geben **25 % XP für die zusätzlich erbeutete Ware** zurück – ge
 Fisherman/Lumberjack sonst unterschlagen. Schalter: `extra_yield_xp=True` beim jeweiligen
 Skill in `SKILLS`, Anteil über `EXTRA_YIELD_XP_SHARE`.
 
-**Standardmässig aus**, weil es ein eigener Kauf ist – wer The fisherman hat, hat nicht
-zwangsläufig auch Better fisherman. Der Zuschlag hängt am `yield_multiplier`, nicht an den
+Ein eigener Kauf – wer The fisherman hat, hat nicht zwangsläufig auch Better
+fisherman. **In diesem Account sind beide an** (Fishing, Woodcutting): das Spiel zeigt
+das +25 % am 02.12.2026 in den Detailfenstern von oak und sea_serpent. Der Zuschlag hängt am `yield_multiplier`, nicht an den
 Handschuhen (der Perk ist laut Wiki an The fisherman/The lumberjack gekoppelt):
 
 | Skill | `yield_multiplier` | XP-Faktor mit Schalter |
@@ -457,8 +499,8 @@ Ordner beantworten keine einzige Frage, ohne dass man sie alle öffnet.
 
 | Tabelle | Inhalt |
 |---|---|
-| `runs` | ein Eintrag je Lauf: Zeitpunkt, Codeversion, Config-Hash, Anzahl Items |
-| `items` | je Item und Lauf: Gebot, Angebot, gehandelter Tagesschnitt (`avg`), Volumen an beiden Bestpreisen, NPC-Preis, Kosten, Gold/h, gemessenes Gold/h, Verkaufsweg, Rang, Warnungen |
+| `runs` | Zeitpunkt, Codeversion, Config-Hash, Anzahl Items und die ausgegebene Farmübersicht mit Lauf-ID und allen gemessenen Preisbasen |
+| `items` | je Item und Lauf: Gebot, Angebot, gehandelter Tagesschnitt (`avg`), Volumen an beiden Bestpreisen, NPC-Preis, Kosten, Gold/h, gemessenes Gold/h, Verkaufsweg, Rang, Warnungen, Trank-Bonus (`trank_h`) und Standard ohne Ausrüstung (`gold_h_standard`) |
 | `orderbook` | Gebots- und Angebotsstufen – nur für die `HISTORY_ORDERBOOK_TOP_N` besten Kandidaten |
 | `daily` | verdichtete Tageswerte, wenn die Detailzeilen zu alt geworden sind |
 
@@ -481,13 +523,48 @@ Drei Regeln tragen das:
 | Detailzeilen je Item | 90 Tage, danach zu Tageswerten verdichtet | `HISTORY_DETAIL_DAYS` |
 | Orderbuchstufen | 30 Tage | `HISTORY_ORDERBOOK_DAYS` |
 | Tageswerte | 365 Tage | `HISTORY_DAILY_DAYS` |
-| Laufprotokolle | die jüngsten 100 | `HISTORY_RUN_LIMIT` |
+| Laufprotokolle | die jüngsten 100, ältere erst nach der Detailfrist | `HISTORY_RUN_LIMIT` |
+
+**Das Lauflimit löscht keine jungen Messwerte.** Details und Orderbuchstufen hängen
+am Lauf und gingen mit ihm: wer mehrmals täglich laufen liess, verlor mit dem 101. Lauf
+die Details von gestern, ohne Tageswert. Ein Lauf über dem Limit geht deshalb erst, wenn
+er älter ist als die Detailfrist — dann ist er schon zu Tageswerten verdichtet.
 
 **`avg` und `ask_vol` sind erst seit dem 11.10.2026 gefüllt.** Davor standen sie in
 `history_rows()` fest auf leer – die ersten 17 Läufe tragen keinen Handelsschnitt, nur
 Gebot und Angebot. Für „war das letzte Woche auch so?" ist der Schnitt aber die
 Zahl, die zählt: ein Gebot zeigt, was gerade oben steht, der Schnitt, was gehandelt
 wurde.
+
+**`trank_h` und `gold_h_standard` sind erst seit dem 02.12.2026 gefüllt.** Eine
+Datenbank von davor bekommt die Spalten beim Öffnen angehängt (`_add_missing`), alte
+Zeilen bleiben dort leer – „damals nicht erfasst", nicht 0.
+
+### Das Blatt „Verlauf"
+
+Die Historie zum Nachschauen in Excel, ohne SQL: je Lauf die besten `SUMMARY_TOP_N`
+selbst farmbaren Items mit Datum, Platz, Standard ohne Ausrüstung, mit Ausrüstung,
+Trank-Bonus und mit Trank – jüngster Lauf oben, mit Filter (z. B. auf ein Item, um
+seinen Verlauf zu sehen). Das Blatt wird bei jedem Lauf neu aus der Datenbank gebaut,
+die Excel-Datei darf also weiter überschrieben werden.
+
+- **Der aktuelle Lauf kommt aus dem Lauf selbst, die alten aus der Datenbank** – die
+  Historie wird erst nach dem Export geschrieben (nur erfolgreiche Läufe, s. o.), sonst
+  stünde er doppelt da.
+- **Ketten mit Zukauf fehlen**, in der Zusammenfassung wie im Verlauf: beide beantworten
+  „was farme ich", und otherworldly_bar mit 0,03 Stück je Stunde stünde sonst immer oben.
+  Der Platz zählt unter den selbst farmbaren, nicht der Rang der Empfehlung.
+- **Ein alter Lauf zeigt die Zahl von damals.** Seine Werte sind mit dem Code und der
+  Config jenes Tages entstanden (Codeversion und Config-Hash stehen in `runs`) – ein
+  Sprung im Verlauf kann also auch eine geänderte Rechnung sein, nicht nur der Markt.
+- **Ein Lauf ohne gespeicherte Übersicht** (`runs.uebersicht` leer, also vor dieser
+  Spalte) wird aus seinen Detailzeilen gebaut: Gold/h als „mit Ausrüstung“, der
+  Trank-Bonus daneben, der Standard, wie er gespeichert ist. Aus dem Config-Hash
+  wird dabei nichts geschlossen. Bis zum 06.12.2026 stand dort ein Rückschluss auf
+  `TRICKERY_GOLD_IN_GOLD_H`, und nach jeder Änderung an einer anderen Annahme in
+  `CONFIG_HASH_KEYS` glich der Hash keinem der beiden Werte mehr. Bei 35 von 45
+  Läufen standen Standard und Trank dann leer. Der Schalter war in keinem dieser
+  Läufe an.
 
 Das Orderbuch kostet **keinen zusätzlichen Request**: gespeichert wird, was das Sheet
 „Begruendung" ohnehin schon abgerufen hat. Abschalten mit `HISTORY_ENABLED = False`;
@@ -499,6 +576,51 @@ conn = history.open_db()
 history.trend_rows(conn, "yew_log")      # Preise, Mengen, Gold/h, Rang, Warnungen über die Zeit (jüngste 30 Zeilen, limit=...)
 history.last_runs(conn, 5)        # wann, mit welchem Code, welcher Config
 ```
+
+## Zusammenfassung für das Sequenz-Studio
+
+Neben der Excel-Datei entsteht `output/zusammenfassung.json`. Sie enthält die
+Stunden-Topliste und den Verlauf mit englischen Schlüsseln (`date`, `place`,
+`item`, `standard`, `gear`, `potion`, `with_potion`, `sold_to`) – leer bleibt `null`.
+Seit dem 02.12.2026 trägt jede gemessene Zeile dazu **Gebot gegen Schnitt**: die drei
+gehandelten Schnitte (`avg_day`, `avg_week`, `avg_month`), wie weit das Gebot unter oder
+über dem Monatsschnitt liegt (`vs_month`), den Trend (Tag gegen Woche gegen Monat) und
+was dieselbe Stunde zum jeweiligen Schnitt brächte (`gold_day` …, `gold_at_averages()` in
+`orderbook.py`: gleiche Menge, Kosten und Steuer, nur der Preis anders). Vom Nebenertrag
+zählen seit dem 03.12.2026 die **Drops der Werkzeuge** (Planke, Kohle) zu ihrem eigenen
+Schnitt, alles andere wie durchs Buch gemessen (`_side_at_averages`) – ein roher Rest,
+den das Buch nicht nimmt, würde zum Schnitt sonst wieder voll gezählt.
+Ein **Was-wäre-wenn**, nicht im Rang – zum Schnitt verkauft man nicht sofort; im Blatt
+„Begründung" stehen dieselben Werte als Spalten `Ø …` und `Gold/h zum Ø …`.
+
+Dazu **Werkzeug- und Lager-Bonus zum selben Preis** (`tools_day`, `tools_week`,
+`tools_month`, `tools_24h`, ebenso `storage_…`; im Blatt „Begründung" `Werkzeuge zum Ø …`
+und `Lager zum Ø …`, `_bonus_cells`). Jede Gegenrechnung verkauft die Produktion
+ohne das betreffende Upgrade in dasselbe Orderbuch. Die Differenz zum Ertrag mit
+Upgrade ergibt den Bonus. Haben Haupt- und Nebenprodukt dieselbe Item-ID, teilen sie
+sich die verfügbaren Gebote. Der Trank bringt direkt Gold. `product` enthält den Namen, unter dem das Item verkauft
+wird, wo er vom Rezept abweicht (`oak` → `oak_log`, `product_names()`); Schlüssel bleibt
+das Rezept.
+
+**Der 24-h-Test** (`gold_24h`, `price_24h` samt `_low`/`_high`, `day_share`, `day_verdict`;
+im Blatt „Begründung" die Spalten „Gold/h über 24 h", „Ø/Tiefster/Höchster Preis über
+24 h", „24 h vom Tageshandel", „24 h machbar"): eine ganze Tagesproduktion
+wird durchs Orderbuch verkauft, der Rest an den NPC, und je Stunde gemittelt. Bleiben
+davon ≥ 90 % des Stundenwerts, heisst das „ok", ab 70 % „knapp", darunter „nein"
+(`DAY_TEST_*`). Anlass war chestnut am 02.12.2026: eine Stunde ging zu 152 g weg, nach
+~8 h war der eine Käufer bedient (238.111 statt 322.155 Gold/h über den Tag). Der Rang
+bleibt bei einer Stunde. Der mittlere Stückpreis gilt für die verkauften Stücke.
+Ein Rest ohne Käufer bringt im Stundenertrag null Gold.
+
+Der Reiter **„Markt"** des Sequenz-Studios zeigt sie grafisch (Kacheln, Balken je Item,
+Verlauf eines Items) und startet die Analyse auf Knopfdruck als eigenen Prozess
+(`python -m market_analysis.run --studio`, Ausgabe in `output/analyse.log`). CLI
+und Studio teilen eine Prozesssperre für die Ausgabedateien.
+
+Kann `zusammenfassung.json` nicht geschrieben werden (etwa weil die Datei gesperrt
+ist), endet der Lauf mit Status 1, und der Reiter meldet ihn als fehlgeschlagen.
+Historie, Laufkennzahlen und `marktwert.json` werden trotzdem geschrieben, denn
+der Lauf ist durchgerechnet und hängt nicht an dieser Datei.
 
 ## Marktwert-Tabelle für den Autoclicker
 
@@ -530,16 +652,48 @@ Differenz steht in den `_Worst`-Spalten. Bei `titanium_bar` sind das 41 % Unters
 > Auflösen: 100 Bars schmelzen und den Verbrauch notieren. Bei titanium_bar wären es
 > 210 Erz + **630** Kohle (best) gegen 210 Erz + **900** Kohle (worst).
 
-**Auto-Cook-Chance.** `AUTO_COOK_CHANCE = 0.5` ist eine Annahme.
+**Guardian's trowel.** Sie zeigt ein „+5 %“ bei Farming; was die 5 % sind, ist nicht
+belegt, eingerechnet ist sie nicht. **Welche Erze für die Lamp „höherwertig“ sind**, ist nur
+für Titan belegt – gerechnet wird mit allen Erzen über dem Mining-Level von Kohle.
 
-> Auflösen: 100 Fischzüge, roh und gekocht zählen.
+## Geklärte Abweichungen zum Spiel
 
-**XP bei Woodcutting.** oak zeigt ingame 27,2 statt der gerechneten 26,25 – Faktor 1,554
-statt 1,50. Da wirkt eine Woodcutting-spezifische Quelle, die das Modell nicht kennt.
-Betrifft nur `XP/h` und `Gold per XP`, **nicht** Gold/h.
+**Planken beim Holzfällen sind Guardian's mallet** („10% chance to receive planks on top
+of logs“). Je **Aktion**, nicht je Stamm: oak zeigte ~162 Planken bei 1.619 Aktionen/h,
+die Analyse rechnet 161,9 – die doppelte Ausbeute des Lumberjacks verdoppelt sie nicht.
+Verkauft wird die Planke desselben Holzes als Nebenprodukt, auch durchs Orderbuch
+(`attach_plank_drops`, `GUARDIAN_MALLET_PLANK_CHANCE`). Guardian's brewing spoon spart
+10 % der Brau-Zutaten (`GUARDIAN_SPOON_INGREDIENT_SAVE`); der chisel gibt nur XP.
+Guardian's lamp gibt je Aktion 20 % Chance auf Kohle beim Erz über Kohle (titanium_ore:
++55,5 Kohle bei 278 Aktionen, `attach_coal_drops`). Was die Werkzeuge zusammen einbringen,
+steht als `Werkzeug-Bonus/h` (JSON `tools`) da – wie beim Lager-Bonus aus einer zweiten
+Rechnung ohne sie (`without_tools`: keine Drops, kein Spoon). Fest ausgerüstet, also im
+Rang; im Markt-Reiter ein violettes Stück im blauen Balken.
 
-**Daily Boost.** Das Wiki nennt +30 % XP für 2 h, gemessen wurden +4 %. Steht auf
-`DAILY_BOOST_ACTIVE = False` und betrifft ebenfalls nur die XP-Spalten.
+**+4 % XP sind Resin, nicht der Normalfall.** Die Detailfenster zeigten am 02.12.2026
+auf jedem Skill ein +4 % mit skillspezifischem Symbol – das war auch die alte Lücke bei
+oak (27,2 statt 26,25 XP je Aktion). Es kommt von Bonus-XP-Items (Resin), die nicht
+immer vorhanden sind; gerechnet wird deshalb **ohne** (`DAILY_BOOST_ACTIVE = False`).
+Ingame liegt XP/h dann 4 % über der Analyse. Betrifft nur die XP-Spalten, nicht Gold/h.
+
+**Gold-Beute beim Sammeln ist Potion of Trickery** (`GATHERING_GOLD_SHARE`). Der Trank
+gibt mit 25 % Chance den Verkaufspreis des gesammelten Items obendrauf. Die
+Detailfenster der Gathering-Skills zeigen das als Gold, gemessen **25 % des
+Grundwerts** je Stück (oak 11.000/h, coal_ore 3.742, titanium_ore 11.200, sea_serpent
+14.100 – je ±0,1 %); titanium_bar (Smithing) zeigt keins.
+
+Der Trank ist ein Verbrauchsgut wie Resin, deshalb zählt er **standardmässig nicht**
+ins Gold/h (`TRICKERY_GOLD_IN_GOLD_H = False`). Was er brächte, steht trotzdem bei
+jedem Item in der Spalte `Trank-Bonus/h` (Empfehlung, Ketten, Rohdaten) – auch für die
+Sammelschritte in Ketten (Erz im titanium_bar). Er geht nie durchs Orderbuch: er ist
+schon Gold. Mit `True` zählt er zusätzlich ins Gold/h und in die Rangfolge.
+
+**Was die Spiel-Schätzung anders rechnet** (kein Fehler hier): „Player market value"
+im Detailfenster ist der 1-Tages-Schnitt (titanium_bar: 909.135 / 267 = 3.405 g), die
+Analyse verkauft ins Gebot. Und „Estimated material loss" zieht die Smelting-Magic-
+Ersparnis nicht ab (titanium_bar: 3 × 154,7 + 9 × 11 = 563 g Grundwert je Aktion, genau
+150.400 / 267), während „Materials will last" sie anrechnet (57.900 / (3 × 0,7) ≈ 27.571
+Aktionen).
 
 ## Bekannte Vereinfachungen
 
@@ -667,7 +821,7 @@ Neues Werkzeug für einen Skill:
 
 Skill komplett ignorieren: `excluded=True`. Andere Smelting-Magic-Stufe:
 `SMELTING_MAGIC_SAVE`. Material-Ersparnisse ein- und ausschalten:
-`POTION_OF_TRICKERY_ACTIVE`, `SEED_STORAGE_ACTIVE`, `ORE_STORAGE_ACTIVE`.
+`FARMING_TRICKERY_ACTIVE`, `SEED_STORAGE_ACTIVE`, `ORE_STORAGE_ACTIVE`.
 Langzeit-Durchschnitte in den Rohdaten: `SHOW_LONGTERM_AVERAGES = True` – kostet einen
 Request pro Item, also Minuten.
 

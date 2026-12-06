@@ -118,6 +118,11 @@ Vier Entscheidungen, die gemessen sind und nicht geraten:
   kalten 9 von 14 — und die fünf Ausfälle waren vier Zeitüberschreitungen plus
   ein Treffer, der beim zweiten Lauf sass. Was hier lange wie eine Grenze des
   Modells aussah, war zum grössten Teil der Kaltstart.
+- **OCR-Sprachcodes werden je Engine übersetzt** (`language_codes()` in
+  `ocr.py`): EasyOCR will „en“/„de“, Tesseract „eng“/„deu“. Die Config trägt
+  „en“ und wurde durchgereicht — Tesseract bekam „en+de“, was keine
+  Installation hat. Fehlende Tesseract-Sprachdaten meldet `ocr.py` einmal mit
+  Paketnamen. Unbekannte Codes gehen unverändert durch.
 - **Ein Timeout ist nicht dasselbe wie „nicht erkannt".** Beides als `None`
   zu melden war der Fehler: an einem echten Bestand brauchten die **ersten
   vier** Aufrufe je über 120 Sekunden (LM Studio lädt das Modell), die
@@ -330,12 +335,32 @@ es die Marker-Farben.
   **Punkt-IDs sind sequenzlokal**, und damit ist die ganze ID-Zuordnung
   entfallen: zwei Sequenzen dürfen beide einen Punkt #7 haben, das ist kein
   Konflikt, sondern sind zwei Punkte. Kollidieren können nur noch die
-  Ordner*namen*, und dort weicht `merge=True` auf `<name>_2` aus.
+  Ordner*namen*, und dort bekommt bei `merge=True` der **Anzeigename** die
+  Nummer („Raid 2“), der Ordner folgt ihm (`raid_2`) — dieselbe Form wie beim
+  Duplizieren im Studio. Bis zum 06.12.2026 wich nur der Ordner aus, und der
+  Anzeigename wurde zum Ordnernamen: in der Liste stand `raid_2`, die
+  Sanitize-Regel verkehrt herum (s. `editors/sequence_studio/CLAUDE.md`).
 
-  **`_ImportTransaction` sichert weiterhin vor der ersten Änderung** und rollt
-  bei jedem Fehler zurück. Gesichert wird `config.json` und **jede** Datei unter
-  `sequences/` — nicht nur die JSONs, denn ein Ordner-Bündel ersetzt ganze
-  Sequenzordner samt Vorlagen und gemerkten Bildern.
+  **Was ein Import tun wird, sagt `import_plan()` vorher — mit derselben Regel.**
+  Beide fragen `_sequence_target()`, und die Vorschau zählt dabei mit, was
+  derselbe Durchgang schon belegt hätte: zwei Kopien in einem Bündel ergeben
+  „Raid 2“ und „Raid 3“, nicht zweimal „Raid 2“. Eine zweite Rechnung „nur für
+  die Vorschau“ wäre eine Vorschau, die etwas anderes zeigt, als dann passiert.
+  Eine Sequenz, deren `sequence.json` im Bündel nicht lesbar ist, steht als
+  „nicht lesbar“ da — der Import bricht an ihr ab, und das soll man vorher
+  wissen. Welche Einstellungen nie mitreisen, sagt `import_kept_settings()`
+  aus `_SENSITIVE_CONFIG_KEYS`, beschriftet über `config_meta.py`.
+
+  **Ein gescheitertes Speichern der Einstellungen ist ein gescheiterter Import.**
+  `_import_bundle_config` schreibt die neuen Werte atomar und übernimmt sie
+  danach im laufenden Prozess. Bei einem Schreibfehler bleiben beide alten
+  Stände erhalten und die Transaktion nimmt die Sequenzimporte zurück.
+
+  **`_ImportTransaction` verschiebt nur betroffene Sequenzordner.** Der neue
+  Ordner wird vollständig neben dem Ziel vorbereitet, dann wird der bisherige
+  in den Arbeitsordner verschoben. Bei einem Fehler werden installierte Ordner
+  in umgekehrter Reihenfolge zurückgetauscht. Scheitert ein Rücktausch, meldet
+  der Import den Pfad zu den verbleibenden Sicherungen.
 
   **Ein Bündel ist eine fremde Datei, also wird jeder Pfad darin geprüft**
   (`_safe_bundle_path` + eine `resolve()`-Gegenprobe in
@@ -352,6 +377,38 @@ es die Marker-Farben.
   mit Punkt-IDs und keine eigenen Regionen — ihre Punkte stehen in der
   `sequence.json` und werden dort genau einmal umgerechnet. Mitgerechnet wäre
   jeder Bibliotheks-Klick zweimal verschoben.
+
+  **Der Teilen-Ordner (`share_folder`) teilt BÜNDEL, nicht `sequences/`.** Der
+  Nutzer wollte einen Ordner für OneDrive & Co.; den Sequenzordner selbst dort
+  hineinzulegen wäre der kürzere Weg und der falsche: jeder PC hat eigene
+  Monitore und Fensterlage, und erst der Import rechnet die Punkte um — ein
+  synchronisiertes `sequences/` übernähme sie 1:1. Dazu kämen Konfliktkopien,
+  sobald zwei PCs gleichzeitig speichern, und Vorlagen, die OneDrive „bei
+  Bedarf“ noch gar nicht heruntergeladen hat, wenn der Scan sie braucht.
+  `export_target()` sagt, wohin geschrieben wird, `list_bundles()` was zum
+  Einlesen daliegt — Studio und Konsole fragen beide dieselben zwei Funktionen.
+  Sechs Regeln:
+
+  - **Kein stilles Ausweichen.** Ist der Ordner eingestellt, aber nicht da,
+    wird nicht exportiert. Ein Bündel unter `exports/` käme auf keinem anderen
+    PC an, und genau dafür war der Ordner eingestellt.
+  - **Geschrieben wird unter `<datei>.part`**, erst am Ende umbenannt. Sonst
+    sähe der andere PC ein halbes ZIP, und ein Export, der mittendrin
+    scheitert, schnitte das alte Bündel ab — die Fassung, die die anderen PCs
+    gerade haben.
+  - **Die Liste öffnet keine Datei.** Manifeste liest erst `read_manifest()` für
+    das eine angeklickte Bündel; sonst holte jeder Blick in den Reiter jedes
+    Bündel aus der Cloud.
+  - **Der Pfad reist nicht mit** (`_SENSITIVE_CONFIG_KEYS`): er heisst auf
+    jedem PC anders.
+  - **Die Sicherung vor einer Kalibrierung bleibt unter `exports/`** — sie
+    gehört diesem PC.
+  - **Ein Bündel trägt `created`** (Ortszeit). Die Dateizeit sagt nach einem
+    Sync nur, wann es HIER ankam. Bis dahin las der Teilen-Reiter das Feld,
+    und der Export schrieb es nie.
+
+  `export_bundle(sequences=[…])` nimmt einzelne Sequenzen; ein Name, den es
+  nicht gibt, ist ein Fehler statt eines stillen Weglassens.
 
 ## Fernstart über Discord (`remote/`)
 
@@ -412,12 +469,18 @@ Die Entscheidungen, und warum:
   nicht in der `sequence.json`. Die Datei ist `.gitignore`d; eine unlesbare
   wird gemeldet und **nicht** überschrieben (darin steht ein Token). Den Token
   bekommt die Seite des Studios nie zurück, nur `token_set`.
-- **Nie nachfeuern.** Beim Verbinden gilt die neueste Nachricht als gelesen;
-  ein `!start`, dessen Startzeit vorbei ist (weniger als `MIN_REMAINING`
-  übrig), startet nicht und sagt das; ein `!stop`/`!status` über eine Minute
-  alt wird nicht beantwortet. Wird der Fernstart ausgeschaltet, verfallen
-  Antworten, die der Hauptprozess noch geschickt hat — später nachgereicht
-  wären sie Antworten auf eine Frage von gestern.
+- **Nie nachfeuern.** Beim ersten Verbinden gilt die neueste Nachricht als gelesen.
+  Nach einem Netzausfall im selben Kanal behält der Bot seinen Lesestand,
+  damit ein frischer `!stop` aus der Pause nicht verloren geht. Ein `!start`,
+  dessen Startzeit vorbei ist (weniger als `MIN_REMAINING` übrig), startet
+  nicht und sagt das. Ein Befehl, der älter als eine Minute ist (`MAX_AGE`),
+  bekommt gar keine Antwort, auch ein `!start` nicht: so alt wird er nur, wenn
+  der Bot ihn nach einer Pause nachliest. Für den Start fehlte die Grenze
+  zuerst, und nach einer Nacht ohne Netz stand für jeden verpassten Start ein
+  „zu spät“ im gemeinsamen Kanal, bis zu fünfzig auf einmal. Wird der
+  Fernstart ausgeschaltet, verfallen Antworten, die der Hauptprozess noch
+  geschickt hat — später nachgereicht wären sie Antworten auf eine Frage von
+  gestern.
 - **Fremde bekommen keine Antwort.** Es zählt die Discord-ID, nie der Name.
   Ein nicht freigegebener Absender erfährt nichts, steht aber im Studio unter
   „Zuletzt im Kanal“ mit einem „erlauben“-Knopf: die ID muss niemand im

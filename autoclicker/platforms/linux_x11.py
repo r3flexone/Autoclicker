@@ -14,7 +14,7 @@ import threading
 import time
 
 from .common import (
-    APP_ID, HOTKEY_BINDINGS, KEY_NAMES, PlatformError,
+    APP_ID, HOTKEY_BINDINGS, KEY_NAMES, PlatformError, wait_allowed,
 )
 from ..utils import err, warn
 
@@ -100,6 +100,15 @@ def get_screen_size() -> tuple[int, int] | None:
         return None
 
 
+def get_screen_scale() -> float:
+    """1.0: X11 rechnet Fenster in denselben Pixeln, die MSS misst.
+
+    Eine Skalierung wie unter Windows (logische Pixel × Faktor) gibt es dort
+    nicht systemweit; GTK- oder Qt-Faktoren gelten je Programm.
+    """
+    return 1.0
+
+
 def capture_screen(region=None):
     """Screenshot über MSS; Ergebnis ist ein PIL-RGB-Bild."""
     try:
@@ -151,12 +160,14 @@ def set_cursor_pos(x: int, y: int) -> bool:
 
 
 def send_click(x: int, y: int, move_delay: float = 0.01,
-               post_delay: float = 0.05) -> bool:
+               post_delay: float = 0.05, allowed=None) -> bool:
+    """Linksklick; `allowed` wie im Windows-Backend (kein Drücken nach einem Stopp)."""
     try:
         _, mouse = _pynput()
         controller = mouse.Controller()
         controller.position = (int(x), int(y))
-        time.sleep(max(0.0, move_delay))
+        if not wait_allowed(move_delay, allowed):
+            return False
         controller.click(mouse.Button.left)
         time.sleep(max(0.0, post_delay))
         return True
@@ -311,7 +322,7 @@ def _window_rect(window, root) -> tuple[int, int, int, int] | None:
     from Xlib import error as xerror
     try:
         geom = window.get_geometry()
-        pos = window.translate_coords(root, 0, 0)
+        pos = root.translate_coords(window, 0, 0)
         x = int(getattr(pos, "dst_x", getattr(pos, "x", 0)))
         y = int(getattr(pos, "dst_y", getattr(pos, "y", 0)))
         width, height = int(geom.width), int(geom.height)
@@ -469,9 +480,12 @@ def poll_hotkey() -> int | None:
         return None
 
 
-def flush_hotkey_messages() -> None:
-    while poll_hotkey() is not None:
-        pass
+def flush_hotkey_messages() -> list:
+    """Verwirft aufgestaute Hotkeys und sagt, welche es waren (s. `main.py`)."""
+    dropped = []
+    while (hotkey_id := poll_hotkey()) is not None:
+        dropped.append(hotkey_id)
+    return dropped
 
 
 def unregister_hotkeys() -> None:

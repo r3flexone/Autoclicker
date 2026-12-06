@@ -1,0 +1,286 @@
+"""Rauchtest Markt-Reiter: Zusammenfassung der Marktanalyse im Fenster.
+
+Die Vertragssuite ruft `market_data()` direkt auf — also genau so, wie die Seite
+es *nicht* tut. Was sie nicht sehen kann: ob der Reiter aufgeht, ob die Kacheln
+und das Balkendiagramm gezeichnet werden, ob ein Klick auf eine Zeile den
+Verlauf rechts austauscht, und ob ein Leerzustand den Start anbietet.
+Gestartet wird die Analyse hier nicht — das wäre ein echter Netzzugriff.
+"""
+
+import json
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+from ._bridge import Window, main, make_expect, sandbox
+
+
+def _row(date, place, item, gear, standard=None, potion=None, sold_to="Spieler"):
+    return {"date": date, "place": place, "item": item, "gear": gear,
+            "standard": standard, "potion": potion,
+            "with_potion": gear + potion if potion is not None else None,
+            "sold_to": sold_to}
+
+
+def setup(with_file=True):
+    from autoclicker.editors.sequence_studio.bridge import StudioBridge
+    from autoclicker.editors.sequence_studio.bridge_market import MARKET_SUMMARY_FILE
+    from autoclicker.models import ClickPoint, LoopPhase, Sequence, SequenceStep
+
+    sandbox("rauch_markt_")
+    seq = Sequence(name="Farm", loop_phases=[LoopPhase(name="A", steps=[
+        SequenceStep(point_id=1)])], points=[ClickPoint(id=1, x=100, y=100, name="A")])
+    if with_file:
+        now = "2026-12-02 20:25"
+        top = [dict(_row(now, 1, "cooked_anglerfish", 288872, 112660, 8502),
+                    source="Papier", rank_gold=297374),
+               # Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g, steigend.
+               dict(_row(now, 2, "oak", 239043, 93227, 11053),
+                    storage=17759, tools=20201,
+                    gold_24h=180000, price_24h=61.5, price_24h_low=42, price_24h_high=72, day_share=2.4, day_verdict="knapp",
+                    bid=72, avg_day=99, avg_week=96, avg_month=85, vs_month=-0.1529,
+                    trend="steigend", gold_day=333313, gold_week=323213, gold_month=286178,
+                    product="oak_log", tools_month=30000, storage_month=21000),
+               _row(now, 3, "titanium_platebody", 190390, 76809, 6258, "NPC-Vendor")]
+        history = top + [_row("2026-10-04 02:07", 1, "oak", 319845),
+                         _row("2026-09-13 10:43", 1, "oak", 356880)]
+        path = Path(MARKET_SUMMARY_FILE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"created": now, "top": top, "history": history}),
+                        encoding="utf-8")
+    return StudioBridge(seq, Path("sequences/farm/sequence.json"), "sequences")
+
+
+@patch("autoclicker.editors.sequence_studio.bridge_market._repo_root", new=Path.cwd)
+def run():
+    error = []
+    expect = make_expect(error)
+
+    with Window(setup()) as f:
+        f.tab("market")
+
+        expect(f.count("#mkt-middle .mkt-tile") == 4,
+               f"4 Kacheln erwartet, da: {f.count('#mkt-middle .mkt-tile')}")
+        middle = f.text("#mkt-middle")
+        expect("297.374" in middle and "Grösster Trank-Bonus" in middle,
+               f"die Kacheln nennen nicht das Beste: {middle[:200]!r}")
+        expect("Schätzung" in f.text(".mkt-row:nth-of-type(1) .mkt-badge")
+               and "Schätzung" in f.text(".mkt-tile:nth-of-type(2)"),
+               "der Papierwert muss in Rangzeile und Spitzenkachel erkennbar sein")
+        expect(f.count(".mkt-row") == 3, f"3 Zeilen erwartet, da: {f.count('.mkt-row')}")
+        # EIN Balken je Zeile, gestapelt: grau (ohne Ausruestung), blau, Trank.
+        expect(f.count(".mkt-row .mkt-bar") == 3,
+               f"ein Balken je Zeile erwartet, da: {f.count('.mkt-row .mkt-bar')}")
+        expect(f.count(".mkt-bar .mkt-standard") == 3 and f.count(".mkt-bar .mkt-gear") == 3
+               and f.count(".mkt-bar .mkt-storage") == 3 and f.count(".mkt-bar .mkt-tools") == 3
+               and f.count(".mkt-bar .mkt-potion") == 3,
+               "nicht jeder Balken traegt alle fuenf Stufen")
+        tools = f.page.eval_on_selector_all(
+            ".mkt-bar .mkt-tools", "els => els.map(e => e.getBoundingClientRect().width)")
+        expect(tools[1] > 0 and tools[0] == 0, f"nur oak hat einen Werkzeug-Bonus: {tools!r}")
+        # Das Lager-Stueck hat nur oak (17.759) - und es steckt IM blauen Wert.
+        storage = f.page.eval_on_selector_all(
+            ".mkt-bar .mkt-storage", "els => els.map(e => e.getBoundingClientRect().width)")
+        expect(storage[1] > 0 and storage[0] == 0 and storage[2] == 0,
+               f"nur oak hat einen Lager-Bonus: {storage!r}")
+        # Wo das Grau endet, steht der Standard: beim Besten 112.660 von 297.374
+        # (gold am Ende) - also deutlich vor der Mitte des Balkens.
+        share = f.page.eval_on_selector(
+            ".mkt-row .mkt-bar",
+            "b => b.querySelector('.mkt-standard').getBoundingClientRect().width"
+            " / [...b.children].reduce((s, c) => s + c.getBoundingClientRect().width, 0)")
+        expect(abs(share - 112660 / 297374) < 0.02,
+               f"das Grau zeigt nicht den Standard: {share:.3f}")
+        expect("(NPC)" in middle, "der NPC-Verkauf steht nicht am Namen")
+        expect(f.count(".mkt-tick") >= 4, "die Achse hat keine Striche")
+        # Der ganze Balken des Besten ist der laengste.
+        widths = f.page.eval_on_selector_all(
+            ".mkt-row .mkt-bar", "els => els.map(b => [...b.children].reduce("
+            "(s, c) => s + c.getBoundingClientRect().width, 0))")
+        expect(widths == sorted(widths, reverse=True) and widths[0] > 0,
+               f"die Balken folgen nicht dem Gold/h: {widths!r}")
+
+        right = f.text("#mkt-right")
+        expect("VERLAUF" in right and right.count("Platz") == 1,
+               f"rechts gehoert der Verlauf des Besten (ein Lauf): {right[:200]!r}")
+        left = f.text("#mkt-left")
+        expect("Analyse starten" in left and "Letzter Lauf · 02.12.26 20:25" in left,
+               f"links fehlen Start und Stand: {left[:200]!r}")
+        expect("−15 % ↗" in f.text(".mkt-row:nth-of-type(2)"),
+               f"die Marke Gebot gegen Monatsschnitt fehlt: {f.text('.mkt-row:nth-of-type(2)')!r}")
+        f.image("markt")
+        # **Der Stückpreis steht neben dem Balken** und folgt der Basis; beim
+        # NPC-Verkauf steht keiner. Die Knöpfe: 24 h ganz hinten.
+        oak_price = ".mkt-row:nth-of-type(2) .mkt-price"
+        expect(f.text(oak_price) == "72 g", f"Stückpreis von oak (Gebot): {f.text(oak_price)!r}")
+        expect(f.text(".mkt-row:nth-of-type(3) .mkt-price") == "", "beim NPC steht kein Stückpreis")
+        buttons = f.page.eval_on_selector_all("#mkt-middle .segment button",
+                                              "els => els.map(e => e.textContent.trim())")
+        expect(buttons == ["Jetzt", "Ø Tag", "Ø Woche", "Ø Monat", "24 h"],
+               f"Reihenfolge der Preisknöpfe: {buttons!r}")
+
+        # **Umschalten auf den Monatsschnitt verlaengert oak** (286.178 statt
+        # 239.043) — und ohne Schnitt (nicht gemessen) wird eine Zeile blass.
+        bar = ".mkt-row:nth-of-type(2) .mkt-bar"
+        length = ("b => [...b.children].reduce((s, c) => s + c.getBoundingClientRect().width, 0)")
+        before = f.page.eval_on_selector(bar, length)
+        piece = "b => b.getBoundingClientRect().width"
+        tools_now = f.page.eval_on_selector(bar + " .mkt-tools", piece)
+        storage_now = f.page.eval_on_selector(bar + " .mkt-storage", piece)
+        f.click_text("#mkt-middle .segment button", "Ø Monat")
+        after = f.page.eval_on_selector(bar, length)
+        # **Werkzeuge und Lager folgen dem Preis** (die Planke zum Planken-Schnitt):
+        # die Achse bleibt beim Umschalten stehen, also wachsen sie im Verhältnis.
+        tools_month = f.page.eval_on_selector(bar + " .mkt-tools", piece)
+        storage_month = f.page.eval_on_selector(bar + " .mkt-storage", piece)
+        expect(abs(tools_month / tools_now - 30000 / 20201) < 0.03,
+               f"Werkzeuge zum Ø Monat: {tools_now} -> {tools_month}")
+        expect(abs(storage_month / storage_now - 21000 / 17759) < 0.03,
+               f"Lager zum Ø Monat: {storage_now} -> {storage_month}")
+        expect(after > before * 1.1, f"zum Monatsschnitt muss oak laenger sein: {before} -> {after}")
+        expect(f.text(oak_price) == "85 g", f"Stückpreis zum Ø Monat: {f.text(oak_price)!r}")
+        # **Das Rot bleibt**, im selben Verhältnis wie beim Gebot (93.227 / 239.043).
+        red = f.page.eval_on_selector(
+            bar, "b => b.querySelector('.mkt-standard').getBoundingClientRect().width"
+            " / [...b.children].slice(0, 4).reduce((s, c) => s + c.getBoundingClientRect().width, 0)")
+        expect(abs(red - 93227 / 239043) < 0.02, f"das Rot fehlt beim Ø Monat: {red:.3f}")
+        expect("Was-wäre-wenn" in f.text("#mkt-middle"), "der Hinweis aufs Was-wäre-wenn fehlt")
+        expect(f.count(".mkt-row.no-value") == 2,
+               f"zwei Zeilen ohne Schnitt erwartet, da: {f.count('.mkt-row.no-value')}")
+        f.image("markt_monat")
+        f.click_text("#mkt-middle .segment button", "24 h")
+        day = f.page.eval_on_selector(bar, length)
+        expect(day < before * 0.9, f"ueber 24 h muss oak kuerzer sein: {before} -> {day}")
+        expect("Ein ganzer Tag durchs Buch" in f.text("#mkt-middle"), "der Hinweis zum 24-h-Test fehlt")
+        # Bei 24 h die Spanne durchs Buch, das Mittel im Tooltip.
+        expect(f.text(oak_price) == "42–72 g", f"Preisspanne über 24 h: {f.text(oak_price)!r}")
+        tip = f.page.eval_on_selector(oak_price, "e => e.title")
+        expect("61,5 g" in tip, f"das Mittel fehlt im Tooltip: {tip!r}")
+        fits = f.page.eval_on_selector(oak_price, "e => e.scrollWidth <= e.clientWidth")
+        expect(fits, "die Spanne passt nicht in ihre Spalte")
+        f.image("markt_24h")
+        f.click_text("#mkt-middle .segment button", "Jetzt")
+        # Die Marke: oak ist "knapp" (~), die anderen ohne Messung ohne Zeichen.
+        expect(f.count(".mkt-day.tight") == 1
+               and f.count(".mkt-row:nth-of-type(2) .mkt-day.tight .icon-warn") == 1,
+               "die 24-h-Marke von oak fehlt")
+        # **Die Legende passt in eine Zeile** - ein Wort je Eintrag, der Rest im Tooltip.
+        rows = f.page.eval_on_selector(
+            ".mkt-legend", "e => new Set([...e.children].map(c => c.offsetTop)).size")
+        expect(rows == 1, f"die Legende bricht um: {rows} Zeilen")
+        # **Die Legende schaltet**: Trank aus -> kein Gold mehr in den Balken, die
+        # Zeilen bleiben stehen; nochmal -> zurück.
+        potion = ("els => els.map(e => e.getBoundingClientRect().width)")
+        expect(max(f.page.eval_on_selector_all(".mkt-bar .mkt-potion", potion)) > 0,
+               "vor dem Ausschalten muss es einen Trank-Anteil geben")
+        f.click_text("#mkt-middle .mkt-legend-item", "Trank")
+        expect(max(f.page.eval_on_selector_all(".mkt-bar .mkt-potion", potion)) == 0,
+               "ausgeschaltet darf der Trank nicht mehr gezeichnet werden")
+        expect(f.count(".mkt-legend-item.off") == 1 and f.count(".mkt-row") == 3,
+               "ausgeschaltet: genau ein Eintrag blass, alle Zeilen noch da")
+        f.image("markt_ohne_trank")
+        f.click_text("#mkt-middle .mkt-legend-item", "Trank")
+        expect(f.count(".mkt-legend-item.off") == 0
+               and max(f.page.eval_on_selector_all(".mkt-bar .mkt-potion", potion)) > 0,
+               "der zweite Klick holt den Trank nicht zurück")
+        # **Der Standard ist immer da** - sein Eintrag ist kein Schalter.
+        expect(f.count(".mkt-legend button.mkt-legend-item") == 4
+               and f.count(".mkt-legend .mkt-legend-item.fixed") == 1,
+               "vier Schalter und ein fester Standard erwartet")
+        # **Werkzeuge und Lager aus: oak wird kürzer** - um genau ihre Stücke,
+        # und das Rot bleibt.
+        whole = ("els => els.map(b => [...b.children].reduce("
+                 "(s, c) => s + c.getBoundingClientRect().width, 0))")
+        before = f.page.eval_on_selector_all(".mkt-row .mkt-bar", whole)
+        extra = [t + s for t, s in zip(
+            f.page.eval_on_selector_all(".mkt-bar .mkt-tools", potion),
+            f.page.eval_on_selector_all(".mkt-bar .mkt-storage", potion))]
+        f.click_text("#mkt-middle .mkt-legend-item", "Werkzeuge")
+        f.click_text("#mkt-middle .mkt-legend-item", "Lager")
+        after = f.page.eval_on_selector_all(".mkt-row .mkt-bar", whole)
+        expect(extra[1] > 0 and all(abs(b - e - a) < 1 for b, e, a in zip(before, extra, after)),
+               f"Werkzeuge/Lager aus muss um ihr Stück kürzen: {before!r} -> {after!r}")
+        # **Ausrüstung aus: nur noch Rot** (und der Trank).
+        f.click_text("#mkt-middle .mkt-legend-item", "Ausrüstung")
+        blue = f.page.eval_on_selector_all(".mkt-bar .mkt-gear", potion)
+        red = f.page.eval_on_selector_all(".mkt-bar .mkt-standard", potion)
+        expect(max(blue) == 0 and min(red) > 0, f"ohne Ausrüstung: Blau {blue!r}, Rot {red!r}")
+        f.image("markt_nur_standard")
+        for label in ("Werkzeuge", "Lager", "Ausrüstung"):
+            f.click_text("#mkt-middle .mkt-legend-item", label)
+        expect(f.count(".mkt-legend-item.off") == 0, "nicht alles kommt zurück")
+        expect(f.count(".mkt-row.no-value") == 0, "zurueck beim Gebot ist keine Zeile blass")
+
+        # **Ein Klick auf eine Zeile tauscht den Verlauf aus** — oak stand in
+        # drei Laeufen oben.
+        f.click(".mkt-row:nth-of-type(2)")
+        expect(f.count(".mkt-row.on") == 1, "genau eine Zeile muss gewaehlt sein")
+        right = f.text("#mkt-right")
+        expect(right.count("Platz") == 3, f"der Verlauf von oak fehlt: {right[:300]!r}")
+        expect(f.page.eval_on_selector("#mkt-right select", "e => e.value") == "oak",
+               "die Auswahl rechts folgt dem Klick nicht")
+        expect("VERLAUF VON OAK_LOG" in right, f"der Titel nennt das Produkt nicht: {right[:80]!r}")
+        # Angezeigt wird das Produkt, gewählt bleibt das Rezept (Schlüssel des Verlaufs).
+        expect("oak_log" in f.text(".mkt-row:nth-of-type(2)"), "die Zeile nennt das Produkt nicht")
+        f.image("markt_verlauf")
+
+        # **Ein Klick auf einen Lauf links zeigt dessen Auswertung.** Drei Läufe:
+        # der letzte und zwei ältere (nur oak bzw. oak stand oben).
+        expect(f.count("#mkt-left .rep-session") == 3,
+               f"3 Läufe erwartet, da: {f.count('#mkt-left .rep-session')}")
+        f.click_text("#mkt-middle .segment button", "Ø Monat")
+        f.click("#mkt-left .rep-session:nth-of-type(2)")
+        middle = f.text("#mkt-middle")
+        expect("Lauf vom 04.10.26 02:07" in middle and f.count(".mkt-row") == 1,
+               f"der ältere Lauf steht nicht in der Mitte: {middle[:300]!r}")
+        expect("ohne Standard und Trank" in middle,
+               "ein Lauf von vor der Erfassung muss das sagen")
+        expect(f.count(".mkt-row.no-value") == 0 and f.count(".mkt-basis") == 0
+               and f.page.eval_on_selector(".mkt-row .mkt-gear", piece) > 0,
+               "ein älterer Lauf muss seine verfügbare Preisbasis zeigen")
+        expect(f.count("#mkt-left .rep-session.on") == 1, "genau ein Lauf muss gewählt sein")
+        f.image("markt_alter_lauf")
+        f.click("#mkt-left .rep-session:nth-of-type(1)")
+        expect(f.count(".mkt-row") == 3, "zurück auf den letzten Lauf fehlen die Zeilen")
+        error.extend(f.error)
+
+    # **Durchgelaufen ist grün und ohne Ausgabe**; abgebrochen zeigt die Zeilen.
+    from autoclicker.editors.sequence_studio.bridge_market import MARKET_LOG_FILE
+
+    class _Done:
+        def __init__(self, code):
+            self.code = code
+
+        def poll(self):
+            return self.code
+
+    for code, label in ((0, "fertig"), (1, "abgebrochen")):
+        b = setup()
+        Path(MARKET_LOG_FILE).write_text("⚠ 49 Items mit LiquidityWarning\nMarktwerte gespeichert\n",
+                                         encoding="utf-8")
+        # Sechs Sekunden Laufzeit, wie ein echter Lauf mit warmem Netz.
+        b._market_proc, b._market_started = _Done(code), time.time() - 6
+        with Window(b) as f:
+            f.tab("market")
+            if code == 0:
+                expect(f.count("#mkt-left .mkt-done") == 1, "die grüne Meldung fehlt")
+                expect(f.count("#mkt-left .mkt-log") == 0, "nach dem Ende darf keine Ausgabe stehen")
+            else:
+                expect(f.count("#mkt-left .mkt-done") == 0, "ein Abbruch ist nicht grün")
+                expect(f.count("#mkt-left .mkt-log") == 1, "ein Abbruch muss seine Zeilen zeigen")
+            f.image("markt_" + label)
+            error.extend(f.error)
+
+    # Ohne Datei: ein Leerzustand, der den Start anbietet — kein leerer Reiter.
+    with Window(setup(with_file=False)) as f:
+        f.tab("market")
+        middle = f.text("#mkt-middle")
+        expect("Noch keine Marktanalyse" in middle and "Analyse starten" in middle,
+               f"der Leerzustand fehlt: {middle[:200]!r}")
+        expect(f.count(".mkt-row") == 0, "ohne Datei darf kein Diagramm stehen")
+        error.extend(f.error)
+    return error
+
+
+if __name__ == "__main__":
+    main("Markt", run)

@@ -258,6 +258,8 @@ sequences/<name>/bilder/<n>.png          je Item-Scan ein eingefrorener Bildschi
 presets/slots/<name>.json                Slot-Presets      (programmweit)
 presets/items/<name>.json                Item-Presets      (programmweit)
 exports/<name>.zip                       Import/Export-Bündel (manifest.json + Sequenzordner)
+<share_folder>/<name>.zip                dasselbe im Teilen-Ordner (OneDrive & Co.), wenn
+                                         einer eingestellt ist — nur Bündel, nie sequences/
 backups/<pfad>.bak                       Sicherungen des Start-Durchgangs (Struktur gespiegelt)
 screenshots/                             Screenshot-Schritte zur Laufzeit
 logs/<timestamp>_<seq>.csv               Session-Log (wenn aktiviert)
@@ -341,10 +343,15 @@ Details: `autoclicker/CLAUDE.md`.
 - `autoclicker/editors/` — Interaktive Console-Editoren. `sequence_editor/` und `item_editor/` sind Subpackages. Zwei Ausnahmen laufen aus den Hook-Callbacks statt aus Konsolen-Eingaben: `sequence_recorder.py` (die Aufnahme) und `reclick.py` (die Klick-Runde, die Punkte durch Nachklicken kalibriert) — beide in `editors/CLAUDE.md`.
 - `market_analysis/` — **eigenständiges Subsystem, nicht Teil des Autoclickers.** Zieht Marktpreise und Rezepte aus der Idle-Clans-API und rechnet Gold/h pro Item (`analysis.py`, `verify.py`, `apicheck.py`, `config.py`). Importiert **nichts** aus `autoclicker/`, braucht kein Windows, hat eigene Abhängigkeiten (pandas/requests/openpyxl) und ein eigenes `market_analysis/README.md` — das ist dort die Wahrheit, nicht diese Datei. Generiertes landet in `market_analysis/output/` (gitignored). Wer am Autoclicker arbeitet, fasst den Ordner nicht an; wer an der Analyse arbeitet, umgekehrt.
 
-  **Die eine Verbindung ist eine Datei, kein Import.** `export_market_values()` schreibt
+  **Die Verbindung ist eine Datei, kein Import** — genauer zwei: `marktwert.json` für den
+  Item-Scan und `zusammenfassung.json` für den Reiter „Markt" des Studios, der die Analyse
+  zudem als eigenen Prozess startet (s. `editors/sequence_studio/CLAUDE.md`).
+  `export_market_values()` schreibt
   `output/marktwert.json` (Item-Name → Verkaufswert je Stück, `sale_values()`; beide in
   `market_analysis/pricing.py`, also ohne pandas — der Schreib-Test steht deshalb in
-  `tests/root/test_market_analysis.py`). `scan_market_value_file` in der `config.json` des
+  `tests/root/test_market_analysis.py`). Geschrieben wird über eine Temp-Datei und `os.replace`:
+  ein abgebrochener Export liess vorher ein JSON-Fragment zurück, und der Scan
+  sortierte wieder nach der getippten Priorität. `scan_market_value_file` in der `config.json` des
   Autoclickers zeigt **von Haus aus** dorthin (`market_analysis/output/marktwert.json`,
   relativ zum Arbeitsverzeichnis wie alle Pfade der App); liegt die Datei da, sortiert der
   Item-Scan seine Klicks danach statt nach der von Hand getippten `priority`
@@ -468,6 +475,7 @@ erfindet, gilt dieses Glossar; wer ein neues Wort braucht, trägt es hier ein:
 | Verwendung | usage | | Ertrag | yield |
 | Fernstart | remote | | Auftrag (Fernstart) | order |
 | Freigabe / freigeben | approval / allow | | Wort (Fernstart) | word |
+| Teilen-Ordner | share folder | | Bündel | bundle |
 
 ### Altlasten werden entfernt, nicht mitgeschleppt
 

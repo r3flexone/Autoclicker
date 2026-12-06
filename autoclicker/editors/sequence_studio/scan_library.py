@@ -1,5 +1,7 @@
 """Öffnen, Pflegen und Speichern von Item-Scan-Konfigurationen."""
 
+import time
+from pathlib import Path
 from typing import Optional
 
 from ...models import ItemScanConfig
@@ -158,6 +160,7 @@ class ScanLibraryMixin:
         except OSError:
             return self._scan_report(
                 f"'{old}' wurde umbenannt, die alte Datei blieb liegen.", "warn")
+        self._disk_track(old_path)
         return self._scan_changed(f"'{old}' heisst jetzt '{new}'.")
 
     def _scan_set_tolerance(self, cfg, name: str, value) -> dict:
@@ -268,9 +271,7 @@ class ScanLibraryMixin:
             path.unlink(missing_ok=True)
         except OSError:
             return self._scan_report(f"'{name}' entfernt, die Datei blieb liegen.", "warn")
-        # Auch Löschen ist ein eigener Schreibvorgang: es dreht die
-        # Änderungszeit des Ordners weiter.
-        self._disk_track(self.filepath.parent / "item_scans")
+        self._disk_track(path)
         return self._scan_report(f"Scan '{name}' gelöscht.", "warn")
 
     # --------------------------------------------------------------- Sichern
@@ -293,6 +294,12 @@ class ScanLibraryMixin:
         """
         from ...persistence import save_item_scan
 
+        self._scan_configs_load()
+        if self._disk_changed_externally() and not (data or {}).get("force_scans"):
+            return self._scan_report(
+                "Scans wurden ausserhalb geändert. Wähle im Scans-Reiter, "
+                "welchen Stand du behalten willst.", "err")
+
         # Scan-Aktionen können neue Sequenzpunkte anlegen, ohne einen Ablaufblock
         # zu verändern. Darum muss derselbe Knopf zuerst auch `sequence.json`
         # schreiben. Beim Umbenennen verschiebt `save()` den Ordner und laesst
@@ -308,26 +315,76 @@ class ScanLibraryMixin:
                 sequence_status.get("text") or "Sequenz konnte nicht gespeichert werden.",
                 "err")
 
-        error = []
         self._sync_objects()
-        for cfg in self.scans.values():
-            try:
-                cfg.owner_sequence = self.board.name
-                if not save_item_scan(cfg):
-                    error.append(f"{cfg.name}.json")
-            except (OSError, ValueError):
-                error.append(f"{cfg.name}.json")
-        error += self._detection_save()
+        error = self._save_scan_files(self.scans, save_item_scan, "item_scans")
+        error.extend(self._detection_save())
         if error:
             return self._scan_report("Nicht geschrieben: " + ", ".join(error), "err")
 
         self._scan_dirty = False
-        # Der eigene Schreibvorgang darf sich nicht selbst als Fremdaenderung
-        # melden - sonst stuende der Hinweis nach jedem Speichern da.
-        self._disk_track()
         from ...mailbox import send_command
         send_command("data_reload")
         return self._scan_report(
             f"{len(self.slots)} Slot(s), {len(self.items)} Item(s), "
             f"{len(self.scans)} Item-Scan(s), {len(self.boss_scans)} Boss-Scan(s), "
             f"{len(self.icon_scans)} Icon-Scan(s) gespeichert.")
+
+    def _save_scan_files(self, configs: dict, saver, folder: str) -> list:
+        """Schreibt jede Scan-Datei und aktualisiert nur erfolgreiche Schreibstände."""
+        errors = []
+        for cfg in configs.values():
+            path = self.filepath.parent / folder / f"{sanitize_filename(cfg.name)}.json"
+            label = f"{folder}/{cfg.name}.json"
+            cfg.owner_sequence = self.board.name
+            try:
+                if saver(cfg):
+                    self._disk_track(path)
+                else:
+                    errors.append(label)
+            except (OSError, ValueError):
+                errors.append(label)
+        return errors
+
+    def scan_rescue_write(self) -> Optional[Path]:
+        """Sichert einen Scan-Entwurf, den das Schliessen nicht speichern konnte.
+
+        Das Gegenstück zu `rescue_write()`. `scan_save()` lehnt ab, wenn ein
+        Lauf die Scan-Dateien inzwischen geändert hat, wenn die Sequenz
+        ausserhalb geändert wurde oder wenn ein Schreiben scheitert. Im offenen
+        Fenster entscheidet man dann; beim Schliessen gibt es danach keinen Ort
+        mehr, an dem der Entwurf steht. Der Ordner spiegelt den Sequenzordner,
+        und die Sequenz geht mit: Scan-Aktionen legen Punkte an, die nur dort
+        stehen. Jede Sicherung bekommt einen eigenen Ordner mit Zeitstempel,
+        sonst lägen darin Dateien einer älteren, die der Entwurf nicht mehr hat.
+        """
+        if not self._scan_dirty:
+            return None
+        from ...persistence.sweep import backup_path
+        from ...utils import atomic_write, compact_json
+        folder = (backup_path(self.filepath).parent
+                  / time.strftime("ungespeichert-%Y%m%d-%H%M%S"))
+        self._scan_configs_load()
+        self._sync_objects()
+        try:
+            for relative, content in self._scan_rescue_files():
+                target = folder / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(target, compact_json(content))
+        except (OSError, ValueError):
+            return None
+        return folder if self._rescue_sequence(folder / "sequence.json") else None
+
+    def _scan_rescue_files(self):
+        """(Pfad im Sequenzordner, Inhalt) je Scan-Datei, gebaut wie beim Speichern."""
+        from ...persistence.serialization import (
+            _boss_profile_to_dict, _boss_scan_to_dict, _icon_scan_to_dict,
+            _item_scan_to_dict,
+        )
+        groups = (("item_scans", self.scans, _item_scan_to_dict),
+                  ("boss_scans", self.boss_scans, _boss_scan_to_dict),
+                  ("icon_scans", self.icon_scans, _icon_scan_to_dict))
+        for folder, configs, to_dict in groups:
+            for cfg in configs.values():
+                yield f"{folder}/{sanitize_filename(cfg.name)}.json", to_dict(cfg)
+        yield ("boss_scans/bibliothek.json",
+               [_boss_profile_to_dict(boss) for boss in self.boss_library])

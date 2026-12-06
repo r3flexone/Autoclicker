@@ -412,7 +412,35 @@ try:
     _step(0)
     check("ohne Netz wird mit wachsendem Abstand neu versucht",
           _b.retry_at - _now[0] > _first and "keine Verbindung" in _b.error)
+    _now[0] += 0.5
+    _stop_during_outage = _channel.post(_FRIEND, "!stop")
     _channel.fail = None
+    _step(_b.retry_at - _now[0])
+    _received = _orders()
+    check("nach dem Netzausfall wird ein noch frischer Stopp genau einmal abgeholt",
+          [(order.command, order.message_id) for order in _received]
+          == [("stop", _stop_during_outage["id"])])
+    _step()
+    check("derselbe Stopp erscheint im nächsten Durchgang nicht erneut", _orders() == [])
+
+    # Eine Nacht ohne Netz: der Lesestand bleibt (sonst ginge ein frischer Stopp
+    # verloren, s. o.), aber auf die verpassten Starts antwortet der Bot nicht —
+    # weder „zu spät“ noch „welches Wort?“ noch „nicht freigegeben“.
+    _channel.fail = _DE(0, "keine Verbindung")
+    _step()
+    for _missed in ("!start raid", "!start", "!start farm", "!start raid"):
+        _channel.post(_FRIEND, _missed)
+        _now[0] += 3600
+    _fresh_start = _channel.post(_FRIEND, "!start raid")
+    _sent_before = len(_channel.sent)
+    _channel.fail = None
+    _step(max(_b.retry_at - _now[0], 0.0))
+    _received = _orders()
+    check("nach einer langen Pause bleiben verpasste Starts im Kanal unbeantwortet",
+          len(_channel.sent) == _sent_before)
+    check("ein frischer Start aus derselben Pause geht trotzdem durch",
+          [(order.command, order.message_id) for order in _received]
+          == [("start", _fresh_start["id"])])
 
     # -----------------------------------------------------------------------
     section("Fernstart: die Verbindung zu Discord")
@@ -697,7 +725,7 @@ try:
     _web = studio_web_source()
     check("die Seite hat einen Reiter dafür",
           'data-view="remote"' in _web and 'id="view-remote"' in _web)
-    _hidden = _web[_web.index('n.hidden = ["settings"'):]
+    _hidden = _web[_web.index('toggle("off-view", ["settings"'):]
     check("und blendet dort die Sequenz-Knöpfe aus",
           '"remote"' in _hidden[:_hidden.index("].includes(next)")])
 finally:

@@ -18,6 +18,7 @@ import tempfile as _tmp
 import threading as _th
 import time as _time
 from datetime import datetime as _dt
+from unittest.mock import patch
 
 from ._harness import check, section
 from autoclicker.models import (
@@ -37,6 +38,7 @@ section("Zeitplan: die naechste faellige Phase")
 _now = _dt(2026, 1, 1, 12, 0, 0)
 _seq_t = _SEQ("t", loop_phases=[
     _PHASE("morgens", steps=[_STEP(key_press="a")], scheduled_start="07:00"),
+    _PHASE("leer", scheduled_start="14:00"),
     _PHASE("abends", steps=[_STEP(key_press="a")], scheduled_start="18:30"),
     _PHASE("kaputt", steps=[_STEP(key_press="a")], scheduled_start="x:y"),
 ])
@@ -50,6 +52,12 @@ check("ist heute alles vorbei, meint die frueheste Uhrzeit morgen",
       and _dt.fromtimestamp(_next[1]) == _dt(2026, 1, 2, 7, 0))
 check("ohne Zeitplan gibt es keine naechste Phase",
       _W._next_schedule(_SEQ("o", loop_phases=[_PHASE("L", steps=[])]), _now) is None)
+_pending = {}
+_tick = _th.Event()
+with patch.object(_W, "datetime") as _clock, patch.object(_tick, "wait", return_value=True):
+    _clock.now.return_value = _dt(2026, 1, 1, 14)
+    _W._schedule_watcher(_seq_t.loop_phases, _pending, {}, _tick, _th.Lock(), _th.Event())
+check("der Timer merkt eine leere Phase auch zur fälligen Uhrzeit nicht vor", not _pending)
 
 
 # =============================================================================
@@ -142,9 +150,9 @@ try:
 
     # --- leere Phasen ohne Zeitplan: Ende mit Ansage statt Endlosschleife -----
     _executed.clear()
-    _seq = _SEQ("leer", total_cycles=0, loop_phases=[_PHASE("Ablauf", steps=[])])
+    _seq = _SEQ("leer", total_cycles=0, loop_phases=[_PHASE("Ablauf", scheduled_start="23:59")])
     _st, _res, _rounds, _alive = _run(_seq, 2.0)
-    check("eine Sequenz ohne Schritte beendet sich selbst — und sagt es",
+    check("eine leere Phase endet auch mit eingetragener Uhrzeit",
           _alive is False and _res.get("cycles") == 0
           and "Keine Phase hat Schritte" in _res.get("out", ""))
 

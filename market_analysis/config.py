@@ -31,6 +31,11 @@ RUN_STATS_PATH = os.path.join(OUTPUT_DIR, "run_stats_history.json")
 # Vertragssuite prueft, dass beide auf dieselbe Datei zeigen.
 MARKET_VALUE_PATH = os.path.join(OUTPUT_DIR, "marktwert.json")
 
+# Zusammenfassung und Verlauf als JSON - dieselben Zeilen wie die Blaetter
+# "Zusammenfassung" und "Verlauf". Gelesen vom Reiter "Markt" des Sequenz-Studios:
+# die zweite Beruehrung mit dem Autoclicker, und wieder eine Datei, kein Import.
+SUMMARY_JSON_PATH = os.path.join(OUTPUT_DIR, "zusammenfassung.json")
+
 
 # ------------------------------------------------------------------
 # Account: Skills, Ausruestung, Upgrades
@@ -94,25 +99,59 @@ def saving_factor(*pairs: tuple[bool, float]) -> float:
     return factor
 
 
-# Potion of Trickery: spart Saatgut beim Farming. Seit dem Update vom 18.08.2026
-# sind es 25% - vorher lag hier ein fest verdrahtetes cost_multiplier=0.5 (T5).
-POTION_OF_TRICKERY_ACTIVE = True
-POTION_OF_TRICKERY_SAVE = 0.25
+# Farming trickery (Konto-Upgrade): "Provides a 50% chance to save your seeds when
+# farming" (Spieltext, 02.12.2026). Hier stand 25 % unter dem Namen "Potion of
+# Trickery" - der Trank ist aber etwas anderes: er gibt beim Sammeln Gold (s.
+# GATHERING_GOLD_SHARE), keine Samen.
+FARMING_TRICKERY_ACTIVE = True
+FARMING_TRICKERY_SAVE = 0.50
 
-# Seed Storage (18.08.2026): 10% Samen gespart. Wirkt auf dieselben Kosten wie
+# Plank bargain (Konto-Upgrade, 3/3): "Reduces the gold cost in all Carpentry tasks
+# by 100%" - Naegel und Leim kosten dann nichts mehr.
+PLANK_BARGAIN_SAVE = 1.00
+
+# Delicate manufacturing: "Use 20% less flax when crafting non-Astronomical fabrics".
+DELICATE_MANUFACTURING_SAVE = 0.20
+
+# Seed Storage (18.08.2026; im Spiel "Farming storage"): 10% Samen gespart. Wirkt auf dieselben Kosten wie
 # Trickery, also multiplikativ dazu -> mit beiden bleiben 67,5% der Samen uebrig.
-SEED_STORAGE_ACTIVE = False
+# Eingeschaltet am 02.12.2026: alle Lager-Upgrades sind gebaut. Food, Ammunition,
+# Potion und Key storage sind geprueft und aendern kein Gold/h (Kampf bzw. Trankdauer).
+SEED_STORAGE_ACTIVE = True
 SEED_STORAGE_SAVE = 0.10
 
 # Ore Storage (18.08.2026): 10% Erz gespart. Wirkt auf die Erz-Zeile der
 # *_bar-Rezepte, also auf dieselbe Zeile wie Smelting Magic - und damit ebenfalls
 # multiplikativ: 30% + 10% ergeben 37%, nicht 40%.
-ORE_STORAGE_ACTIVE = False
+#
+# Im Spiel heisst es "Upgraded Material storage" (intern `orestorage`) und spart
+# AUCH die Staemme beim Planken-Schneiden: "When smelting ore or making planks from
+# logs, ore and logs taken from the Upgraded Material storage have a 10% chance of
+# not being consumed. Bars and planks are never saved." (Spieltext, 02.12.2026).
+# Fuer die Staemme s. `cost_factor` in recipes.py (Block "planks" der Carpentry).
+# Eingeschaltet am 02.12.2026: alle Lager-Upgrades sind gebaut.
+ORE_STORAGE_ACTIVE = True
 ORE_STORAGE_SAVE = 0.10
+
+# Guardian-Werkzeuge (Spieltexte, 02.12.2026) - nur, was Gold/h aendert:
+# - Brewing spoon: "Use 10% less ingredients when making potions".
+# - Mallet: "When woodcutting, you'll get a 10% chance to receive planks on top of
+#   logs". Je AKTION, nicht je Stamm: oak zeigte ingame ~162 Planken bei 1.619
+#   Aktionen/h - die doppelte Ausbeute (Lumberjack) verdoppelt sie also nicht.
+#   Verkauft wird die Planke desselben Holzes (s. `attach_plank_drops`).
+# - Lamp: "20% chance to receive coal when mining higher quality ore". Je Aktion:
+#   titanium_ore zeigte ingame +55,5 Kohle bei 278 Aktionen/h. "Hoeherwertig" heisst
+#   hier: Mining-Level ueber dem von coal_ore (s. `attach_coal_drops`) - Titan ist
+#   belegt, die Grenze selbst nicht.
+# Chisel (mehr XP aus Edelsteinen) aendert kein Gold. Die Trowel ("+5 %" Farming) ist
+# noch nicht eingerechnet.
+GUARDIAN_SPOON_INGREDIENT_SAVE = 0.10
+GUARDIAN_MALLET_PLANK_CHANCE = 0.10
+GUARDIAN_LAMP_COAL_CHANCE = 0.20
 
 # Kostenanteil, der beim Farming uebrig bleibt (Saatgut).
 FARMING_COST_MULTIPLIER = saving_factor(
-    (POTION_OF_TRICKERY_ACTIVE, POTION_OF_TRICKERY_SAVE),
+    (FARMING_TRICKERY_ACTIVE, FARMING_TRICKERY_SAVE),
     (SEED_STORAGE_ACTIVE, SEED_STORAGE_SAVE),
 )
 
@@ -125,6 +164,8 @@ EXTRA_YIELD_XP_SHARE = 0.25
 XP_BOOST_TOTAL = 0.25 + 0.25         # Clan house + House
 
 # Daily Boost ("Flamme" im Profil) - temporaer, vor dem Lauf kurz pruefen.
+# Die +4 %, die ingame auf jedem Skill stehen, sind Resin (Bonus-XP-Items, nicht
+# immer vorhanden) - der Normalfall rechnet ohne (02.12.2026).
 DAILY_BOOST_ACTIVE = False
 DAILY_XP_BOOST_PERCENT = 0.04
 DAILY_XP_BOOST = DAILY_XP_BOOST_PERCENT if DAILY_BOOST_ACTIVE else 0.0
@@ -181,6 +222,7 @@ SKILL_RELIABILITY: dict[str, tuple[float, str]] = {
 }
 
 AUTO_COOK_CHANCE = 0.5               # Anteil der Faenge, der bereits gekocht ankommt
+                                     # (ingame bestaetigt am 02.12.2026)
 AUTO_COOK_SOURCE_SKILL = "Fishing"
 
 # Ein Fischzug liefert gekocht UND roh, und beides ist verkaeuflich. Die Kette hat den
@@ -190,6 +232,21 @@ AUTO_COOK_SOURCE_SKILL = "Fishing"
 # rohen (als Zutat, z. B. sea_serpent_scale) der gekochte -, ueber denselben
 # Verkaufsweg wie jedes andere Item. Auf False zaehlt nur der gefragte Teil.
 AUTO_COOK_SELL_REST = True
+
+# Gold-Beute beim Sammeln - Potion of Trickery: "25% chance to receive the sell
+# price of gathered items (on top of the item)". Im Mittel also dieser Anteil des
+# GRUNDWERTS (BaseValue, ohne NPC-Boni) je gesammeltem Stueck, nur in
+# Gathering-Skills (`is_gathering`). Gemessen am 02.12.2026 in den Detailfenstern:
+# oak 11.000/h bei 3.401 Stueck zu 13 g, coal_ore 3.742 bei 1.361 zu 11 g,
+# titanium_ore 11.200 bei 292 zu 155 g, sea_serpent 14.100 bei 113 zu 500 g - je
+# 25 %, titanium_bar (Smithing) zeigt keins. Beim Fisch zaehlt der ganze Fang zum
+# Grundwert des ROHEN Fischs, auch die gekochte Haelfte. Gold geht nicht durchs
+# Orderbuch: es ist schon Gold.
+GATHERING_GOLD_SHARE = 0.25
+# Der Trank ist ein Verbrauchsgut wie Resin - der Normalfall rechnet OHNE. Sein Ertrag
+# steht trotzdem bei jedem Item in der Spalte "Trank-Bonus/h"; True rechnet ihn
+# zusaetzlich ins Gold/h und damit in die Rangfolge.
+TRICKERY_GOLD_IN_GOLD_H = False
 
 # Smelting Magic: Chance, Erz beim Ore->Bar-Schmelzen nicht zu verbrauchen (hoechster
 # Tier = 30%, Tiers stacken nicht). Wirkt nur auf *_bar-Rezepte, nicht aufs Schmieden.
@@ -209,22 +266,35 @@ SMITHING_SMELTING_COST_MULTIPLIER = saving_factor(
 # Upgrade; dass der Perk eine Zeile auslaesst, macht das Lager dort nicht unwirksam.
 ORE_STORAGE_COST_MULTIPLIER = saving_factor((ORE_STORAGE_ACTIVE, ORE_STORAGE_SAVE))
 
+# Dieselben Kostenfaktoren OHNE die Lager (Seed und Material Storage) - fuer die
+# Spalte "Lager-Bonus/h": was die gebauten Lager einbringen. Gerechnet wird dafuer
+# jede Kette ein zweites Mal mit diesen Faktoren (`without_storage` in recipes.py).
+SMELTING_ONLY_COST_MULTIPLIER = saving_factor((SMELTING_MAGIC_ACTIVE, SMELTING_MAGIC_SAVE))
+COST_MULTIPLIER_WITHOUT_STORAGE = {
+    "Farming": saving_factor((FARMING_TRICKERY_ACTIVE, FARMING_TRICKERY_SAVE)),
+}
+
+# Und OHNE die Guardian-Werkzeuge - fuer "Werkzeug-Bonus/h". Ihre Drops (Mallet,
+# Lamp) fehlen in dieser Variante ganz, der Brewing spoon spart nichts.
+COST_MULTIPLIER_WITHOUT_TOOLS = {"Brewing": 1.0}
+
 # Zutaten, auf die der Perk laut Wiki NICHT wirkt. Abgleich ueber den Item-Namen, damit
 # auch otherworldly_bar erfasst wird (enthaelt Astronomical ore, heisst aber nicht so).
-SMELTING_MAGIC_EXCLUDED_ITEM_NAMES = ("astronomical_ore",)
+# Spieltext 02.12.2026: "excluding Astronomical & OW ore".
+SMELTING_MAGIC_EXCLUDED_ITEM_NAMES = ("astronomical_ore", "otherworldly_ore")
 
 
 SKILLS: dict[str, SkillConfig] = {
     "Mining":      SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True),
     "Fishing":     SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True,
                                yield_multiplier=2.0,     # Fisherman: 100% doppelte Ausbeute
-                               extra_yield_xp=False),    # True, wenn "Better fisherman" gekauft
+                               extra_yield_xp=True),     # "Better fisherman": ingame +25 % XP (02.12.2026)
     "Foraging":    SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True,
                                yield_multiplier=1.5,     # Power Forager: 50% Chance auf doppelte Beute
                                extra_yield_xp=False),    # nur setzen, falls es einen XP-Rueckgabe-Perk gibt
     "Woodcutting": SkillConfig(equipment_speed_boost=equip(), has_tool=True, is_gathering=True, gloves_owned=True,
                                yield_multiplier=2.0,     # Lumberjack: 100% doppelte Ausbeute
-                               extra_yield_xp=False),    # True, wenn "Better lumberjack" gekauft
+                               extra_yield_xp=True),     # "Better lumberjack": ingame +25 % XP (02.12.2026)
     "Cooking":     SkillConfig(equipment_speed_boost=equip(), has_tool=True, gloves_owned=True),
     "Carpentry":   SkillConfig(equipment_speed_boost=equip(False), gloves_owned=True),
     "Smithing":    SkillConfig(equipment_speed_boost=equip(False)),
@@ -235,7 +305,9 @@ SKILLS: dict[str, SkillConfig] = {
     "Plundering":  SkillConfig(equipment_speed_boost=equip(), has_tool=True, gloves_owned=True),
     # Brewing hat ein eigenes Werkzeug (Stand 18.08.2026) - vorher stand hier
     # konservativ die Grundausruestung ohne Werkzeugbonus.
-    "Brewing":     SkillConfig(equipment_speed_boost=equip(), has_tool=True),
+    "Brewing":     SkillConfig(equipment_speed_boost=equip(), has_tool=True,
+                               # Guardian's brewing spoon: 10 % weniger Zutaten
+                               cost_multiplier=saving_factor((True, GUARDIAN_SPOON_INGREDIENT_SAVE))),
 
     # Keine normalen Markt-Item-Rezepte. Namen exakt wie im Tasks-Block der API.
     "Combat": SkillConfig(excluded=True),
@@ -336,17 +408,14 @@ NPC_MARKER_COLOR = "#d03b3b"          # reserviert: "NPC-Verkauf gleich gut oder
 # im Player Shop, statt zu unterstellen, dass alles zum besten Gebot weggeht.
 SHOW_REASON_ANALYSIS = True
 
-# Wie viele Items durchs Orderbuch gerechnet werden: die besten N der nach
-# Papier-Gold/h vorsortierten Liste (1 Request je Item, parallel, s. u.). 0 heisst
-# alle, die auf dem Papier Gold bringen - unnoetig fuer die Rangfolge, denn ein
-# Papier-Wert ist eine Obergrenze und Platz 80 wird durch ein Orderbuch nicht zu
-# Platz 5. Was nicht gemessen wird, steht trotzdem im Blatt: mit seinem
-# Papier-Wert, in `Gold/h Quelle` als "Papier" gekennzeichnet und grau gesetzt.
+# 0 misst alle auf dem Papier rentablen Kandidaten. Wenn die Spitzengebote
+# wenig Volumen haben, kann ein zunächst niedriger platziertes Item die beste
+# Farm werden. Ein positives Limit beschränkt die Abrufe auf die ersten N.
 #
 # Hier stand einmal ein REASON_TOP_N = 10 daneben, das die Begruendung kuerzte -
 # und weil die Empfehlung ihre Zahl aus der gekuerzten Liste zog, standen von 30
 # Messungen zehn im Blatt und 184 Zellen blieben leer. Jede Messung bleibt jetzt.
-REASON_CANDIDATES = 30
+REASON_CANDIDATES = 0
 
 # So viele Orderbuch-Requests laufen gleichzeitig. Ein Request ist ~0,4 s reine
 # Wartezeit aufs Netz; nacheinander waren 164 davon eine Minute, in der nichts zu
@@ -355,14 +424,24 @@ REASON_CANDIDATES = 30
 ORDERBOOK_PARALLEL = 8
 
 # Die API laesst 50 Abrufe je Minute zu (Header X-Rate-Limit-*) und antwortet
-# danach mit HTTP 429. Ein Lauf braucht gut 30; zwei Laeufe kurz hintereinander
-# (oder apicheck davor) reissen die Grenze. Dann wird bis zum naechsten Fenster
+# danach mit HTTP 429. Der vollständige Vergleich braucht mehrere Minutenfenster.
+# Bei Drosselung wird bis zum naechsten Fenster
 # gewartet, so oft wie hier steht - ein fehlendes Buch hiesse sonst eine Luecke.
 ORDERBOOK_QUOTA_RETRIES = 3
 
 # Preis-Position: aktueller Erloes gegen den 30-Tage-Schnitt desselben Items. Ab dieser
 # Abweichung wird es in der Bewertung erwaehnt (0.10 = 10%).
 PRICE_POSITION_HINT_RATIO = 0.10
+
+# 24-h-Test: eine ganze Tagesproduktion durchs Orderbuch verkauft (der Rest an den
+# NPC). Bleibt davon je Stunde mindestens DAY_TEST_OK des Stundenwerts, laesst sich
+# das Item einen Tag lang farmen, ohne den eigenen Preis zu ruinieren; ab
+# DAY_TEST_TIGHT ist es knapp, darunter nicht. Gemeldet am 02.12.2026 an chestnut:
+# eine Stunde ging zu 152 g weg, nach ~8 h war der eine Kaeufer bedient und es
+# blieben 90 g.
+DAY_TEST_HOURS = 24
+DAY_TEST_OK = 0.90
+DAY_TEST_TIGHT = 0.70
 
 # Wonach die Top-Liste sortiert wird:
 #   "instant"  - alles ins beste Gebot verkauft, Geld ist sofort da
@@ -434,6 +513,11 @@ HISTORY_ORDERBOOK_DAYS = 30
 HISTORY_DAILY_DAYS = 365
 HISTORY_RUN_LIMIT = 100
 
+# Anzahl Stundenplätze für Studio, Verlauf, Konsole und das Excel-Diagramm.
+# Die beiden filterbaren Excel-Ranglisten enthalten alle selbst farmbaren Kandidaten.
+SUMMARY_TOP_N = 15
+SUMMARY_HISTORY_RUNS = 30
+
 # Diese Werte gehen in den Config-Hash jedes Laufs. Aendert sich einer, sind zwei
 # Laeufe nicht mehr vergleichbar - und man sieht in der Historie, WARUM ein Item
 # ploetzlich anders dasteht, statt es dem Markt anzulasten.
@@ -441,12 +525,15 @@ CONFIG_HASH_KEYS = [
     "EQUIPMENT_BASE_BOOST", "EQUIPPED_TOOL_BONUS", "GLOVES_DOUBLE_CHANCE",
     "CLAN_GATHERERS_SPEED_BOOST", "XP_BOOST_TOTAL", "DAILY_XP_BOOST",
     "NPC_SELL_BOOST_MULTIPLIER", "PLAYER_MARKET_TAX", "PLAYER_MARKET_TAX_MIN_TOTAL",
-    "POTION_OF_TRICKERY_ACTIVE", "POTION_OF_TRICKERY_SAVE",
+    "FARMING_TRICKERY_ACTIVE", "FARMING_TRICKERY_SAVE", "PLANK_BARGAIN_SAVE",
+    "DELICATE_MANUFACTURING_SAVE",
     "SEED_STORAGE_ACTIVE", "SEED_STORAGE_SAVE",
     "ORE_STORAGE_ACTIVE", "ORE_STORAGE_SAVE",
     "SMELTING_MAGIC_ACTIVE", "SMELTING_MAGIC_SAVE",
     "FARMING_COST_MULTIPLIER", "SMITHING_SMELTING_COST_MULTIPLIER",
-    "AUTO_COOK_CHANCE", "AUTO_COOK_SELL_REST",
+    "AUTO_COOK_CHANCE", "AUTO_COOK_SELL_REST", "GATHERING_GOLD_SHARE",
+    "GUARDIAN_SPOON_INGREDIENT_SAVE", "GUARDIAN_MALLET_PLANK_CHANCE", "GUARDIAN_LAMP_COAL_CHANCE",
+    "TRICKERY_GOLD_IN_GOLD_H",
     "MIN_SELL_BID_VOLUME", "MIN_BUY_ASK_VOLUME", "OUTLIER_PRICE_FACTOR",
     "RANKING_BASIS",
 ]

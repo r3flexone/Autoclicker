@@ -31,6 +31,24 @@ check("requirements.txt ist reines ASCII",
 check("start.bat installiert aus requirements.txt", b"-r requirements.txt" in _bat)
 
 # =============================================================================
+section("start.bat: die Verknüpfung startet über conhost")
+# =============================================================================
+# Nur im klassischen Konsolenfenster lässt sich die Konsole ausblenden, solange
+# das Studio offen ist (`console_hide_with_studio`). Startete die Verknüpfung
+# start.bat direkt, übernähme unter Windows 11 das Windows Terminal — und dort
+# blieb sie gemessen sichtbar.
+check("die Verknüpfung zeigt auf conhost.exe",
+      b"'System32\\conhost.exe'" in _bat and b"$link.TargetPath = Join-Path $env:SystemRoot" in _bat)
+check("und reicht start.bat über cmd /c weiter", b"'cmd.exe /c '" in _bat)
+check("start.bat selbst ist nicht mehr das Ziel",
+      b"$link.TargetPath = Join-Path $env:HERE 'start.bat'" not in _bat)
+# Eine Verknüpfung aus einer früheren Fassung wird einmal umgestellt, nicht
+# neu angelegt: wer keine wollte, bekommt auch jetzt keine.
+check("eine alte Verknüpfung wird einmal umgestellt, fehlt sie, bleibt es so",
+      b"call :update_shortcut" in _bat and b'type nul > "%LINK_STAMP%"' in _bat
+      and b"$env:LINK_ONLY_UPDATE -and -not (Test-Path -LiteralPath $path)" in _bat)
+
+# =============================================================================
 section("requirements.txt: die Linux-Pakete sind die, die der Start vermisst")
 # =============================================================================
 # Gefragt wird die Plattform-Schicht selbst, nicht eine abgeschriebene Liste:

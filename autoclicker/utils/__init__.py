@@ -24,7 +24,7 @@ from .io import (
     read_command, interactive_select,
 )
 from .parsing import (
-    parse_time_input, parse_non_negative_float, parse_non_negative_range,
+    parse_time_input, clock_time, parse_non_negative_float, parse_non_negative_range,
     format_duration, sanitize_filename, clean_item_name, without_counter,
     unique_name, next_free_name,
     compact_json, atomic_write,
@@ -42,7 +42,7 @@ __all__ = [
     'safe_input', 'confirm',
     'read_command', 'interactive_select',
     # parsing
-    'parse_time_input', 'parse_non_negative_float', 'parse_non_negative_range',
+    'parse_time_input', 'clock_time', 'parse_non_negative_float', 'parse_non_negative_range',
     'format_duration', 'sanitize_filename', 'clean_item_name', 'without_counter', 'unique_name', 'next_free_name',
     'compact_json', 'atomic_write',
 ]

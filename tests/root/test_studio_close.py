@@ -1,4 +1,4 @@
-"""Tests für die Sicherung des Studios beim Schliessen."""
+"""Tests für das Studio-Fenster: wo es aufgeht und was es beim Schliessen sichert."""
 
 from types import SimpleNamespace
 import json
@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from test_support import install_platform_stubs
 
@@ -14,6 +14,7 @@ install_platform_stubs()
 
 from autoclicker.sequence_studio import _on_close, _save_scans_on_close
 from autoclicker.models import Sequence, SequenceStep, ClickPoint, ItemScanConfig
+from autoclicker.persistence import load_item_scan_file, save_item_scan
 from autoclicker.persistence.sequences import save_sequence_file, load_sequence_file
 from autoclicker.editors.sequence_studio.bridge import StudioBridge
 
@@ -79,17 +80,52 @@ class StudioCloseTest(unittest.TestCase):
         self.assertFalse(bridge._scan_dirty)
         self.assertTrue(Path("sequences/test/item_scans/inventar.json").exists())
 
-    def test_dirty_item_scans_are_saved(self):
-        bridge = SimpleNamespace(
-            _scan_dirty=True,
-            scan_save=Mock(return_value={
-                "status": {"kind": "ok", "text": "saved"},
-            }),
-        )
+    def test_scan_speichern_bewahrt_entwurf_und_fremde_aenderung(self):
+        bridge = self._bridge()
+        scan = ItemScanConfig(name="Inventar", owner_sequence="test", color_tolerance=20)
+        self.assertTrue(save_item_scan(scan))
+        bridge.scan_data()
+        bridge.scan_set({"name": scan.name, "field": "tolerance", "value": 30})
+        scan.color_tolerance = 40
+        self.assertTrue(save_item_scan(scan))
 
-        self.assertTrue(_save_scans_on_close(bridge))
+        answer = bridge.scan_save()
+
+        path = Path("sequences/test/item_scans/inventar.json")
+        self.assertTrue(answer["foreign"])
+        self.assertTrue(answer["dirty"])
+        self.assertEqual(answer["status"]["kind"], "err")
+        self.assertEqual(load_item_scan_file(path).color_tolerance, 40)
+        self.assertEqual(bridge.scans[scan.name].color_tolerance, 30)
+        bridge.scan_reload({"discard": True})
+        self.assertEqual(bridge.scans[scan.name].color_tolerance, 40)
+        self.assertFalse(bridge.scan_data()["foreign"])
+
+    def test_umbenennen_erhaelt_den_erkannten_konflikt_an_scan_dateien(self):
+        bridge = self._bridge()
+        scan = ItemScanConfig(name="Inventar", owner_sequence="test", color_tolerance=20)
+        self.assertTrue(save_item_scan(scan))
+        bridge.scan_data()
+        scan.color_tolerance = 40
+        self.assertTrue(save_item_scan(scan))
+        bridge.sequence_set({"field": "name", "value": "Neu"})
+        self.assertEqual(bridge.save()["status"]["kind"], "ok")
+        self.assertTrue(bridge.scan_save()["foreign"])
+        path = Path("sequences/neu/item_scans/inventar.json")
+        self.assertEqual(load_item_scan_file(path).color_tolerance, 40)
+
+    def test_dirty_item_scans_are_saved(self):
+        def saved():
+            bridge._scan_dirty = False
+            return {"status": {"kind": "ok", "text": "saved"}}
+
+        bridge = SimpleNamespace(_scan_dirty=True, scan_save=Mock(side_effect=saved),
+                                 scan_rescue_write=Mock())
+
+        self.assertIsNone(_save_scans_on_close(bridge))
 
         bridge.scan_save.assert_called_once_with()
+        bridge.scan_rescue_write.assert_not_called()
 
     def test_clean_item_scans_are_not_saved_again(self):
         bridge = SimpleNamespace(
@@ -97,19 +133,73 @@ class StudioCloseTest(unittest.TestCase):
             scan_save=Mock(),
         )
 
-        self.assertFalse(_save_scans_on_close(bridge))
+        self.assertIsNone(_save_scans_on_close(bridge))
 
         bridge.scan_save.assert_not_called()
 
-    def test_save_error_is_reported_as_failure(self):
+    def test_save_error_rescues_the_draft(self):
         bridge = SimpleNamespace(
             _scan_dirty=True,
             scan_save=Mock(return_value={
                 "status": {"kind": "err", "text": "Datenträger voll"},
             }),
+            scan_rescue_write=Mock(return_value=Path("backups/x")),
         )
 
-        self.assertFalse(_save_scans_on_close(bridge))
+        with patch("sys.stdout"):
+            self.assertEqual(_save_scans_on_close(bridge), Path("backups/x"))
+
+    def _draft_over_foreign_scan(self):
+        """Entwurf im Fenster (Toleranz 30) über einer fremd geschriebenen Datei (40)."""
+        bridge = self._bridge()
+        scan = ItemScanConfig(name="Inventar", owner_sequence="test", color_tolerance=20)
+        self.assertTrue(save_item_scan(scan))
+        bridge.scan_data()
+        bridge.scan_set({"name": scan.name, "field": "tolerance", "value": 30})
+        return bridge, scan
+
+    def _rescued_scans(self):
+        return sorted(Path("backups").rglob("item_scans/inventar.json"))
+
+    def test_schliessen_sichert_den_scan_entwurf_bei_fremder_aenderung(self):
+        # Ein Lauf schreibt die Scan-Datei, das Fenster hat einen Entwurf, dann
+        # geht es zu. `scan_save()` lehnt zu Recht ab — und danach stand der
+        # Entwurf nirgends mehr: `rescue_write()` sichert nur die Sequenz.
+        bridge, scan = self._draft_over_foreign_scan()
+        scan.color_tolerance = 40
+        self.assertTrue(save_item_scan(scan))
+
+        with patch("sys.stdout"):
+            _on_close(bridge)
+
+        path = Path("sequences/test/item_scans/inventar.json")
+        self.assertEqual(load_item_scan_file(path).color_tolerance, 40)
+        rescued = self._rescued_scans()
+        self.assertEqual(len(rescued), 1)
+        self.assertEqual(load_item_scan_file(rescued[0]).color_tolerance, 30)
+        seq = load_sequence_file(rescued[0].parent.parent / "sequence.json")
+        self.assertEqual([(p.id, p.x, p.y) for p in seq.points], [(7, 10, 20)])
+
+    def test_schliessen_sichert_den_scan_entwurf_bei_fremd_geaenderter_sequenz(self):
+        # Die Sequenz ist ausserhalb geändert: `scan_save()` warnt nur (kind
+        # "warn"), und hier stand dann „gespeichert", ohne dass eine Scan-Datei
+        # geschrieben war.
+        bridge, _scan = self._draft_over_foreign_scan()
+        data = json.loads(bridge.filepath.read_text(encoding="utf-8"))
+        data["points"][0]["x"] = 999
+        bridge.filepath.write_text(json.dumps(data), encoding="utf-8")
+        os.utime(bridge.filepath, (2000000000, 2000000000))
+        bridge._dirty = True
+
+        with patch("sys.stdout"):
+            target = _save_scans_on_close(bridge)
+
+        self.assertIsNotNone(target)
+        self.assertEqual(load_sequence_file(bridge.filepath).points[0].x, 999)
+        path = Path("sequences/test/item_scans/inventar.json")
+        self.assertEqual(load_item_scan_file(path).color_tolerance, 20)
+        self.assertEqual([load_item_scan_file(p).color_tolerance
+                          for p in self._rescued_scans()], [30])
 
     def test_only_auto_started_window_closes_the_main_program(self):
         bridge = SimpleNamespace(
@@ -138,6 +228,77 @@ class StudioCloseTest(unittest.TestCase):
             answer = bridge.save({})
         self.assertEqual(answer["status"]["kind"], "err")
         self.assertEqual(existing.read_bytes(), original)
+
+
+class StudioStartGeometryTest(unittest.TestCase):
+    """Das Fenster geht mittig auf dem Hauptmonitor auf und passt darauf.
+
+    Ohne ausdrückliche Lage ging es bei (312, 312) auf — die Kaskaden-Ecke von
+    Windows; pywebviews „mittig“ greift erst, wenn das Fenster schon steht.
+    """
+
+    def test_mittig_auf_dem_hauptmonitor(self):
+        from autoclicker.sequence_studio import window_geometry
+        self.assertEqual(window_geometry((3440, 1440), 1.0),
+                         {"x": 920, "y": 220, "width": 1600, "height": 1000})
+
+    def test_skalierter_bildschirm_bleibt_mittig_und_passt(self):
+        # 150 %: pywebview multipliziert Lage und Grösse selbst mit dem Faktor.
+        # Ohne die Umrechnung stünde das Fenster rechts über den Rand hinaus.
+        from autoclicker.sequence_studio import window_geometry
+        g = window_geometry((2560, 1440), 1.5)
+        left = g["x"] * 1.5
+        right = 2560 - (g["x"] + g["width"]) * 1.5
+        bottom = 1440 - (g["y"] + g["height"]) * 1.5
+        self.assertGreaterEqual(right, 0)
+        self.assertGreaterEqual(bottom, 0)
+        self.assertLessEqual(abs(left - right), 3)
+
+    def test_kleiner_bildschirm_bekommt_ein_kleineres_fenster(self):
+        from autoclicker.sequence_studio import window_geometry
+        g = window_geometry((1366, 768), 1.0)
+        self.assertLess(g["width"], 1366)
+        self.assertLess(g["height"], 768)
+        self.assertEqual(g["x"], (1366 - g["width"]) // 2)
+        self.assertEqual(g["y"], (768 - g["height"]) // 2)
+
+    def test_ohne_bildschirm_nur_die_groesse(self):
+        from autoclicker.sequence_studio import window_geometry
+        for screen, scale in ((None, 1.0), ((0, 0), 1.0), ((1920, 1080), 0)):
+            self.assertEqual(window_geometry(screen, scale),
+                             {"width": 1600, "height": 1000}, (screen, scale))
+
+    def test_start_uebergibt_die_lage_an_pywebview(self):
+        import sys
+        import types
+        from autoclicker import winapi
+        from autoclicker.sequence_studio import main
+
+        created = {}
+
+        def create_window(title, **kwargs):
+            created.update(kwargs)
+            # MagicMock, weil `closing += …` ein `__iadd__` braucht.
+            return SimpleNamespace(events=SimpleNamespace(closing=MagicMock()))
+
+        fake = types.ModuleType("webview")
+        fake.create_window = create_window
+        fake.start = lambda *args, **kwargs: None
+        with tempfile.TemporaryDirectory() as folder:
+            cwd = os.getcwd()
+            os.chdir(folder)
+            try:
+                save_sequence_file(Sequence("test"), Path("sequences/test/sequence.json"))
+                with patch.dict(sys.modules, {"webview": fake}), \
+                        patch.object(winapi, "get_screen_size", return_value=(3440, 1440)), \
+                        patch.object(winapi, "get_screen_scale", return_value=1.0), \
+                        patch.object(winapi, "set_app_id", return_value=True), \
+                        patch("sys.stdout"):
+                    self.assertEqual(main(["studio", "test"]), 0)
+            finally:
+                os.chdir(cwd)
+        self.assertEqual((created.get("x"), created.get("y")), (920, 220))
+        self.assertEqual((created["width"], created["height"]), (1600, 1000))
 
 
 if __name__ == "__main__":

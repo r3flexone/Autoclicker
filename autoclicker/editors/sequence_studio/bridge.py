@@ -11,6 +11,7 @@ from typing import Optional
 
 from ...models import Sequence
 from .bridge_contract import _mtime
+from .bridge_market import BridgeMarketMixin
 from .bridge_report import BridgeReportMixin
 from .bridge_remote import BridgeRemoteMixin
 from .bridge_editing import BridgeEditingMixin
@@ -23,6 +24,7 @@ from .scans import ScanPart
 
 
 class StudioBridge(
+    BridgeMarketMixin,
     BridgeReportMixin,
     BridgeRemoteMixin,
     BridgeEditingMixin,
@@ -82,5 +84,6 @@ class StudioBridge(
         self.start_view: str = "editor"
         self._scan_init()
         self._report_init()
+        self._market_init()
         self._share_init()
         self._tools_init()

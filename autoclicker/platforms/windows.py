@@ -17,7 +17,7 @@ from .common import (
     HOTKEY_REC_PHASE, HOTKEY_REC_REGION, HOTKEY_REC_WATCH, HOTKEY_RESET,
     HOTKEY_SCHEDULE, HOTKEY_SEQUENCE_STUDIO, HOTKEY_SHOW, HOTKEY_SKIP,
     HOTKEY_SKIP_STEP, HOTKEY_STUDIO_SCANS, HOTKEY_SWITCH, HOTKEY_TOGGLE,
-    HOTKEY_UNDO, PlatformError, desktop_origin,
+    HOTKEY_UNDO, PlatformError, desktop_origin, wait_allowed,
 )
 
 logger = logging.getLogger("autoclicker")
@@ -424,6 +424,22 @@ def get_screen_size() -> tuple[int, int] | None:
     return (b, h) if b > 0 and h > 0 else None
 
 
+def get_screen_scale() -> float:
+    """Skalierung des Primaermonitors (1.0 = 100 %, 1.5 = 150 %).
+
+    `get_screen_size()` liefert Bildschirmpixel, weil der Prozess DPI-aware ist;
+    pywebview rechnet Fenstergroesse und -lage in logischen Pixeln und
+    multipliziert selbst. Wer beides zusammenbringt, braucht den Faktor. Ohne
+    `GetDpiForSystem` (vor Windows 10) gilt 1.0 — dann rechnet Windows ohnehin
+    nicht pro Monitor um.
+    """
+    try:
+        dpi = int(user32.GetDpiForSystem())
+    except (AttributeError, OSError, TypeError, ValueError):
+        return 1.0
+    return dpi / 96 if dpi > 0 else 1.0
+
+
 def get_virtual_desktop() -> tuple[int, int, int, int] | None:
     """(links, oben, rechts, unten) ueber ALLE Monitore, oder None.
 
@@ -460,12 +476,18 @@ def set_cursor_pos(x: int, y: int) -> bool:
 
 
 def send_click(x: int, y: int, move_delay: float = 0.01,
-               post_delay: float = 0.05) -> bool:
-    """Führt einen Linksklick aus. True nur bei vollständig gesendeten Events."""
+               post_delay: float = 0.05, allowed=None) -> bool:
+    """Führt einen Linksklick aus. True nur bei vollständig gesendeten Events.
+
+    `allowed` wird während der Pause nach dem Hinsetzen gefragt; sagt es nein,
+    gibt es keinen Tastendruck (False). Drücken und Loslassen gehen danach als
+    EIN `SendInput` raus — ein begonnener Klick wird nie halb abgebrochen.
+    """
     if not set_cursor_pos(x, y):
         logger.error("Mausposition konnte nicht gesetzt werden: (%s, %s)", x, y)
         return False
-    time.sleep(move_delay)
+    if not wait_allowed(move_delay, allowed):
+        return False
 
     inputs = (INPUT * 2)()
     inputs[0].type = INPUT_MOUSE
@@ -984,16 +1006,19 @@ def _window_geometry(hwnd: int):
     return (width, height), crop, screen_rect
 
 
-def flush_hotkey_messages() -> None:
-    """Verwirft alle aufgestauten WM_HOTKEY-Messages.
+def flush_hotkey_messages() -> list:
+    """Verwirft alle aufgestauten WM_HOTKEY-Messages und sagt, welche es waren.
 
     Während ein blockierender Editor läuft, sammeln sich WM_HOTKEY-Messages in
-    der Queue des Main-Threads an und feuern danach als Burst. Nach Rückkehr
-    aus einem Handler aufrufen, um diese veralteten Hotkey-Events zu verwerfen.
+    der Queue des Main-Threads an und feuern danach als Burst. Die IDs kommen
+    zurück, damit der Aufrufer entscheidet, was davon nicht verloren gehen darf
+    (Beenden, s. `main.py`).
     """
     msg = wintypes.MSG()
+    dropped = []
     while user32.PeekMessageW(ctypes.byref(msg), None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE):
-        pass
+        dropped.append(int(msg.wParam))
+    return dropped
 
 
 def unregister_hotkeys() -> None:

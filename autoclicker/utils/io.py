@@ -9,7 +9,7 @@ import ctypes
 import sys
 import time
 
-from .console import _REAL_CONSOLE, _ANSI_ENABLED, _PYCHARM
+from .console import _REAL_CONSOLE, _ANSI_ENABLED, _PYCHARM, show_console
 
 try:
     import msvcrt
@@ -75,7 +75,13 @@ def safe_input(prompt: str = "") -> str:
     In echter Windows-Konsole: Zeichenweise Eingabe via msvcrt mit ESC-Erkennung.
     In PyCharm/IDE: Normaler input() (ESC springt ins Code-Fenster, daher
     'q', 'cancel' oder 'abbruch' zum Abbrechen tippen).
+
+    Wer liest, braucht die Konsole: eine ausgeblendete kommt zurück
+    (`show_console()`, dasselbe in `read_key` und `read_command`) — sonst
+    wartete der Hauptprozess auf eine Eingabe in einem unsichtbaren Fenster,
+    und mit ihm jeder Hotkey und jeder Befehl aus dem Studio.
     """
+    show_console()
     flush_input_buffer()
     if _REAL_CONSOLE and msvcrt is not None:
         return _console_line(prompt)
@@ -232,6 +238,7 @@ def read_key() -> str:
     Gibt 'up', 'down', 'left', 'right', 'enter', 'escape', 'backspace' oder das
     gedrückte Zeichen zurück.
     """
+    show_console()
     if _REAL_CONSOLE and msvcrt is not None:
         return _read_key_msvcrt()
     return _read_key_polling()
@@ -278,6 +285,7 @@ def read_command(timeout: float | None = None) -> str:
 
     Mit `timeout` kommt "" zurueck, wenn bis dahin keine Taste kam.
     """
+    show_console()
     if _REAL_CONSOLE and msvcrt is not None:
         if timeout is not None:
             deadline = time.monotonic() + timeout

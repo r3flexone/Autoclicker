@@ -126,6 +126,37 @@ class RuntimeHardeningTest(unittest.TestCase):
             self.assertFalse(t.is_alive())
             send_fn.assert_called_once()
 
+    def test_pause_in_der_bewegungspause_holt_den_klick_danach_nach(self):
+        # Pausiert wird genau zwischen Hinsetzen und Drücken: der Klick geht
+        # dort nicht raus (das Backend fragt `allowed`), sondern nach der Pause
+        # — und genau einmal. Ein Stopp an derselben Stelle verweigert ihn.
+        state = AutoClickerState()
+        sent = []
+
+        def backend(x, y, move, post, allowed=None):
+            if not sent:
+                sent.append("abgewiesen")
+                state.pause_event.set()
+                threading.Timer(0.15, state.pause_event.clear).start()
+                return bool(allowed and allowed())
+            sent.append("geklickt")
+            return True
+
+        with patch.object(actions, "_humanize_check_break"),                 patch.object(actions, "_wait_for_target_window", return_value=True),                 patch.object(actions, "send_click", side_effect=backend):
+            self.assertTrue(actions.safe_click(state, 10, 20))
+        self.assertEqual(["abgewiesen", "geklickt"], sent)
+
+        state = AutoClickerState()
+
+        def stopping(x, y, move, post, allowed=None):
+            state.stop_event.set()
+            return bool(allowed and allowed())
+
+        with patch.object(actions, "_humanize_check_break"),                 patch.object(actions, "_wait_for_target_window", return_value=True),                 patch.object(actions, "send_click", side_effect=stopping) as send_fn:
+            self.assertFalse(actions.safe_click(state, 10, 20))
+        self.assertTrue(actions.input_refused(state))
+        send_fn.assert_called_once()
+
     def test_fokus_wird_nach_humanize_pause_erneut_geprueft(self):
         state = AutoClickerState()
         state.config.window_focus_check = True
@@ -314,6 +345,50 @@ class RuntimeHardeningTest(unittest.TestCase):
         self.assertIsNot(english_1, german)
         self.assertEqual([entry[0] for entry in created], [("en",), ("de",)])
 
+    def test_eine_unmoegliche_startzeit_haelt_den_lauf_nicht_an(self):
+        """Projektanalyse 23.11.2026: „25:99" aus einer Datei — der Worker wartete
+        „auf den Zeitplan" ohne Zielzeit und ohne Meldung, für immer."""
+        import contextlib
+        import io
+        import json
+        from datetime import datetime
+        from autoclicker.models import ClickPoint, LoopPhase
+        from autoclicker.persistence import load_sequence_file, save_sequence_file
+        from autoclicker.utils import clock_time
+
+        self.assertEqual("09:05", clock_time("9:05"))
+        for bad in ("25:99", "12:60", "24:00", "12", "ab:cd", "", None):
+            self.assertIsNone(clock_time(bad), bad)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "zeit" / "sequence.json"
+            save_sequence_file(Sequence(name="Zeit", loop_phases=[LoopPhase(
+                name="Nacht", steps=[SequenceStep(point_id=1)], scheduled_start="12:30")],
+                points=[ClickPoint(id=1, x=1, y=1)]), path)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["loop_phases"][0]["scheduled_start"] = "25:99"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            loaded = io.StringIO()
+            with contextlib.redirect_stdout(loaded):
+                seq = load_sequence_file(str(path))
+        self.assertIn("25:99", loaded.getvalue(), "das Laden sagt nichts zur ungültigen Zeit")
+        self.assertIsNone(worker._next_schedule(seq, datetime.now()))
+
+        state = AutoClickerState()
+        said = io.StringIO()
+        finished = []
+        with contextlib.redirect_stdout(said):
+            runner = threading.Thread(target=lambda: finished.append(
+                worker._wait_for_schedule(state, seq, {}, threading.Lock())), daemon=True)
+            runner.start()
+            runner.join(2.0)
+        state.stop_event.set()
+        self.assertEqual([False], finished, "der Lauf wartet auf eine Uhrzeit, die es nicht gibt")
+        self.assertIn("'Nacht' (25:99)", said.getvalue())
+
+        seq.loop_phases[0].scheduled_start = "12:30"
+        self.assertIsNotNone(worker._next_schedule(seq, datetime.now()))
+
     def test_tesseract_bekommt_die_sprache_als_lang(self):
         """Die Sprache geht als `lang` an pytesseract, nicht unter erfundenem Namen.
 
@@ -335,11 +410,28 @@ class RuntimeHardeningTest(unittest.TestCase):
                 received["output_type"] = output_type
                 return {"text": ["", " Drache "], "conf": ["-1", "90"]}
 
-        with patch.object(ocr, "_pytesseract_mod", FakePytesseract):
+            @staticmethod
+            def get_languages(config=""):
+                return ["eng", "osd"]
+
+        # **Tesseract spricht „eng"/„deu", nicht „en"/„de"** (Projektanalyse
+        # 23.11.2026: an Tesseract ging „en" bzw. „en+de"). Hier stand
+        # `"de+en"` als erwarteter Wert — der Test schrieb den Fehler fest.
+        ocr._reported_missing.clear()
+        with patch.object(ocr, "_pytesseract_mod", FakePytesseract),                 self.assertLogs("autoclicker", level="WARNING") as logged:
             matches = ocr._read_tesseract(Mock(), ["de", "en"], 0.3)
-            self.assertEqual("de+en", received["lang"])
+            self.assertEqual("deu+eng", received["lang"])
             ocr._read_tesseract(Mock(), None, 0.3)
             self.assertEqual("eng", received["lang"])
+            ocr._read_tesseract(Mock(), ["en"], 0.3)
+            self.assertEqual("eng", received["lang"])
+            ocr._read_tesseract(Mock(), ["chi_tra"], 0.3)
+            self.assertEqual("chi_tra", received["lang"])
+        # Fehlende Sprachdaten werden mit Namen gemeldet — einmal, nicht je Aufruf.
+        missing = [line for line in logged.output if "deu" in line]
+        self.assertEqual(1, len(missing), logged.output)
+        self.assertIn("tesseract-ocr-deu", missing[0])
+        self.assertEqual(["en", "de"], ocr.language_codes("easyocr", ["eng", "deu"]))
 
         self.assertEqual([("Drache", 0.9)], matches)
         self.assertEqual("dict", received["output_type"])

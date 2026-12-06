@@ -501,6 +501,12 @@ Bestätigungsklick der Items und die Klicks von Bossen und Icons rechnet sie nic
 sie zeigen auf Punkte und holen ihre Werte von dort (`resolve_click_references()`).
 Regeln:
 
+- **Gezählt wird, was geschrieben ist.** `calibrate_inventory()` zieht
+  ungeschriebene Punkte und Scans von der Bilanz ab und nennt sie unter
+  `"not_written"`; wer die Zählung ausgibt, nimmt den Schlüssel vorher heraus
+  und sagt, was nicht geschrieben ist. Vorher meldete das Studio „Kalibriert: 1
+  Punkt“ über einem Schreibfehler, und frisch geladen stand er am alten Ort.
+
 - **Mit `with_sequences` zieht jede nicht geladene Sequenz GANZ mit**
   (`_remap_sequence_files()` → `_remap_sequence_folder()`, derselbe Umrechner wie
   beim Import, mit denselben Schaltern). Bis zum 31.10.2026 rechnete sie dort nur

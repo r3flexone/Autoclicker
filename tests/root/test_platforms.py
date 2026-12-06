@@ -10,7 +10,8 @@ import io
 import os
 import sys
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from test_support import install_platform_stubs
 
@@ -32,6 +33,16 @@ class LinuxBackendTests(unittest.TestCase):
         missing = [name for name in BACKEND_FUNCTIONS
                    if not callable(getattr(linux_x11, name, None))]
         self.assertEqual([], missing)
+
+    def test_linux_fensterkoordinaten_beziehen_sich_auf_den_bildschirm(self):
+        xlib = SimpleNamespace(error=SimpleNamespace(XError=OSError))
+        window = SimpleNamespace(get_geometry=lambda: SimpleNamespace(width=600, height=300))
+        root = SimpleNamespace(translate_coords=MagicMock(
+            return_value=SimpleNamespace(dst_x=-300, dst_y=200)))
+        with patch.dict(sys.modules, {"Xlib": xlib}):
+            result = linux_x11._window_rect(window, root)
+        root.translate_coords.assert_called_once_with(window, 0, 0)
+        self.assertEqual(result, (-300, 200, 300, 500))
 
     def test_selector_waehlt_linux_backend(self):
         with patch("autoclicker.platforms.sys.platform", "linux"):
@@ -209,6 +220,26 @@ class LinuxBackendTests(unittest.TestCase):
             self.assertFalse(linux_x11.send_click(10, 20, 0, 0))
             self.assertFalse(linux_x11.send_key("a"))
 
+    def test_linux_stopp_in_der_bewegungspause_verhindert_den_klick(self):
+        # Gestoppt wird GENAU in der Pause zwischen Hinsetzen und Drücken: die
+        # erste Frage sagt ja, jede spätere nein. Vorher schlief die Pause
+        # blind, und der Klick ging trotzdem raus.
+        controller = MagicMock()
+        fake_mouse = SimpleNamespace(Controller=lambda: controller,
+                                     Button=SimpleNamespace(left="links"))
+        answers = iter([True])
+        with patch.object(linux_x11, "_pynput", return_value=(None, fake_mouse)):
+            self.assertFalse(linux_x11.send_click(10, 20, 0.03, 0,
+                                                  lambda: next(answers, False)))
+        controller.click.assert_not_called()
+        with patch.object(linux_x11, "_pynput", return_value=(None, fake_mouse)):
+            self.assertTrue(linux_x11.send_click(10, 20, 0.01, 0, lambda: True))
+        controller.click.assert_called_once()
+
+    def test_linux_skalierung_ist_eins(self):
+        # X11 rechnet Fenster in denselben Pixeln, die MSS misst.
+        self.assertEqual(linux_x11.get_screen_scale(), 1.0)
+
 
 class WindowsBackendTests(unittest.TestCase):
     def test_windows_backend_erfuellt_vertrag(self):
@@ -227,6 +258,25 @@ class WindowsBackendTests(unittest.TestCase):
                 patch.object(windows.user32, "SendInput", return_value=1), \
                 patch.object(windows.time, "sleep"):
             self.assertFalse(windows.send_click(10, 20, 0, 0))
+
+    def test_windows_stopp_in_der_bewegungspause_verhindert_den_klick(self):
+        answers = iter([True])
+        with patch.object(windows, "set_cursor_pos", return_value=True),                 patch.object(windows.user32, "SendInput", return_value=2) as send_input:
+            self.assertFalse(windows.send_click(10, 20, 0.03, 0, lambda: next(answers, False)))
+        send_input.assert_not_called()
+        with patch.object(windows, "set_cursor_pos", return_value=True),                 patch.object(windows.user32, "SendInput", return_value=2) as send_input:
+            self.assertTrue(windows.send_click(10, 20, 0.01, 0, lambda: True))
+        send_input.assert_called_once()
+
+    def test_windows_skalierung_kommt_aus_der_system_dpi(self):
+        with patch.object(windows.user32, "GetDpiForSystem", return_value=144):
+            self.assertEqual(windows.get_screen_scale(), 1.5)
+        # 0 heisst „nicht ermittelbar“ (oder gestubbt) — dann nicht durch null teilen.
+        with patch.object(windows.user32, "GetDpiForSystem", return_value=0):
+            self.assertEqual(windows.get_screen_scale(), 1.0)
+        # Vor Windows 10 gibt es die Funktion nicht.
+        with patch.object(windows.user32, "GetDpiForSystem", side_effect=AttributeError):
+            self.assertEqual(windows.get_screen_scale(), 1.0)
 
     def test_windows_mausposition_meldet_api_fehler(self):
         with patch.object(windows.user32, "GetCursorPos", return_value=False):

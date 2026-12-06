@@ -21,6 +21,23 @@ from datetime import datetime, timedelta
 # ZEIT-EINGABEN PARSEN
 # =============================================================================
 
+def clock_time(text) -> str | None:
+    """Eine Startzeit „H:MM“ bzw. „HH:MM“ als „HH:MM“ — oder None, wenn es keine ist.
+
+    **Die eine Prüfung für Eingabe, Laden und Laufzeit.** Konsole und Studio
+    prüften Stunden und Minuten je für sich, die Laufzeit nur, ob es zwei Zahlen
+    sind: „25:99“ aus einer Datei kam durch, und der Worker wartete auf eine
+    Uhrzeit, die es nicht gibt — ohne Zielzeit und ohne Meldung.
+    """
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})", str(text or "").strip())
+    if not match:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
 def parse_time_input(time_str: str) -> tuple[float, str, float | None]:
     """Parst Zeit-Eingaben in verschiedenen Formaten.
 

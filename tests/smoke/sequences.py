@@ -5,6 +5,8 @@ Scrollposition. Ein `subgrid`, das der Browser nicht kann, und ein `sticky`, das
 an einem nicht scrollenden Vorfahren hängt, fallen nur hier auf.
 """
 
+import sys
+
 from ._bridge import Window, main, make_expect, sandbox
 
 
@@ -34,8 +36,11 @@ def setup():
                                            "Auch mit Notiz", 1, 1)):
         sequences[name] = _sequence(name, note, phases, steps_list)
     # Genug Punkte, damit die linke Spalte laenger wird als das Fenster.
+    # Punkt 1 trägt eine Farbe: auf ihn zeigen alle Blöcke, und im kleinen
+    # Fenster steht sie als Quadrat im Kartenkopf.
     sequences["Alpha"].points = [
-        ClickPoint(x=i, y=i, name=f"Punkt {i}", id=i) for i in range(1, 41)
+        ClickPoint(x=i, y=i, name=f"Punkt {i}", id=i,
+                   color=(200, 40, 40) if i == 1 else None) for i in range(1, 41)
     ]
     for name, seq in sequences.items():
         save_sequence_file(seq, sequence_file(name))
@@ -116,6 +121,9 @@ def run():
         f.image("sequenzen_editor")
 
         # ------------------------------------------------ Der Phasenkopf
+        # In voller Breite: unter 1400 px zeigt der Kopf nur Name und
+        # Zusammenfassung (s. „Kleines Fenster" unten).
+        f.page.set_viewport_size({"width": 1500, "height": 560})
         f.tab("editor")
         # **Kein „×" am ENDE einer Beschriftung.** Der Skalieren-Knopf hiess
         # „Wartezeiten ×" — dort, wo jede andere Oberflaeche ein Schliesskreuz
@@ -171,6 +179,8 @@ def run():
         for word in ("Läufe je Zyklus", "Start ab Uhrzeit"):
             expect(word in head_text, f"'{word}' fehlt im Phasenkopf: {head_text!r}")
         f.image("sequenzen_phasenkopf")
+        f.page.set_viewport_size({"width": 1300, "height": 560})
+        f.settle()
 
         # ------------------------------------------- Die Auswahl gilt ueberall
         # **Welche Sequenz offen ist, gilt in JEDEM Reiter.** Sie war frueher
@@ -188,10 +198,53 @@ def run():
                    f"({visible}/2 sichtbar)")
         # Das Speichern bleibt dagegen bei der Sequenz: zwei Speichern-Knoepfe
         # fuer zwei Dateien in einer Leiste sind die Falle, um die es ging.
+        # Unsichtbar heisst `visibility`, nicht weg: der Platz bleibt (s. u.).
         f.tab("scans")
-        expect(not f.page.eval_on_selector(
-            "#btn-save", "e => e.offsetParent !== null"),
+        expect(f.page.eval_on_selector(
+            "#btn-save", "e => e.offsetParent === null "
+                         "|| getComputedStyle(e).visibility === 'hidden'"),
             "der Sequenz-Speichern-Knopf steht im Scans-Reiter")
+
+        # ------------------------------------------ Der Kopf springt nicht
+        # **Der Kopf hat in jedem Reiter dieselbe Gestalt.** Die Sequenz-Knoepfe
+        # verschwanden ausserhalb von Editor, Uebersicht und Live-Run ganz: im
+        # Editor brach der Kopf bis gut 1550 px in zwei Zeilen um, in den Scans
+        # nicht, und bei jedem Wechsel sprang die Seite um 35 px; „?" wanderte
+        # von rechts oben nach links in die zweite Zeile.
+        def head_shape():
+            return f.page.evaluate("""() => {
+              const r = (s) => document.querySelector(s).getBoundingClientRect();
+              return [Math.round(r('header').height), Math.round(r('#btn-help').left),
+                      Math.round(r('#btn-help').top), Math.round(r('.seq-chip').left)];
+            }""")
+
+        shapes = {}
+        for tab in ("editor", "sequences", "scans", "run", "report",
+                    "tools", "share", "remote", "settings"):
+            f.tab(tab)
+            shapes[tab] = head_shape()
+        expect(len({tuple(s) for s in shapes.values()}) == 1,
+               f"der Kopf hat je Reiter eine andere Gestalt: {shapes}")
+
+        # **Und er passt in eine Zeile.** Die Grenze haengt an der Schrift:
+        # unter Windows (Segoe UI) bei 1300 px, wie es die Regel verlangt; die
+        # Schriften der Linux-CI laufen breiter, dort wird an der Standardgroesse
+        # des Fensters gemessen (1600 px, `sequence_studio.py`).
+        f.tab("editor")
+        if sys.platform == "win32":
+            width = 1300
+        else:
+            width = 1600
+        f.page.set_viewport_size({"width": width, "height": 560})
+        f.settle()
+        one_row = f.page.evaluate("""() => {
+          const top = (s) => document.querySelector(s).getBoundingClientRect().top;
+          return Math.abs(top('#btn-run') - top('.tabs')) < 20
+              && Math.abs(top('#btn-help') - top('.tabs')) < 20;
+        }""")
+        expect(one_row, f"der Kopf bricht bei {width} px im Editor um")
+        f.page.set_viewport_size({"width": 1300, "height": 560})
+        f.settle()
 
         # **Der offene Reiter folgt dem Wechsel.** Scans, Teilen und Werkzeuge
         # lesen aus `sequences/<name>/`, haengen aber an eigenem Zustand, den
@@ -209,6 +262,85 @@ def run():
         expect("Beta" in f.text("#tools-middle"),
                f"der Werkzeuge-Reiter zeigt nach dem Wechsel die alte Sequenz: "
                f"{f.text('#tools-middle')[:120]!r}")
+
+        # ------------------------------------------------- Kleines Fenster
+        # **Ein Viertel eines 16:9-Bildschirms muss gehen** (960×540, ohne
+        # Titelleiste gut 510). Die Seitenspalten standen fest bei 290 und
+        # 370 px, und für das Board blieben gut 300 px — der Arbeitsbereich
+        # wurde als erster gequetscht.
+        f.tab("editor")
+        f.page.select_option("#seq-select", "Alpha")      # die mit Punktfarbe
+        f.page.set_viewport_size({"width": 960, "height": 510})
+        f.settle()
+        small = f.page.evaluate("""() => {
+          const width = (s) => document.querySelector(s).getBoundingClientRect().width;
+          const shown = (s) => [...document.querySelectorAll(s)]
+            .some(n => n.offsetParent !== null);
+          return {board: Math.round(width('#editor-body .board-wrap')),
+                  phase: Math.round(width('.phase')),
+                  body: shown('.phase .card-body'),
+                  tool: shown('.phase-header .phase-tool'),
+                  point: shown('.card-header .card-point'),
+                  type: shown('.card-header.titled .card-type'),
+                  text: shown('#btn-save .btn-text')};
+        }""")
+        expect(small["board"] >= 0.4 * 960,
+               f"das Board bekommt bei 960 px keine 40 % der Breite: {small}")
+        # Die Blöcke zeigen nur ihre Kopfzeile: man sieht, wie die Sequenz
+        # aussieht; Einzelheiten stehen rechts, sobald man etwas anklickt.
+        expect(not small["body"] and not small["tool"],
+               f"Karten oder Phasenköpfe zeigen bei 960 px alle Einzelheiten: {small}")
+        # Ohne Leib reicht die halbe Breite einer Phase — drei nebeneinander
+        # statt anderthalb. Die Punktfarbe zieht aus dem Leib in den Kopf, und
+        # die Typ-Marke weicht dem Titel (die Kopffarbe sagt den Typ).
+        expect(small["phase"] <= 150, f"eine Phase ist bei 960 px breiter als 150 px: {small}")
+        expect(small["point"] and not small["type"],
+               f"Kartenkopf ohne Punktfarbe oder noch mit Typ-Marke: {small}")
+        expect(not small["text"], f"Speichern trägt bei 960 px seine Beschriftung: {small}")
+        # Ob der Kopf dabei in EINE Zeile passt, hängt an der Schrift (s. o.):
+        # unter Windows wird es gemessen, sonst nur, dass er zusammenrückt.
+        if sys.platform == "win32":
+            one_row = f.page.evaluate("""() => {
+              const top = (s) => document.querySelector(s).getBoundingClientRect().top;
+              return Math.abs(top('#btn-help') - top('.tabs')) < 20;
+            }""")
+            expect(one_row, "der Kopf bricht bei 960 px um")
+        else:
+            label = f.page.eval_on_selector(
+                ".seq-chip-label", "e => getComputedStyle(e).display")
+            expect(label == "none", f"der Kopf rückt bei 960 px nicht zusammen: {label}")
+        # **Was der Phasenkopf nicht mehr zeigt, steht im Phasen-Menü.** Sonst
+        # liessen sich Wiederholungen und Startzeit im kleinen Fenster gar nicht
+        # mehr setzen.
+        f.page.click(".phase-header.loop .row > .small")
+        f.settle()
+        fields = f.page.eval_on_selector_all(
+            "#inspector .compact-only input", "ns => ns.filter(n => n.offsetParent).length")
+        expect(fields == 2, f"Läufe/Startzeit fehlen im Phasen-Menü bei 960 px: {fields}")
+        # Und bei voller Breite stehen sie wieder im Kopf — nur dort, nicht doppelt.
+        f.page.set_viewport_size({"width": 1500, "height": 560})
+        f.settle()
+        doubled = f.page.eval_on_selector_all(
+            "#inspector .compact-only", "ns => ns.filter(n => n.offsetParent).length")
+        in_head = f.page.eval_on_selector_all(
+            ".phase-header .phase-tool", "ns => ns.filter(n => n.offsetParent).length")
+        expect(doubled == 0 and in_head > 0,
+               f"bei voller Breite stehen die Phasenwerte doppelt oder gar nicht: "
+               f"Menü {doubled}, Köpfe {in_head}")
+        # Die Punktfarbe steht dann in der STELLE-Zeile, nicht zusätzlich im Kopf.
+        head_points = f.page.eval_on_selector_all(
+            ".card-header .card-point", "ns => ns.filter(n => n.offsetParent).length")
+        expect(head_points == 0, f"bei voller Breite steht die Punktfarbe doppelt: {head_points}")
+        # **Die Einstellungen stapeln bei schmaler Spalte.** Text links und
+        # Bedienelement rechts liessen der Erklärung bei 960 px ein Wort je Zeile.
+        f.page.set_viewport_size({"width": 960, "height": 510})
+        f.tab("settings")
+        tracks = f.page.eval_on_selector(
+            ".cfg-row", "e => getComputedStyle(e).gridTemplateColumns.split(' ').length")
+        expect(tracks == 1, f"Einstellungen bei 960 px nicht gestapelt: {tracks} Spalten")
+        f.image("sequenzen_klein")
+        f.page.set_viewport_size({"width": 1300, "height": 560})
+        f.settle()
 
         error.extend(f.error)
     return error

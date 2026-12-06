@@ -131,6 +131,10 @@ class AppConfig:
     # bleiben derselbe Hauptprozess; im Studio-Modus ist die Konsole nur Log und
     # Rueckfallweg fuer noch vorhandene Konsolenwerkzeuge.
     studio_open_on_start: bool = True                # Sequenz-Studio mit main.py öffnen
+    # Ist das Studio offen, verschwindet die Konsole; sie kommt zurück, sobald
+    # ein Konsolenwerkzeug liest, das Programm mit Fehler endet oder das Studio
+    # abstürzt. Wirkt nur in conhost (die Verknüpfung aus start.bat startet so).
+    console_hide_with_studio: bool = True
 
     # === KLICK-EINSTELLUNGEN ===
     click_per_point: int = 1                        # Anzahl Klicks pro Punkt
@@ -241,6 +245,11 @@ class AppConfig:
     # (persistence/sweep.py). Nur ausschalten, wenn man Altbestand absichtlich einfrieren
     # will - dann raeumt `tools/migrate.py --write` von Hand auf.
     migrate_on_start: bool = True
+    # Ordner, in den der Teilen-Reiter seine Bündel schreibt und aus dem er sie
+    # zusätzlich zu exports/ anbietet — gedacht für OneDrive & Co., damit andere
+    # PCs sie dort finden. Leer = nur exports/. Gilt nur auf diesem PC: reist
+    # nicht mit einem Bündel mit (import_export._SENSITIVE_CONFIG_KEYS).
+    share_folder: str = ""
 
     # === DEBUG-EINSTELLUNGEN ===
     # Zwei getrennt schaltbare Ausgabe-Stufen (s. runtime/debug.py); keine veraendert
@@ -368,7 +377,7 @@ def load_config() -> AppConfig:
 # (HUMANIZATION, TIMING, DEBUG) und gemischten („LLM VISION (Boss-Erkennung)").
 _CONFIG_SECTIONS = [
     ("Programmstart", [
-        "studio_open_on_start",
+        "studio_open_on_start", "console_hide_with_studio",
     ]),
     ("Klicks", [
         "click_per_point", "click_max_total",
@@ -422,7 +431,7 @@ _CONFIG_SECTIONS = [
         "timing_pause_interval",
     ]),
     ("Dateien", [
-        "migrate_on_start",
+        "migrate_on_start", "share_folder",
     ]),
     ("Fehlersuche", [
         "debug_log", "debug_detail",

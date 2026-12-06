@@ -90,6 +90,14 @@ META: dict = {
         "An: Das Studio ist die Startoberfläche; die Konsole bleibt nur Log und "
         "Rückfallweg für Konsolenwerkzeuge. Aus: Das Programm startet mit der TUI; "
         "das Studio lässt sich weiterhin per Hotkey öffnen."),
+    "console_hide_with_studio": M(
+        "Konsole ausblenden", CONTROL_BOOL,
+        "Solange das Studio offen ist, verschwindet das Konsolenfenster. Es "
+        "kommt von selbst zurück, sobald ein Konsolenwerkzeug eine Eingabe "
+        "braucht, das Programm mit einem Fehler endet oder das Studio abstürzt. "
+        "Wirkt beim Start über die Desktop-Verknüpfung; im Windows Terminal "
+        "lässt sich die Konsole nicht ausblenden.",
+        dep="studio_open_on_start"),
 
     # === KLICK ===
     "click_per_point": M(
@@ -436,6 +444,15 @@ META: dict = {
         "Hebt alle JSON-Dateien aufs aktuelle Format und legt vorher eine "
         "Sicherung unter backups/ an. Nur ausschalten, wenn Altbestand "
         "absichtlich eingefroren bleiben soll."),
+    "share_folder": M(
+        "Teilen-Ordner", CONTROL_TEXT,
+        "Ein Ordner für Bündel, etwa in OneDrive oder Dropbox. Der Teilen-Reiter "
+        "schreibt seine Bündel dorthin und zeigt, was andere PCs dort abgelegt "
+        "haben; beim Einlesen werden die Koordinaten auf dieses Fenster "
+        "umgerechnet. Geteilt werden Bündel, nicht die Sequenzen selbst — jeder "
+        "PC hat eigene Monitore. Gilt nur für diesen PC und reist nicht mit "
+        "einem Bündel mit. Am bequemsten im Teilen-Reiter über „Ordner wählen …“.",
+        empty="nur exports/ in diesem Ordner"),
 
     # === DEBUG ===
     "debug_log": M(

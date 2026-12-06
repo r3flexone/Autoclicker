@@ -33,28 +33,75 @@ CASES = {
         "autoclicker.runtime.actions", "_input_allowed",
         "if not state.pause_event.is_set():", "if True:",
         "test_input_synchronisation.InputSynchronisationTest"),
-    **{f"stop-after-delay-{kind}": (
-        "autoclicker.runtime.actions", f"safe_{kind}",
+    "stop-after-delay-key": (
+        "autoclicker.runtime.actions", "safe_key",
         "_humanize_delay(state)\n        if not _input_allowed(state, label):\n            return False",
         "_humanize_delay(state)",
-        RUNTIME + "test_stopp_im_mikrodelay_verhindert_jede_eingabe")
-       for kind in ("click", "key")},
+        RUNTIME + "test_stopp_im_mikrodelay_verhindert_jede_eingabe"),
+    # Beim Klick steht die zweite Prüfung am Anfang der Schleife, die nach einer
+    # in der Bewegungspause abgewiesenen Eingabe wiederholt (Projektanalyse
+    # 23.11.2026) — entschärft wird dieselbe Prüfung an ihrem neuen Ort.
+    "stop-after-delay-click": (
+        "autoclicker.runtime.actions", "safe_click",
+        "        while True:\n            if not _input_allowed(state, label):\n"
+        "                return False\n",
+        "        while True:\n",
+        RUNTIME + "test_stopp_im_mikrodelay_verhindert_jede_eingabe"),
     "worker-run-status": (
         "autoclicker.runtime.worker", "sequence_worker",
         "state.is_running = False", "state.is_running = True",
         RUNTIME + "test_worker_fehler_raeumt_lauf_und_log_auf"),
     "rescue-points": (
         "autoclicker.editors.sequence_studio.bridge_services",
-        "BridgeServicesMixin.rescue_write",
+        "BridgeServicesMixin._rescue_sequence",
         "sequence.points = palette_to_points(self.points)", "sequence.points = []",
         STUDIO + "test_rettung_ist_am_gemeldeten_pfad_vollstaendig_ladbar"),
+    "close-rescues-scans": (
+        "autoclicker.sequence_studio", "_save_scans_on_close",
+        "target = bridge.scan_rescue_write()", "target = None",
+        STUDIO + "test_schliessen_sichert_den_scan_entwurf_bei_fremder_aenderung"),
+    "close-rescue-dirty": (
+        "autoclicker.sequence_studio", "_save_scans_on_close",
+        "if not bridge._scan_dirty:",
+        "if answer.get('status', {}).get('kind') != 'err':",
+        STUDIO + "test_schliessen_sichert_den_scan_entwurf_bei_fremd_geaenderter_sequenz"),
     "scan-write-error": (
         "autoclicker.persistence._scan_store", "write_scan",
         "return False", "return True",
         STUDIO + "test_scan_schreibfehler_bleibt_ungespeichert_und_ist_wiederholbar"),
+    "export-partial-file": (
+        "autoclicker.import_export", "export_bundle",
+        'partial = target.with_name(target.name + ".part")', "partial = target",
+        "test_import_export_security.ShareFolderTest."
+        "test_fehlgeschlagener_export_laesst_das_alte_buendel_stehen"),
+    "share-folder-fallback": (
+        "autoclicker.import_export", "export_target",
+        'return None, f"Teilen-Ordner nicht gefunden: {folder}"', 'return EXPORT_DIR, ""',
+        "test_import_export_security.ShareFolderTest."
+        "test_fehlender_teilen_ordner_weicht_nicht_auf_exports_aus"),
+    "studio-window-position": (
+        "autoclicker.sequence_studio", "main",
+        "**_start_geometry(),", "",
+        "test_studio_close.StudioStartGeometryTest."
+        "test_start_uebergibt_die_lage_an_pywebview"),
+    "studio-window-scale": (
+        "autoclicker.sequence_studio", "window_geometry",
+        "screen[0] / scale, screen[1] / scale", "screen[0], screen[1]",
+        "test_studio_close.StudioStartGeometryTest."
+        "test_skalierter_bildschirm_bleibt_mittig_und_passt"),
+    "console-read-shows": (
+        "autoclicker.utils.io", "safe_input",
+        "    show_console()\n    flush_input_buffer()", "    flush_input_buffer()",
+        "test_startup_editor.ConsoleHideTest.test_wer_liest_holt_die_konsole_zurueck"),
+    "console-hide-visible": (
+        "autoclicker.utils.console", "hide_console",
+        "        if user32.IsWindowVisible(handle):\n            return False\n", "",
+        "test_startup_editor.ConsoleHideTest."
+        "test_bleibt_es_sichtbar_gilt_es_nicht_als_versteckt"),
     "import-rollback": (
         "autoclicker.import_export", "_ImportTransaction.rollback",
-        "from .config import apply_config", "return\n    from .config import apply_config",
+        "    for target, staged, previous, identity in reversed(self.moves):",
+        "    for target, staged, previous, identity in ():",
         "test_import_export_security.ImportExportSecurityTest.test_failed_import_rolls_back_files"),
     "loader-scans": (
         "autoclicker.editors.sequence_editor.loader", "run_sequence_loader",
@@ -119,6 +166,125 @@ CASES = {
         "autoclicker.runtime.item_scan", "_learn_against_known",
         "    if known_active:", "    if False:",
         RUNTIME + "test_auto_lernen_haengt_keine_variante_an_ein_eingeschaltetes_item"),
+    # --- Projektanalyse vom 23.11.2026 ---
+    "hotkey-burst-only-after-block": (
+        "main", "_drop_burst",
+        "    if duration < HOTKEY_BURST_SECONDS:\n        return False\n", "",
+        # Gemessen am Start/Stopp dahinter: Beenden überlebte das Leeren auch
+        # ohne die Sicherung (`hotkey-quit-survives-burst`), der Umschalter nicht.
+        "test_startup_editor.HotkeyBurstTest.test_hilfe_und_start_stopp_kommen_beide_an"),
+    "hotkey-quit-survives-burst": (
+        "main", "_drop_burst", "    if HOTKEY_QUIT in dropped:", "    if False:",
+        "test_startup_editor.HotkeyBurstTest."
+        "test_nach_einem_blockierenden_handler_wird_verworfen_aber_beenden_bleibt"),
+    "click-move-delay-asks": (
+        "autoclicker.platforms.windows", "send_click",
+        "if not wait_allowed(move_delay, allowed):", "if not wait_allowed(move_delay, None):",
+        "test_platforms.WindowsBackendTests."
+        "test_windows_stopp_in_der_bewegungspause_verhindert_den_klick"),
+    "click-move-delay-asks-linux": (
+        "autoclicker.platforms.linux_x11", "send_click",
+        "if not wait_allowed(move_delay, allowed):", "if not wait_allowed(move_delay, None):",
+        "test_platforms.LinuxBackendTests."
+        "test_linux_stopp_in_der_bewegungspause_verhindert_den_klick"),
+    "import-config-save-failure": (
+        "autoclicker.import_export", "_import_bundle_config",
+        "    if not save_config(merged):", "    if False:",
+        "test_import_export_security.ImportExportSecurityTest."
+        "test_gescheitertes_speichern_der_einstellungen_ist_ein_gescheiterter_import"),
+    "calibration-counts-written": (
+        "autoclicker.import_export", "calibrate_inventory",
+        "not_written = _discount_unsaved(number, failed, with_slots)", "not_written = []",
+        "test_import_export_security.ImportExportSecurityTest."
+        "test_kalibrierung_zaehlt_nur_was_geschrieben_ist"),
+    "history-run-limit-keeps-young": (
+        "market_analysis.history", "_limit_runs",
+        '"DELETE FROM runs WHERE tag < ? AND id NOT IN "',
+        '"DELETE FROM runs WHERE ? IS NOT NULL AND id NOT IN "',
+        "test_market_analysis.HistoryTest.test_das_lauflimit_loescht_keine_jungen_messwerte"),
+    "market-export-atomic": (
+        "market_analysis.pricing", "export_market_values",
+        'partial = path + ".part"', "partial = path",
+        "test_market_analysis.SaleValueTest."
+        "test_ein_abgebrochener_export_laesst_die_alte_datei_stehen"),
+    # --- Pruefung der Marktanalyse vom 29.11.2026 ---
+    "anomaly-missing-side": (
+        "market_analysis.pricing", "price_anomaly",
+        "price > 0 and abs(price - avg)", "abs(price - avg)",
+        "test_market_analysis.MarketRouteTest.test_fehlende_seite_ist_keine_preisanomalie"),
+    "patience-side-yield": (
+        "market_analysis.orderbook", "patience_analysis",
+        "(revenue + side_per_unit - cost_per_unit)", "(revenue - cost_per_unit)",
+        "test_market_analysis.OrderbookTest.test_geduld_rechnet_den_nebenertrag_mit"),
+    "gathering-gold-in-chain": (
+        "market_analysis.pricing", "_subchains",
+        "        gold += part.gathering_gold\n", "",
+        "test_market_analysis.ChainTest.test_gold_beute_der_zutat_zaehlt_in_der_kette"),
+    "gathering-gold-whole-catch": (
+        "market_analysis.pricing", "_fishing_with_auto_cook",
+        "actions_needed * per_action, item_info_map)", "qty_needed, item_info_map)",
+        "test_market_analysis.ChainTest.test_gold_beute_beim_fisch_zaehlt_den_ganzen_fang"),
+    "plain-keeps-clan": (
+        "market_analysis.recipes", "normalize_recipe",
+        "speed_factor = (1.0 - clan_boost) * (1.0 - equipment)",
+        "speed_factor = 1.0 - equipment",
+        "test_market_analysis.RecipeTest.test_standard_ohne_ausruestung_behaelt_clan_und_beute"),
+    "history-add-missing-columns": (
+        "market_analysis.history", "_add_missing",
+        "            if name not in present:", "            if False:",
+        "test_market_analysis.HistoryTest.test_alte_datenbank_bekommt_die_neuen_spalten"),
+    "summary-skips-purchase": (
+        "market_analysis.history", "_legacy_summary",
+        "AND instr(COALESCE(warnungen, ''), ?) = 0", "AND instr(COALESCE(warnungen, ''), ?) >= 0",
+        "test_market_analysis.HistoryTest.test_verlauf_zeigt_die_selbst_farmbaren_je_lauf"),
+    "gold-at-average-side-yield": (
+        "market_analysis.orderbook", "gold_at_averages",
+        "+ side - cost_per_hour)", "- cost_per_hour)",
+        "test_market_analysis.OrderbookTest.test_gold_zum_schnitt_rechnet_wie_das_gebot"),
+    "material-storage-logs": (
+        "market_analysis.recipes", "cost_factor",
+        "    if is_log_cut:\n", "    if False:\n",
+        "test_market_analysis.RecipeTest.test_material_lager_spart_staemme_beim_planken_schneiden"),
+    "without-storage-keeps-smelting": (
+        "market_analysis.recipes", "normalize_recipe",
+        "storage_factor=1.0 if without_storage else None", "storage_factor=None",
+        "test_market_analysis.RecipeTest.test_ohne_lager_faellt_nur_das_lager_weg"),
+    "mallet-plank-drop": (
+        "market_analysis.pricing", "resolve_chain",
+        "side_yield, side_items = bonus_drops(recipe, actions_needed, market_map, item_info_map)",
+        "side_yield, side_items = 0.0, ()",
+        "test_market_analysis.ChainTest.test_mallet_gibt_je_aktion_eine_planke_dazu"),
+    "lamp-only-above-coal": (
+        "market_analysis.pricing", "attach_coal_drops",
+        'and (r.get("level") or 0) > (coal.get("level") or 0)):', "):",
+        "test_market_analysis.ChainTest.test_lamp_gibt_kohle_bei_erz_ueber_kohle"),
+    "without-tools-no-spoon": (
+        "market_analysis.recipes", "normalize_recipe",
+        "    if without_tools and skill_name in COST_MULTIPLIER_WITHOUT_TOOLS:", "    if False:",
+        "test_market_analysis.RecipeTest.test_ohne_werkzeuge_spart_der_loeffel_nichts"),
+    "day-verdict-tight": (
+        "market_analysis.orderbook", "day_verdict",
+        'else "knapp" if share >= DAY_TEST_TIGHT else "nein"', 'else "nein"',
+        "test_market_analysis.OrderbookTest.test_24h_urteil_nach_dem_rest_vom_stundenwert"),
+    "plank-bargain": (
+        "market_analysis.recipes", "normalize_recipe",
+        '        multiplier *= _upgrade_factor(skill_name, cost.get("Item"))\n', "",
+        "test_market_analysis.RecipeTest.test_plank_bargain_streicht_das_gold_der_carpentry"),
+    "delicate-not-astronomical": (
+        "market_analysis.recipes", "apply_flax_saving",
+        ' or "astronomical" in str(r["name"])', "",
+        "test_market_analysis.RecipeTest.test_delicate_manufacturing_spart_flachs_ausser_astronomical"),
+    # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
+    # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
+    # zaehlt als nicht erkannt.
+    "clock-time-range": (
+        "autoclicker.utils.parsing", "clock_time",
+        "    if not (0 <= hour <= 23 and 0 <= minute <= 59):\n        return None\n", "",
+        RUNTIME + "test_eine_unmoegliche_startzeit_haelt_den_lauf_nicht_an"),
+    "ocr-language-codes": (
+        "autoclicker.ocr", "language_codes",
+        "mapped = table.get(code, code)", "mapped = code",
+        RUNTIME + "test_tesseract_bekommt_die_sprache_als_lang"),
 }
 
 

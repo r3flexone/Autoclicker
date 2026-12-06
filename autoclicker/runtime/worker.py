@@ -15,7 +15,7 @@ from ..models import AutoClickerState
 from ..session_log import log_event
 from ..utils import (
     clear_line, col, ok, err, hint, dbg, warn,
-    format_duration,
+    clock_time, format_duration,
 )
 from ..utils.console import set_console_title
 from . import status
@@ -50,18 +50,15 @@ def _schedule_watcher(loop_phases, scheduled_pending: dict, scheduled_last_execu
         current_h, current_m = now.hour, now.minute
         today = now.strftime('%Y-%m-%d')
 
-        for idx, lp in enumerate(loop_phases):
-            if not lp.scheduled_start:
-                continue
-
-            try:
-                h, m = map(int, lp.scheduled_start.split(":"))
-            except (ValueError, AttributeError):
+        for idx, lp in _scheduled_phases(loop_phases):
+            parsed = clock_time(lp.scheduled_start)
+            if parsed is None:
                 if idx not in reported:
                     reported.add(idx)
                     print(col(f"\n[TIMER] Ungültige Startzeit '{lp.scheduled_start}' für "
                               f"'{lp.name}' — Phase wird ignoriert.", "yellow"), flush=True)
                 continue
+            h, m = map(int, parsed.split(":"))
 
             if current_h == h and current_m == m:
                 tracking_key = f"{lp.scheduled_start}_{today}"
@@ -176,6 +173,8 @@ def sequence_worker(state: AutoClickerState) -> None:
             # Takt danach schriebe über sie.
             if stop_heartbeat is not None:
                 stop_heartbeat()
+            if state.stop_requested.is_set() and not error:
+                reason = _end_reason(state)
             if sequence is not None:
                 status.finish_run(state, reason, cycle_count,
                               time.time() - state.start_time if state.start_time else 0)
@@ -196,7 +195,7 @@ def sequence_worker(state: AutoClickerState) -> None:
                     # Im selben Lock wie `is_running = False`: der Main-Thread
                     # sieht beides zugleich — nie einen freien Hauptprozess
                     # ohne die Folgesequenz, die schon feststeht.
-                    state.next_start = follow_up
+                    state.next_start = None if state.stop_requested.is_set() else follow_up
                     state.is_running = False
                 set_console_title("Autoclicker - bereit")
 
@@ -218,13 +217,13 @@ def _end_reason(state: AutoClickerState) -> str:
         return f"Notbremse nach {state.consecutive_timeouts} Timeouts in Folge"
     if state.quit_event.is_set():
         return "Programm wird beendet"
+    if state.stop_event.is_set():
+        return "von Hand gestoppt"
     if state.session_limit_hit:
         return (f"Zeitlimit erreicht ({state.config.session_max_hours:g} h, "
                 f"END-Phase gelaufen)")
     if state.finish_event.is_set():
         return "sanft beendet (END-Phase gelaufen)"
-    if state.stop_event.is_set():
-        return "von Hand gestoppt"
     return "alle Zyklen durchgelaufen"
 
 
@@ -240,11 +239,7 @@ def _ended_regularly(state: AutoClickerState) -> bool:
     limit = state.config.pixel_max_consecutive_timeouts
     if limit > 0 and state.consecutive_timeouts >= limit:
         return False
-    if state.quit_event.is_set() or state.session_limit_hit:
-        return False
-    if state.finish_event.is_set():
-        return True
-    return not state.stop_event.is_set()
+    return not (state.quit_event.is_set() or state.stop_event.is_set() or state.session_limit_hit)
 
 
 def _follow_up(state: AutoClickerState, sequence) -> Optional[tuple]:
@@ -412,6 +407,12 @@ def _prepare_worker_state(state: AutoClickerState, show_preview: bool):
     return sequence
 
 
+def _scheduled_phases(loop_phases):
+    """Phasen mit einem Termin und ausführbaren Blöcken, samt Originalindex."""
+    return ((idx, phase) for idx, phase in enumerate(loop_phases)
+            if phase.scheduled_start and phase.steps)
+
+
 def _maybe_start_schedule_watcher(state: AutoClickerState, sequence,
                                   shutdown_event: threading.Event):
     """Startet den _schedule_watcher-Thread nur wenn mindestens eine Phase scheduled_start hat.
@@ -421,15 +422,15 @@ def _maybe_start_schedule_watcher(state: AutoClickerState, sequence,
     scheduled_pending: dict = {}
     scheduled_last_executed: dict = {}
     schedule_lock = threading.Lock()
-    has_scheduled = any(lp.scheduled_start for lp in sequence.loop_phases)
-    if has_scheduled:
+    scheduled_names = [f"'{lp.name}' um {lp.scheduled_start}"
+                       for _, lp in _scheduled_phases(sequence.loop_phases)]
+    if scheduled_names:
         threading.Thread(
             target=_schedule_watcher,
             args=(sequence.loop_phases, scheduled_pending, scheduled_last_executed,
                   state.stop_event, schedule_lock, shutdown_event),
             daemon=True
         ).start()
-        scheduled_names = [f"'{lp.name}' um {lp.scheduled_start}" for lp in sequence.loop_phases if lp.scheduled_start]
         print(col(f"[TIMER] Zeitsteuerung aktiv: {', '.join(scheduled_names)}", "yellow"))
     return scheduled_pending, schedule_lock
 
@@ -625,14 +626,12 @@ def _next_schedule(sequence, now: datetime) -> Optional[tuple[str, float]]:
     Angaben ueberspringt die Rechnung; gemeldet hat sie der Timer-Thread.
     """
     best = None
-    for lp in sequence.loop_phases:
-        if not lp.scheduled_start:
+    for _, lp in _scheduled_phases(sequence.loop_phases):
+        parsed = clock_time(lp.scheduled_start)
+        if parsed is None:
             continue
-        try:
-            h, m = map(int, lp.scheduled_start.split(":"))
-            target = now.replace(hour=h, minute=m, second=0, microsecond=0)
-        except (ValueError, AttributeError):
-            continue
+        h, m = map(int, parsed.split(":"))
+        target = now.replace(hour=h, minute=m, second=0, microsecond=0)
         if target <= now:
             target += timedelta(days=1)
         stamp = target.timestamp()
@@ -651,12 +650,20 @@ def _wait_for_schedule(state: AutoClickerState, sequence, scheduled_pending: dic
     wartet der Worker in Sekundenschritten, damit Stopp, Pause und das sanfte
     Ende weiter greifen, und sagt der Live-Ansicht, worauf er wartet.
     """
-    if not any(lp.scheduled_start for lp in sequence.loop_phases):
+    scheduled = [lp for _, lp in _scheduled_phases(sequence.loop_phases)]
+    if not scheduled:
         print(warn("Keine Phase hat Schritte — nichts auszufuehren."))
         return False
     upcoming = _next_schedule(sequence, datetime.now())
-    label = (f"wartet auf {upcoming[0]} um {datetime.fromtimestamp(upcoming[1]):%H:%M}"
-             if upcoming else "wartet auf den Zeitplan")
+    if upcoming is None:
+        # **Keine Phase kann je fällig werden** — jede Startzeit ist ungültig.
+        # Hier stand „wartet auf den Zeitplan“ ohne Zielzeit, und der Worker
+        # wartete für immer. Gesagt wird, welche Phase mit welchem Wert.
+        broken = ", ".join(f"'{lp.name}' ({lp.scheduled_start})" for lp in scheduled)
+        print(warn(f"Keine Phase wird je fällig — ungültige Startzeit: {broken}. "
+                   "Erwartet HH:MM zwischen 00:00 und 23:59."))
+        return False
+    label = f"wartet auf {upcoming[0]} um {datetime.fromtimestamp(upcoming[1]):%H:%M}"
     print(col(f"\n[TIMER] {label}.", "yellow"))
     began = time.time()
     # Dieselben Felder wie beim Warten auf Zeit (`_wait_loop`), damit die

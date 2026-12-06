@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from ...models import (
+    ACTION_SHORT,
     ACTION_TEXT,
     BOSS_ACTION_CLICK,
     BOSS_ACTION_KEY,
@@ -62,19 +63,9 @@ from .scan_model import normalize_region
 _BOSS_ACTIONS = (BOSS_ACTION_SCAN, BOSS_ACTION_CLICK, BOSS_ACTION_KEY,
                   BOSS_ACTION_SKIP, BOSS_ACTION_SKIP_CYCLE, BOSS_ACTION_RESTART)
 _ICON_ACTIONS = tuple(a for a in _BOSS_ACTIONS if a != BOSS_ACTION_SCAN)
-# **Die Kachel traegt ein Schlagwort, der Tooltip den Satz.** `ACTION_TEXT` ist
-# fuer Prosa gemacht („Punkt klicken", „Zyklus abbrechen") und steht so in
-# Meldungen und im Laufstatus; auf einer 9,5-px-Kachel in einem Sechser-Raster
-# ist derselbe Satz zweizeilig und unlesbar. Zwei Verwendungen, zwei Laengen —
-# ein Test haelt beide Tabellen auf denselben Schluesseln.
-_ACTION_SHORT = {
-    BOSS_ACTION_SCAN: "ITEM-SCAN",
-    BOSS_ACTION_CLICK: "KLICK",
-    BOSS_ACTION_KEY: "TASTE",
-    BOSS_ACTION_SKIP: "SKIP",
-    BOSS_ACTION_SKIP_CYCLE: "SKIP CYCLE",
-    BOSS_ACTION_RESTART: "RESTART",
-}
+# Die Kachel traegt ein Schlagwort (`ACTION_SHORT`), der Tooltip den Satz
+# (`ACTION_TEXT`); beide Tabellen stehen in `models.py`, weil die ELSE-Kacheln
+# im Editor dieselben Woerter brauchen.
 _SCAN_MODES_TEXT = (
     (SCAN_MODE_ALL, "bestes pro Kategorie"),
     (SCAN_MODE_BEST, "nur bestes"),
@@ -168,11 +159,7 @@ class ScanDetectMixin:
         """
         sequence_folder = self.filepath.parent
         folder_list = (sequence_folder / "boss_scans", sequence_folder / "icon_scans")
-        paths = [*folder_list, sequence_folder / "boss_scans" / "bibliothek.json"]
-        for folder in folder_list:
-            if folder.is_dir():
-                paths += sorted(folder.glob("*.json"))
-        return paths
+        return [path for folder in folder_list for path in folder.glob("*.json")]
 
     def _detection_state(self) -> dict:
         """Der Teil des Rückgängig-Abzugs, der diesem Modul gehört."""
@@ -222,13 +209,13 @@ class ScanDetectMixin:
                         "x": p.x, "y": p.y} for p in self.points],
             "item_scan_names": sorted(self.scans, key=str.casefold),
             "actions": {
-                "boss": [{"value": a, "text": ACTION_TEXT[a], "short": _ACTION_SHORT[a]}
+                "boss": [{"value": a, "text": ACTION_TEXT[a], "short": ACTION_SHORT[a]}
                          for a in _BOSS_ACTIONS],
-                "icon": [{"value": a, "text": ACTION_TEXT[a], "short": _ACTION_SHORT[a]}
+                "icon": [{"value": a, "text": ACTION_TEXT[a], "short": ACTION_SHORT[a]}
                          for a in _ICON_ACTIONS],
                 # Der Fallback eines Boss-Scans kann weniger als ein Boss: kein
                 # Klick, keine Taste — dafuer gibt es am Scan keine Felder.
-                "boss_default": [{"value": a, "text": ACTION_TEXT[a], "short": _ACTION_SHORT[a]}
+                "boss_default": [{"value": a, "text": ACTION_TEXT[a], "short": ACTION_SHORT[a]}
                                  for a in VALID_BOSS_DEFAULT_ACTIONS],
                 "scan_modes": [{"value": w, "text": t} for w, t in _SCAN_MODES_TEXT],
             },
@@ -742,6 +729,7 @@ class ScanDetectMixin:
         except OSError:
             return self._scan_report(
                 f"'{old}' wurde umbenannt, die alte Datei blieb liegen.", "warn")
+        self._disk_track(old_path)
         return self._scan_changed(f"'{old}' heisst jetzt '{new}'.{extra}")
 
     def _region_set(self, cfg, value, who: str) -> dict:
@@ -784,9 +772,7 @@ class ScanDetectMixin:
             path.unlink(missing_ok=True)
         except OSError:
             return self._scan_report(f"{who} entfernt, die Datei blieb liegen.", "warn")
-        # Der eigene Schreibvorgang zählt nicht als Fremdänderung — Löschen
-        # dreht die Änderungszeit des Ordners genauso weiter wie Schreiben.
-        self._disk_track(path.parent)
+        self._disk_track(path)
         return self._scan_report(f"{who} gelöscht.", "warn")
 
     # ------------------------------------------------------------ Werkzeuge
@@ -1228,24 +1214,14 @@ class ScanDetectMixin:
     def _detection_save(self) -> list:
         """Schreibt Boss-Scans, Icon-Scans und die Bibliothek. Fehler als Liste."""
         from ...persistence import save_boss_scan, save_boss_library, save_icon_scan
-        error = (self._detection_save_each(self.boss_scans, save_boss_scan, "boss_scans")
-                 + self._detection_save_each(self.icon_scans, save_icon_scan, "icon_scans"))
+        error = (self._save_scan_files(self.boss_scans, save_boss_scan, "boss_scans")
+                 + self._save_scan_files(self.icon_scans, save_icon_scan, "icon_scans"))
+        path = self.filepath.parent / "boss_scans" / "bibliothek.json"
         try:
-            if not save_boss_library(_LibraryState(self.boss_library), self.board.name):
+            if save_boss_library(_LibraryState(self.boss_library), self.board.name):
+                self._disk_track(path)
+            else:
                 error.append("boss_scans/bibliothek.json")
         except OSError:
             error.append("boss_scans/bibliothek.json")
-        return error
-
-    def _detection_save_each(self, configs: dict, saver, folder: str) -> list:
-        """Jede Konfiguration einer Art schreiben — die gescheiterten als Liste."""
-        error = []
-        for cfg in configs.values():
-            try:
-                cfg.owner_sequence = self.board.name
-                saved = saver(cfg)
-            except (OSError, ValueError):
-                saved = False
-            if not saved:
-                error.append(f"{folder}/{cfg.name}.json")
         return error

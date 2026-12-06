@@ -28,13 +28,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from . import analysis as ma  # noqa: E402
     from . import config as conf  # noqa: E402
-    from .pricing import cost_per_action, effective_sell_price, resolve_chain  # noqa: E402
-    from .recipes import build_all_recipes, normalize_recipe, skill_cfg  # noqa: E402
+    from .pricing import effective_sell_price, resolve_chain  # noqa: E402
+    from .recipes import skill_cfg  # noqa: E402
 except ImportError:
     import analysis as ma  # type: ignore  # noqa: E402
     import config as conf  # type: ignore  # noqa: E402
-    from pricing import cost_per_action, effective_sell_price, resolve_chain  # type: ignore  # noqa: E402
-    from recipes import build_all_recipes, normalize_recipe, skill_cfg  # type: ignore  # noqa: E402
+    from pricing import effective_sell_price, resolve_chain  # type: ignore  # noqa: E402
+    from recipes import skill_cfg  # type: ignore  # noqa: E402
 
 DEFAULT_ITEMS = ["oak", "titanium_bar", "tuna", "cooked_tuna"]
 
@@ -67,8 +67,8 @@ def price_line(item_id: int, market_map: dict, item_info_map: dict) -> str:
 
 
 def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
-             excluded_cost_items: frozenset, recipe_by_output: dict, fish_to_cooked: dict,
-             tasks: dict):
+             variants: dict, recipe_by_output: dict, fish_to_cooked: dict,
+             measurements: dict):
     cfg = skill_cfg(skill_name)
     name = raw.get("Name")
     item_id = raw.get("ItemReward")
@@ -109,14 +109,12 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
           + (f"   (davon {extra_yield_xp:.3f} aus 'Better fisherman/lumberjack')"
              if extra_yield_xp != 1.0 else ""))
     if cfg.cost_multiplier != 1.0:
-        print(f"     Kosten-Faktor     {cfg.cost_multiplier:.2f} "
-              "(Potion of Trickery / Seed Storage)")
+        print(f"     Kosten-Faktor     {cfg.cost_multiplier:.2f}")
 
     # --- 3. Ergebnis pro Case ---------------------------------------------
     results = {}
     for case in ("best", "worst"):
-        r = normalize_recipe(skill_name, raw, case=case,
-                             excluded_cost_items=excluded_cost_items)
+        r = variants[case].get((skill_name, name, item_id, raw.get("TaskId")))
         if r is None:
             print("\n   !! Rezept wird vom Script AUSSORTIERT (Disabled / raids_ / keine Zeit / kein Reward)")
             return
@@ -124,14 +122,14 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
         items_per_hour = actions_per_hour * r["item_amount"]
         # Dieselbe Kostenrechnung wie im Lauf: Gold (Item 19) zaehlt mit, ein
         # unbekannter Preis wird gemeldet statt als 0 durchgereicht.
-        picture = cost_per_action(r["costs"], market_map, actions_per_hour, item_info_map)
-        channel = effective_sell_price(r["item_id"], market_map, item_info_map, items_per_hour)
+        step = ma.build_single_step_df([r], market_map, item_info_map).iloc[0]
+        channel = effective_sell_price(item_id, market_map, item_info_map, items_per_hour)
         results[case] = {
-            "r": r, "actions_per_hour": actions_per_hour, "cost_per_action": picture.costs,
-            "picture": picture,
+            "r": r, "actions_per_hour": actions_per_hour,
+            "cost_per_action": step["Cost/h"] / actions_per_hour if step["CostDataComplete"] else 0,
+            "missing": step["FehlendeZutaten"],
             "sell_price": channel.price, "sold_to_npc": channel.to_npc, "items_per_hour": items_per_hour,
-            "gold_per_hour": (items_per_hour * channel.price - picture.costs * actions_per_hour
-                              if picture.complete else None),
+            "gold_per_hour": step["Gold/h"] if step["CostDataComplete"] else None,
         }
 
     b, w = results["best"], results["worst"]
@@ -146,7 +144,7 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
               f"   |   {w['cost_per_action']:,.2f} Gold (worst)")
     if b["gold_per_hour"] is None:
         print("     -> Gold/h         unbekannt - Zutatenpreis fehlt: "
-              + ", ".join(b["picture"].missing_ones))
+              + b["missing"])
     else:
         print(f"     -> Gold/h         {b['gold_per_hour']:,.0f}"
               + (f"   |   worst {w['gold_per_hour']:,.0f}"
@@ -202,16 +200,25 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
         return
 
     per_hour = 3_600_000.0 / total_ms
+    channel = effective_sell_price(item_id, market_map, item_info_map, per_hour)
     side_h = per_hour * chain.side_yield
-    chain_gold = per_hour * b["sell_price"] + side_h - cost * per_hour
-    print("\n5) KETTE - DAS IST DIE ZAHL, WENN DU ES WIRKLICH SELBST FARMST")
+    potion = chain.gathering_gold if conf.TRICKERY_GOLD_IN_GOLD_H else 0
+    chain_gold = per_hour * (channel.price + chain.side_yield + potion - cost)
+    print("\n5) KETTE - SELBST FARMEN UND VERKAUFEN")
     print(f"     Zeit pro Stueck   {total_ms / 1000:.3f} s   ->   {per_hour:,.2f} Stueck/h")
     print(f"     Zugekauft         {cost * per_hour:,.0f} Gold/h")
     if side_h:
-        print(f"     Nebenertrag       {side_h:,.0f} Gold/h (der andere Teil des Fangs, Auto-Cook)")
+        print(f"     Nebenprodukte     {side_h:,.0f} Gold/h zum Listenpreis")
+    if chain.gathering_gold:
+        print(f"     Trank-Bonus       {per_hour * chain.gathering_gold:,.0f} Gold/h "
+              f"({'eingerechnet' if conf.TRICKERY_GOLD_IN_GOLD_H else 'optional'})")
     print(f"     Komplett selbst   {chain.self_sufficient}")
     if chain.costs_known:
-        print(f"     -> Gold/h         {chain_gold:,.0f}")
+        print(f"     Gold/h auf Papier {chain_gold:,.0f}")
+        if item_id in measurements:
+            print(f"     Gold/h aktuell    {measurements[item_id]:,.0f} (eine Stunde durchs Orderbuch / NPC)")
+        else:
+            print("     Für diese Kette liegt keine eigene Stundenmessung vor.")
     else:
         # Keine Zahl ausgeben, die auf einer kostenlosen Zutat beruht - die haette
         # hier bei 9,1 Mio gestanden und wie ein Spitzenfund ausgesehen.
@@ -250,9 +257,7 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
                  else "   (kein Clan-Boost -> beide Formeln gleich)"))
         print(f"       Ausbeute         erwartet {step_recipe['item_amount'] * 100:,.1f} Stueck / 100 Aktionen")
         if step_recipe["costs"]:
-            worst_recipe = normalize_recipe(
-                sskill, _raw_of(tasks, sskill, clean), case="worst",
-                excluded_cost_items=excluded_cost_items)
+            worst_recipe = variants["worst"].get(_recipe_key(step_recipe))
             print("       Verbrauch / 100 Aktionen:")
             for idx, cb in enumerate(step_recipe["costs"]):
                 iname = item_info_map.get(cb["Item"], {}).get("name", f"item_{cb['Item']}")
@@ -263,8 +268,7 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
 
     if abs(alt_total_ms - total_ms) > 1 and chain.costs_known and chain_gold:
         old_hour = 3_600_000.0 / alt_total_ms
-        old_gold = (old_hour * b["sell_price"] + old_hour * chain.side_yield
-                    - cost * old_hour)
+        old_gold = old_hour * (channel.price + chain.side_yield + potion - cost)
         print("\n     Waere die Speed-Formel additiv statt multiplikativ, ergaebe die Kette "
               f"{old_gold:,.0f} Gold/h statt {chain_gold:,.0f} ({(old_gold / chain_gold - 1):+.1%}).")
 
@@ -296,13 +300,8 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
         break
 
 
-def _raw_of(tasks: dict, skill_name: str, recipe_name: str) -> dict:
-    """Rohes Rezept zurueckholen (fuer die Worst-Case-Gegenrechnung eines Kettenschritts)."""
-    for block in tasks.get(skill_name, []) or []:
-        for raw in block.get("Items", []) or []:
-            if raw.get("Name") == recipe_name:
-                return raw
-    return {}
+def _recipe_key(recipe: dict) -> tuple:
+    return recipe["skill"], recipe["name"], recipe["item_id"], recipe["task_id"]
 
 
 def main():
@@ -318,19 +317,29 @@ def main():
     item_info_map = ma.build_item_info_map(game)
     tasks = game.get("Tasks", {})
 
-    excluded = ma.resolve_smelting_magic_exclusions(item_info_map)
-    all_recipes = build_all_recipes(tasks, case="best", excluded_cost_items=excluded)
-    recipe_by_output = ma.build_recipe_by_output(all_recipes)
-    fish_to_cooked = ma.build_fish_to_cooked_map(all_recipes, recipe_by_output)
-
     found = find_recipes(tasks, names)
     if not found:
         print("Keine Rezepte gefunden. Verfuegbare Namen stehen in der Spalte 'Item' im Excel.")
         return 1
 
+    recipes = ma.prepare_recipes(tasks, item_info_map)
+    worst = ma.prepare_recipes(tasks, item_info_map, case="worst")
+    variants = {"best": {_recipe_key(r): r for r in recipes},
+                "worst": {_recipe_key(r): r for r in worst}}
+    ma.correct_recipe_prices(recipes, market_map, item_info_map)
+    recipe_by_output = ma.build_recipe_by_output(recipes)
+    fish_to_cooked = ma.build_fish_to_cooked_map(recipes, recipe_by_output)
+    chain = ma.build_chain_df(recipe_by_output, market_map, item_info_map, fish_to_cooked)
+    measurements = {}
+    if not chain.empty and conf.SHOW_REASON_ANALYSIS:
+        requested = {raw.get("ItemReward") for _, raw in found}
+        selected = chain[chain["ItemID"].isin(requested)]
+        reasons, _ = ma.build_reason_df(ma.build_recommendation_df(selected), selected)
+        ids = selected.set_index("Item")["ItemID"]
+        measurements = {ids[r["Item"]]: r["Gold/h realistisch"] for _, r in reasons.iterrows()}
     for skill_name, raw in found:
-        describe(skill_name, raw, market_map, item_info_map, excluded, recipe_by_output,
-                 fish_to_cooked, tasks)
+        describe(skill_name, raw, market_map, item_info_map, variants, recipe_by_output,
+                 fish_to_cooked, measurements)
 
     print(f"\n{SEP}\nFertig. Abschnitt 5 = Gold/h beim echten Selbstfarmen, Abschnitt 6 = die\nIngame-Checkliste fuer jeden Schritt der Kette.\n{SEP}")
     return 0

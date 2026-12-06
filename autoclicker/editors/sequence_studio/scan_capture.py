@@ -395,11 +395,6 @@ class ScanCaptureMixin:
             path = self._photo_path(self.open_scan)
             path.parent.mkdir(parents=True, exist_ok=True)
             image.save(path, "PNG", pnginfo=info)
-            # Das Bild liegt UNTER `item_scans/` — und der Unterordner entsteht
-            # gerade eben, was die Änderungszeit des Elternordners weiterdreht.
-            # Ohne dieses Nachziehen meldete der Reiter direkt nach der eigenen
-            # Aufnahme „auf Platte hat sich etwas geändert".
-            self._disk_track(self.filepath.parent)
         except (ImportError, OSError, ValueError):
             pass      # ein fehlendes Erinnerungsbild ist kein Grund, den Reiter zu stören
 

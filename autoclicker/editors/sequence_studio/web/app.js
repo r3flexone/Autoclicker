@@ -105,8 +105,19 @@ function info(text, key) {
     svgEl("circle", {cx: "8", cy: "5", r: ".8", fill: "currentColor"}),
     svgEl("path", {d: "M8 7.5v4", fill: "none", stroke: "currentColor",
       "stroke-width": "1.3", "stroke-linecap": "round"}));
-  const glyph = el("span", {class: "info", "data-help": key || text}, image);
+  // **Mit der Tastatur erreichbar und benannt** (`tabindex`, `role`,
+  // `aria-label`): ein klickbares <span> mit tabIndex −1 erreichte kein
+  // Tabulator, und eine Hilfe, die man nur mit der Maus öffnen kann, fehlt
+  // genau dem, der ohne sie arbeitet.
+  const glyph = el("span", {class: "info", "data-help": key || text, tabindex: "0",
+    role: "button", "aria-expanded": "false",
+    "aria-label": "Erklärung: " + text.slice(0, 60) + (text.length > 60 ? " …" : "")}, image);
   glyph._text = text;
+  glyph.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    glyph.click();
+  });
   glyph.addEventListener("click", (e) => {
     // Das ⓘ steckt in einem <label>; ohne das hier wuerde der Klick das Feld
     // fokussieren bzw. den Schalter umlegen.
@@ -127,6 +138,7 @@ function renderHelp(glyph) {
   const sibling = host.nextElementSibling;
   const present = sibling && sibling.classList.contains("help-text") ? sibling : null;
   glyph.classList.toggle("on", open);
+  glyph.setAttribute("aria-expanded", String(open));
   if (open && !present) {
     host.parentNode.insertBefore(el("p", {class: "hint help-text"}, glyph._text),
                                  host.nextSibling);
@@ -596,8 +608,13 @@ function waitForBridge() {
 /** Ein Befehl an die Brücke. Antwort ist immer die neue Momentaufnahme. */
 async function call(name, data) {
   try {
+    const before = S ? S.file : null;
     const answer = await window.pywebview.api[name](data === undefined ? null : data);
-    const switched = name === "load" || name === "new";
+    // Ein gelungenes „Speichern & weiter" ist ein Wechsel wie `load`/`new`; ein
+    // abgewiesenes lässt die Sequenz stehen — dann bleibt auch alles andere.
+    const switched = name === "load" || name === "new"
+      || (name === "save_and_continue" && !!answer && !answer.question
+          && (answer.file !== before || !answer.dirty));
     if (switched) {
       selectedPhase = null;
       openSpecialPhases.clear();
@@ -738,6 +755,10 @@ function adopt(next) {
 
 let view = "editor";
 
+/* Reiter, die nicht an der offenen Sequenz hängen: sie lesen config.json, die
+ * Session-Logs, die Marktanalyse bzw. remote.json. */
+const GLOBAL_VIEWS = ["report", "market", "remote", "settings"];
+
 /** Schaltet zwischen Editor, Übersicht und Live-Run um.
  *
  * Reiner Oberflächenzustand: die Brücke erfährt davon nichts, und in der
@@ -757,8 +778,12 @@ function setView(next, navigated) {
     statusFromEditor = !!own;
     if (S) renderUndo(S.undo);
   }
-  for (const t of document.querySelectorAll(".tab"))
+  for (const t of document.querySelectorAll(".tab")) {
     t.classList.toggle("on", t.dataset.view === next);
+    // Der aktive Reiter stand nur als CSS-Klasse da — für Sprachausgaben
+    // unsichtbar. `aria-selected` trägt denselben Zustand für sie.
+    t.setAttribute("aria-selected", String(t.dataset.view === next));
+  }
   $("editor-body").hidden = next !== "editor";
   $("view-sequences").hidden = next !== "sequences";
   $("view-run").hidden = next !== "run";
@@ -767,12 +792,21 @@ function setView(next, navigated) {
   $("view-share").hidden = next !== "share";
   $("view-tools").hidden = next !== "tools";
   $("view-report").hidden = next !== "report";
+  $("view-market").hidden = next !== "market";
   $("view-remote").hidden = next !== "remote";
   // Die Sequenz-Bedienelemente im Kopf gehoeren nur zur Sequenz. Die anderen
-  // Reiter bearbeiten andere Dateien und haben ihren eigenen Knopf.
+  // Reiter bearbeiten andere Dateien und haben ihren eigenen Knopf. Unsichtbar
+  // statt `hidden`: der Platz bleibt, und der Kopf springt beim Wechsel nicht.
   for (const n of document.querySelectorAll("[data-sequence]"))
-    n.hidden = ["settings", "scans", "share", "tools",
-                "report", "remote"].includes(next);
+    n.classList.toggle("off-view", ["settings", "scans", "share", "tools",
+                                    "report", "market", "remote"].includes(next));
+  // Die Auswahl bleibt in jedem Reiter stehen (sonst springt der Kopf), aber in
+  // denen, die für ALLE Sequenzen gelten, wird sie blass und sagt es: dort
+  // ändert ein Wechsel nichts an dem, was man sieht.
+  const global = GLOBAL_VIEWS.includes(next);
+  document.querySelector(".seq-chip").classList.toggle("global", global);
+  document.querySelector(".seq-chip").title = global
+    ? "Dieser Reiter gilt für alle Sequenzen — die Auswahl wirkt hier nicht." : "";
   // Versteckt hat das Board keine Masse — die Leiste rechnet erst, wenn es da ist.
   if (next === "editor") requestAnimationFrame(updateBoardEdges);
   if (next === "scans") renderScans(!SC);
@@ -784,6 +818,10 @@ function setView(next, navigated) {
   // Bei jedem Oeffnen frisch: waehrend das Fenster offensteht, schreibt ein
   // Lauf im Hauptprozess weiter in dieselbe CSV.
   if (next === "report") renderReport();
+  // Frisch beim Oeffnen: die Analyse kann inzwischen von der Kommandozeile
+  // gelaufen sein. Solange sie von hier aus laeuft, fragt der Reiter nach.
+  if (next === "market") renderMarket();
+  else clearTimeout(marketTimer);
   // Bei jedem Oeffnen frisch von Platte: der Hauptprozess schreibt dieselbe
   // Datei (Debug-Stufen, Import, Factory Reset).
   if (next === "settings") renderSettings(true);
@@ -799,7 +837,7 @@ function render() {
   if (!S) return;
   const memo = rememberFocus();
   $("footer-file").textContent = S.file || "";
-  $("footer-points").textContent = S.points.length + " Punkte";
+  $("footer-points").textContent = countText(S.points.length, "Punkt", "Punkte");
   $("dirty-dot").hidden = !S.dirty;
   $("footer-lamp").classList.toggle("open", !!S.dirty);
   $("footer-lamp").title = S.dirty ? "ungespeicherte Änderungen" : "gespeichert";
@@ -920,6 +958,9 @@ function renderHeader() {
     if (name === S.name) o.selected = true;
     s.appendChild(o);
   }
+  // Der Knopf nennt, was er speichert: im Live-Run läuft womöglich eine
+  // andere Sequenz als die offene, und „Speichern“ meint immer die offene.
+  $("btn-save").title = "„" + (S.name || "Sequenz") + "“ speichern";
 }
 
 function renderSequence() {
@@ -996,9 +1037,21 @@ function renderPoints() {
              + (p.id === pointHighlight ? " highlight" : "")
              + (inUse.has(p.id) ? " in-use" : ""),
       draggable: "true", "data-id": String(p.id),
+      // Mit TAB erreichbar, ENTER/LEER wie der Klick — und danach steht der
+      // Fokus wieder auf derselben Zeile, obwohl die Liste neu gezeichnet ist.
+      tabindex: "0", role: "button", "aria-pressed": String(p.id === pointHighlight),
+      "aria-label": "Punkt #" + p.id + " " + p.name + ", " + p.usages + "× verwendet",
       title: (p.source ? p.source + " · " : "") + "Klick zeigt die Blöcke, die diesen Punkt benutzen",
       onclick: () => { pointHighlight = pointHighlight === p.id ? null : p.id;
                        renderPoints(); renderPhases(); },
+      onkeydown: (e) => {
+        if ((e.key !== "Enter" && e.key !== " ") || e.target !== e.currentTarget) return;
+        e.preventDefault();
+        pointHighlight = pointHighlight === p.id ? null : p.id;
+        renderPoints(); renderPhases();
+        const again = document.querySelector('#points .point[data-id="' + p.id + '"]');
+        if (again) again.focus();
+      },
       ondragstart: (e) => { drag = {kind: "point", point: p.id};
                             e.dataTransfer.effectAllowed = "copy"; },
       ondragend: () => { drag = null; clearDropZone(); },
@@ -1041,6 +1094,47 @@ function renderPoints() {
 
 /* --------------------------------------------------------------------- Board */
 
+/** Genau eine Karte ist mit TAB erreichbar: die gewählte, sonst die erste. */
+function cardTabStop() {
+  const cards = [...document.querySelectorAll("#phases .card")];
+  const stop = cards.find((c) => c.classList.contains("selected")) || cards[0];
+  for (const c of cards) c.tabIndex = c === stop ? 0 : -1;
+  // Hatte eine Karte den Fokus, bekommt ihn nach dem Neuaufbau die gewählte —
+  // sonst fiele er bei jeder Auswahl per Tastatur auf den Seitenanfang zurück.
+  if (cardFocusOwed && stop) { cardFocusOwed = false; stop.focus(); }
+}
+
+let cardFocusOwed = false;
+
+/* Pfeile wandern durch das Board (↑/↓ in der Phase, ←/→ in die Nachbarphase,
+ * gleiche Zeile oder die letzte), ENTER/LEER wählt die Karte. Die Auswahl wandert
+ * beim Pfeil gleich mit: der Inspektor rechts zeigt dann den Block, auf dem man
+ * steht — Fokus ohne Auswahl wäre eine zweite Markierung, die nichts bedeutet. */
+function cardKey(e, phase, block) {
+  if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
+  let card = e.currentTarget;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const row = block.row + (e.key === "ArrowDown" ? 1 : -1);
+    card = document.querySelector('#phases .card[data-phase="' + phase.index
+                                  + '"][data-row="' + row + '"]');
+  } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const lanes = [...new Set([...document.querySelectorAll("#phases .card")]
+      .map((c) => Number(c.dataset.phase)))];
+    const next = lanes[lanes.indexOf(phase.index) + (e.key === "ArrowRight" ? 1 : -1)];
+    const rows = next === undefined ? []
+      : [...document.querySelectorAll('#phases .card[data-phase="' + next + '"]')];
+    card = rows[Math.min(block.row, rows.length - 1)] || null;
+  } else if (e.key !== "Enter" && e.key !== " ") {
+    return;
+  }
+  e.preventDefault();
+  if (!card) return;
+  selectedPhase = null;
+  cardFocusOwed = true;
+  return call("select", {phase: Number(card.dataset.phase), row: Number(card.dataset.row),
+                         mode: "single"});
+}
+
 function renderPhases() {
   const target = $("phases");
   target.replaceChildren();
@@ -1053,6 +1147,7 @@ function renderPhases() {
   const visible = S.phases.filter((phase) => phase.kind === "loop" ||
     phase.blocks.length || openSpecialPhases.has(phase.kind));
   for (const phase of visible) target.appendChild(renderPhase(phase));
+  cardTabStop();
 
   const hiddenOne = S.phases.filter((phase) => phase.kind !== "loop" &&
     !phase.blocks.length && !openSpecialPhases.has(phase.kind));
@@ -1085,6 +1180,17 @@ function renderPhaseNav(visible) {
       "aria-pressed": closed ? "true" : "false",
       onclick: () => setLeftClosed(!closed)},
       icon("sidebar"), closed ? "Punkte zeigen" : "Punkte ausblenden"),
+    // **Kompakt oder Details — eine Wahl, keine Folge der Fensterbreite.** Bei
+    // 1399 px standen sechs Phasen nebeneinander, bei 1400 px zwei: wer eine
+    // lange Sequenz umsortiert, verlor beim Vergrössern des Fensters genau die
+    // Übersicht, für die er es vergrössert hatte. Unter 1400 px ist das Board
+    // ohnehin kompakt; der Knopf steht deshalb nur darüber.
+    el("button", {class: "btn quiet density-toggle",
+      title: boardCompact ? "Blöcke wieder mit Ziel und Wartezeit zeigen"
+                          : "Nur Kopfzeilen — mehr Phasen nebeneinander",
+      "aria-pressed": boardCompact ? "true" : "false",
+      onclick: () => setBoardCompact(!boardCompact)},
+      boardCompact ? "Details" : "Kompakt"),
     el("span", {class: "phase-nav-sep"}));
   for (const phase of visible) {
     const label = phase.kind === "init" ? "START"
@@ -1092,7 +1198,7 @@ function renderPhaseNav(visible) {
     nav.appendChild(el("button", {
       class: "phase-nav-chip" + (phase.index === selectedPhase ? " selected" : ""),
       "data-kind": phase.kind, "data-phase": String(phase.index),
-      title: label + " · " + phase.blocks.length + " Blöcke"
+      title: label + " · " + countText(phase.blocks.length, "Block", "Blöcke")
              + (phase.kind === "loop" && phase.repeat > 1 ? " · ×" + phase.repeat + " je Zyklus" : "")
              + (phase.start ? " · ab " + phase.start : "") + " — anklicken scrollt hin",
       onclick: () => scrollToPhase(phase.index),
@@ -1158,11 +1264,98 @@ function stepBoard(direction) {
   board.scrollTo({left: target.offsetLeft - 20, behavior: "smooth"});
 }
 
+let boardCompact = false;
+
+/** Kompaktes Board auch im grossen Fenster; gemerkt pro Rechner. */
+function setBoardCompact(compact) {
+  boardCompact = compact;
+  $("editor-body").classList.toggle("board-compact", compact);
+  try { localStorage.setItem("studio.boardCompact", compact ? "1" : ""); } catch (e) { /* egal */ }
+  if (S) render();
+}
+
 /** Seitenleiste des Editors ein- und ausblenden; gemerkt pro Rechner. */
 function setLeftClosed(closed) {
   $("editor-body").classList.toggle("left-closed", closed);
   try { localStorage.setItem("studio.leftClosed", closed ? "1" : ""); } catch (e) { /* egal */ }
   if (S) renderPhases();
+}
+
+/** Die beiden Eigenschaften einer Loop-Phase als Felder.
+ *
+ * Stehen im Phasenkopf — und im Phasen-Menü rechts, wenn das Fenster klein ist:
+ * dann zeigt der Kopf im Board nur Name und Blockzahl (`.compact-only`). */
+function phaseFields(phase) {
+  if (phase.kind !== "loop") return null;
+  const reps = el("input", {type: "number", min: "1", value: phase.repeat,
+                           title: "Wie oft diese Phase je Zyklus läuft — 1 = einmal"});
+  reps.addEventListener("change", () => call("phase_set",
+    {phase: phase.index, field: "repeat", value: Number(reps.value) || 1}));
+  const start = el("input", {value: phase.start, placeholder: "HH:MM",
+                             title: "Start erst ab dieser Uhrzeit"});
+  start.addEventListener("change", () => call("phase_set",
+    {phase: phase.index, field: "start", value: start.value}));
+  // Das „×" wandert vor das Feld: ohne die Marke daneben muss die Zahl selbst
+  // sagen, was sie ist. Gedämpft, nicht in Akzentfarbe — es beschriftet nur.
+  //
+  // Und es ist das EINZIGE „×" in dieser Zeile. Der Löschknopf trug einmal
+  // eines, was hier schon als Verwechslung notiert war — der Skalieren-Knopf
+  // hiess danach aber „Wartezeiten ×" und brachte es an derselben Stelle
+  // wieder zurück: ein „×" am ENDE einer Beschriftung liest sich als
+  // „wegmachen", nicht als „mal". Er steht jetzt unten bei den Sammel-Aktionen
+  // und sagt, was er tut (s. u.); hier bleiben nur die beiden Eigenschaften
+  // der Phase.
+  //
+  // **Beide Zeilen liegen auf DEMSELBEN Raster** (`auto-fit`, min. 118 px —
+  // dieselbe Regel wie `button-pair` darunter). Vorher war das hier ein
+  // `flex` mit fest getippten 70 und 74 px: die Zeile hörte bei rund 60 % auf,
+  // während die Knopfzeile darunter über die volle Breite ging. Zwei Zeilen
+  // mit verschiedenen Kanten übereinander lesen sich als Versehen, und die
+  // beiden Felder waren ausserdem *fast* gleich breit — nah genug, dass es
+  // wie ein Rundungsfehler aussieht, statt wie eine Absicht.
+  //
+  // Damit die halbe Breite auch etwas trägt, bekommen sie ihre Beschriftung:
+  // „× 1" und ein leeres „HH:MM" sagten bis dahin nur im Tooltip, was sie
+  // sind — und ein Tooltip ist keine Beschriftung.
+  return el("div", {class: "phase-tool"},
+    el("label", {class: "field"}, "Läufe je Zyklus", reps),
+    el("label", {class: "field"}, "Start ab Uhrzeit", start));
+}
+
+/** Die Sammel-Aktionen einer Phase. Ort wie bei `phaseFields()`: im
+ * Phasenkopf, bei kleinem Fenster im Phasen-Menü rechts. */
+function phaseBulk(phase) {
+  // **Was auf ALLE Blöcke der Phase wirkt, steht beieinander** — und nur, wenn
+  // es welche gibt. Das Skalieren stand vorher zwischen Wiederholungen und
+  // Startzeit, also zwischen zwei Feldern, die die Phase BESCHREIBEN, während
+  // es selbst jeden Block darin ändert. Ohne Blöcke hatte es ausserdem nichts
+  // zu tun und stand trotzdem da.
+  if (!phase.blocks.length) return null;
+  // Gefragt wird jede Karte, nicht `S.selection.phase`: die Auswahl darf über
+  // mehrere Phasen reichen, und eine ganz gewählte Phase muss nicht die sein,
+  // in der zuletzt geklickt wurde.
+  const all = phase.blocks.every((b) => b.selected);
+  // `button-pair`, nicht `row` mit `grow`: für „mehrere Knöpfe teilen sich
+  // eine Zeile" gibt es genau eine Antwort im Haus, und sie bricht um, statt
+  // die Beschriftung abzuschneiden, sobald eine Spalte unter 118 px fiele.
+  const bulk = el("div", {class: "button-pair phase-all"},
+    el("button", {class: "btn quiet",
+      title: all ? "Nur diese Phase abwählen"
+                 : "Alle Blöcke dieser Phase wählen · STRG+Klick nimmt sie dazu",
+      onclick: (e) => call("phase_selection",
+                           {phase: phase.index, add: e.ctrlKey || e.metaKey})},
+      all ? "Auswahl aufheben" : "Alle Blöcke wählen"));
+  // In JEDER Phase dieselbe Knopfzeile: auch die Zeiten von START und
+  // ABSCHLUSS lassen sich skalieren, und seit Phasen ihre Art wechseln
+  // können, wäre eine Zeile, die je nach Art anders aussieht, eine Sonderform.
+  bulk.appendChild(el("button", {
+    class: "btn quiet",
+    title: "Alle Wartezeiten dieser Phase mit einem Faktor multiplizieren",
+    onclick: () => {
+      const factor = window.prompt("Wartezeiten mit welchem Faktor multiplizieren?", "1.0");
+      if (factor !== null) call("phase_scale", {phase: phase.index, factor: factor});
+    }}, "Zeiten skalieren …"));
+  return bulk;
 }
 
 function renderPhase(phase) {
@@ -1194,76 +1387,22 @@ function renderPhase(phase) {
   // zweimal im Kopf, einmal als Zahl zum Anfassen und einmal als Abzeichen, das
   // sich nicht ändern lässt. Die zugehörige Klasse `.counter` ist damit
   // ersatzlos weg — die Sequenzen-Übersicht benutzt ihre eigene (`.num`).
+  //
+  // Bei kleinem Fenster fallen die Felder weg (`.compact-only`); was sie
+  // sagen, steht dann als Zusammenfassung daneben — dort darf es nur gelesen
+  // werden, gesetzt wird es im Phasen-Menü rechts.
+  const summary = phase.kind !== "loop" ? ""
+    : [phase.repeat > 1 ? phase.repeat + "×" : "", phase.start ? "ab " + phase.start : ""]
+        .filter(Boolean).join(" · ");
   head.appendChild(el("div", {class: "row"}, name,
-    el("span", {class: "small mono"}, phase.blocks.length + " Schritte")));
+    el("span", {class: "small mono"}, phase.blocks.length
+      + (phase.blocks.length === 1 ? " Block" : " Blöcke")),
+    summary ? el("span", {class: "phase-summary small mono"}, "· " + summary) : null));
 
-  if (phase.kind === "loop") {
-    const reps = el("input", {type: "number", min: "1", value: phase.repeat,
-                             title: "Wie oft diese Phase je Zyklus läuft — 1 = einmal"});
-    reps.addEventListener("change", () => call("phase_set",
-      {phase: phase.index, field: "repeat", value: Number(reps.value) || 1}));
-    const start = el("input", {value: phase.start, placeholder: "HH:MM",
-                               title: "Start erst ab dieser Uhrzeit"});
-    start.addEventListener("change", () => call("phase_set",
-      {phase: phase.index, field: "start", value: start.value}));
-    // Das „×" wandert vor das Feld: ohne die Marke daneben muss die Zahl selbst
-    // sagen, was sie ist. Gedämpft, nicht in Akzentfarbe — es beschriftet nur.
-    //
-    // Und es ist das EINZIGE „×" in dieser Zeile. Der Löschknopf trug einmal
-    // eines, was hier schon als Verwechslung notiert war — der Skalieren-Knopf
-    // hiess danach aber „Wartezeiten ×" und brachte es an derselben Stelle
-    // wieder zurück: ein „×" am ENDE einer Beschriftung liest sich als
-    // „wegmachen", nicht als „mal". Er steht jetzt unten bei den Sammel-Aktionen
-    // und sagt, was er tut (s. u.); hier bleiben nur die beiden Eigenschaften
-    // der Phase.
-    //
-    // **Beide Zeilen liegen auf DEMSELBEN Raster** (`auto-fit`, min. 118 px —
-    // dieselbe Regel wie `button-pair` darunter). Vorher war das hier ein
-    // `flex` mit fest getippten 70 und 74 px: die Zeile hörte bei rund 60 % auf,
-    // während die Knopfzeile darunter über die volle Breite ging. Zwei Zeilen
-    // mit verschiedenen Kanten übereinander lesen sich als Versehen, und die
-    // beiden Felder waren ausserdem *fast* gleich breit — nah genug, dass es
-    // wie ein Rundungsfehler aussieht, statt wie eine Absicht.
-    //
-    // Damit die halbe Breite auch etwas trägt, bekommen sie ihre Beschriftung:
-    // „× 1" und ein leeres „HH:MM" sagten bis dahin nur im Tooltip, was sie
-    // sind — und ein Tooltip ist keine Beschriftung.
-    head.appendChild(el("div", {class: "phase-tool"},
-      el("label", {class: "field"}, "Läufe je Zyklus", reps),
-      el("label", {class: "field"}, "Start ab Uhrzeit", start)));
-  }
-  // **Was auf ALLE Blöcke der Phase wirkt, steht beieinander** — und nur, wenn
-  // es welche gibt. Das Skalieren stand vorher zwischen Wiederholungen und
-  // Startzeit, also zwischen zwei Feldern, die die Phase BESCHREIBEN, während
-  // es selbst jeden Block darin ändert. Ohne Blöcke hatte es ausserdem nichts
-  // zu tun und stand trotzdem da.
-  if (phase.blocks.length) {
-    // Gefragt wird jede Karte, nicht `S.selection.phase`: die Auswahl darf über
-    // mehrere Phasen reichen, und eine ganz gewählte Phase muss nicht die sein,
-    // in der zuletzt geklickt wurde.
-    const all = phase.blocks.every((b) => b.selected);
-    // `button-pair`, nicht `row` mit `grow`: für „mehrere Knöpfe teilen sich
-    // eine Zeile" gibt es genau eine Antwort im Haus, und sie bricht um, statt
-    // die Beschriftung abzuschneiden, sobald eine Spalte unter 118 px fiele.
-    const bulk = el("div", {class: "button-pair phase-all"},
-      el("button", {class: "btn quiet",
-        title: all ? "Nur diese Phase abwählen"
-                   : "Alle Blöcke dieser Phase wählen · STRG+Klick nimmt sie dazu",
-        onclick: (e) => call("phase_selection",
-                             {phase: phase.index, add: e.ctrlKey || e.metaKey})},
-        all ? "Auswahl aufheben" : "Alle Blöcke wählen"));
-    // In JEDER Phase dieselbe Knopfzeile: auch die Zeiten von START und
-    // ABSCHLUSS lassen sich skalieren, und seit Phasen ihre Art wechseln
-    // können, wäre eine Zeile, die je nach Art anders aussieht, eine Sonderform.
-    bulk.appendChild(el("button", {
-      class: "btn quiet",
-      title: "Alle Wartezeiten dieser Phase mit einem Faktor multiplizieren",
-      onclick: () => {
-        const factor = window.prompt("Wartezeiten mit welchem Faktor multiplizieren?", "1.0");
-        if (factor !== null) call("phase_scale", {phase: phase.index, factor: factor});
-      }}, "Zeiten skalieren …"));
-    head.appendChild(bulk);
-  }
+  const fields = phaseFields(phase);
+  if (fields) head.appendChild(fields);
+  const bulk = phaseBulk(phase);
+  if (bulk) head.appendChild(bulk);
 
   const column = el("div", {class: "phase", "data-phase": String(phase.index)}, head);
   phase.blocks.forEach((block, i) => {
@@ -1368,7 +1507,18 @@ function renderCard(phase, block) {
   return el("div", {
     class: "card" + (block.selected ? " selected" : "") + (usesPoint ? " uses-point" : ""),
     style: usesPoint && !block.selected ? "box-shadow:0 0 0 2px " + ring : null,
-    title: "Klick wählt · STRG+Klick nimmt dazu oder heraus · "
+    // **Das Board ist EIN Tabstopp** (s. `cardTabStop()`): die gewählte Karte,
+    // sonst die erste. Pfeile wandern, ENTER/LEER wählt — so bleibt auch eine
+    // Sequenz mit fünfzig Blöcken mit wenigen Tabstopps bedienbar.
+    tabindex: "-1", role: "button", "aria-pressed": String(!!block.selected),
+    "aria-label": block.label + (block.title ? ": " + block.title : "")
+      + " · " + phase.name + ", Block " + (block.row + 1),
+    "data-phase": String(phase.index), "data-row": String(block.row),
+    onkeydown: (e) => cardKey(e, phase, block),
+    // Typ und Titel vorneweg: im kleinen Fenster ist der Titel gekürzt und
+    // die Typ-Marke weg, und der Tooltip ist dann der Ort, an dem beides steht.
+    title: block.label + (block.title ? " · " + block.title : "") + "\n"
+           + "Klick wählt · STRG+Klick nimmt dazu oder heraus · "
            + "SHIFT+Klick wählt bis hierher · Ziehen sortiert um",
     draggable: "true",
     onclick: (e) => {
@@ -1396,8 +1546,16 @@ function renderCard(phase, block) {
   },
     // Die Schriftfarbe kommt mit der Typfarbe aus der Bruecke (`ink`): fest
     // dunkel fiel sie auf den dunklen Typfarben durch (Boss-Watcher 2,2:1).
-    el("div", {class: "card-header",
+    //
+    // `titled` und das Quadrat gelten nur im kleinen Fenster (styles.css,
+    // „Kleines Fenster"): dort fällt der Leib weg, und mit ihm die Farbe des
+    // Punkts — sie wandert als Quadrat in den Kopf, und die Typ-Marke weicht
+    // dem Titel, weil die Kopffarbe den Typ schon sagt. Ohne Titel bleibt sie
+    // stehen, sonst stünde dort gar nichts.
+    el("div", {class: "card-header" + (block.title ? " titled" : ""),
                style: "background:" + block.color + ";color:" + block.ink},
+      block.point_color ? el("span", {class: "swatch card-point",
+                                      style: "background:" + block.point_color}) : null,
       el("span", {class: "card-type"}, block.label),
       block.title ? el("span", {class: "card-title"}, block.title) : null,
       block.checks ? el("span", {class: "badge-small", title: "prüft nach der Aktion nach"},
@@ -1479,7 +1637,7 @@ function phaseColor(kind) {
 function phaseBar(s) {
   const parts = [{n: s.init, color: phaseColor("init"), what: "INIT: " + s.init}]
     .concat((s.phases || []).map((p) => ({n: p.steps, color: phaseColor("loop"),
-      what: p.name + ": " + p.steps + " Schritte ×" + p.repeat +
+      what: p.name + ": " + p.steps + (p.steps === 1 ? " Block ×" : " Blöcke ×") + p.repeat +
            (p.start ? " ab " + p.start : "")})))
     .concat([{n: s.end, color: phaseColor("end"), what: "END: " + s.end}]);
   const totalSum = parts.reduce((a, t) => a + t.n, 0) || 1;
@@ -1505,6 +1663,13 @@ function seqSorted(listEl) {
     name: (a, b) => a.name.localeCompare(b.name, "de", {numeric: true}),
   }[seqOrder] || (() => 0);
   return rows.sort(by);
+}
+
+/** „1 Klick", „2 Klicks" — Zahl und Wort in der passenden Form. Ein festes
+ *  „Klicks" las sich bei 1 falsch, eine Klammer („Stelle(n)") bei jeder Zahl
+ *  holprig; beides stand an rund dreissig Stellen der Seite. */
+function countText(n, one, many) {
+  return n + " " + (n === 1 ? one : many);
 }
 
 /** „vor 2 Stunden" — die Frage an ein Datum in der Uebersicht ist „ist das
@@ -1592,7 +1757,7 @@ function seqCard(s) {
   cardEl.appendChild(el("div", {class: "seq-bar"},
     s.broken ? null : phaseBar(s)));
   cardEl.appendChild(el("div", {class: "seq-numbers"}, s.broken ? null : [
-    el("span", {class: "num"}, s.steps + (s.steps === 1 ? " Schritt" : " Schritte")),
+    el("span", {class: "num"}, s.steps + (s.steps === 1 ? " Block" : " Blöcke")),
     el("span", {class: "num"}, s.phases.length + (s.phases.length === 1 ? " Loop-Phase" : " Loop-Phasen")),
     // „1 Zyklen" stand hier — der Plural sass im Code, dieselbe Falle wie
     // einmal „Item-Scann".
@@ -1607,7 +1772,7 @@ function seqCard(s) {
     el("span", {class: "seq-history-label"}, "LETZTER LAUF"),
     run ? el("span", {title: run.file},
             sinceText(run.begin) + " · " + repDuration(run.duration) + " · " +
-            run.clicks + " Klicks ",
+            run.clicks + (run.clicks === 1 ? " Klick " : " Klicks "),
             el("span", {class: "seq-run-badge" + (run.timeouts ? " warn" : " ok")},
               run.timeouts ? run.timeouts + "× Timeout" : "ohne Timeout"))
         : el("span", {class: "small"}, "kein Session-Log")]));
@@ -1688,15 +1853,38 @@ function setRunPolling(on) {
   runPolling = setInterval(renderRun, 500);
 }
 
-/** Springt beim Start eines Laufs von selbst in die Live-Ansicht.
+/** Springt beim Start eines Laufs von selbst in die Live-Ansicht — aber nur,
+ * wenn DIESES Fenster ihn gestartet hat (`z.own`, entschieden in der Brücke).
  *
  * Nur auf der Flanke (nichts → laeuft), nicht solange etwas laeuft: sonst kaeme
- * man waehrend eines Durchgangs nicht mehr in den Editor zurueck. */
-function runEdge(active) {
-  if (active && !runWasRunning && view !== "run") setView("run");
+ * man waehrend eines Durchgangs nicht mehr in den Editor zurueck. Ein Lauf aus
+ * einem Zeitplan, dem Fernstart oder per Hotkey riss einen vorher mitten aus
+ * der Eingabe; er zeigt sich jetzt an der Lampe, am Tooltip des Reiters und
+ * einmal in der Statuszeile. */
+function runEdge(z) {
+  const active = !!(z && z.active);
+  if (active && !runWasRunning && view !== "run") {
+    if (z.own) setView("run");
+    else setStatus({kind: "info", text: "„" + (z.sequence || "?") + "“ läuft — "
+                                         + "zu sehen im Reiter Live-Run."});
+  }
   runWasRunning = active;
+  const tab = document.querySelector('.tab[data-view="run"]');
+  if (tab) tab.title = active ? "Live-Run — läuft: " + (z.sequence || "?") : "Live-Run";
   const button = $("btn-run");
-  button.replaceChildren(icon(active ? "stop" : "play"), active ? "Stoppen" : "Starten");
+  // Die Beschriftung steht in einem eigenen Element: bei kleinem Fenster
+  // bleibt nur das Symbol (`.btn-text`), und der Tooltip sagt den Rest.
+  // Speichern meint die OFFENE Sequenz, Stoppen den LAUFENDEN Durchgang —
+  // läuft eine andere als die offene, trägt der Knopf deren Namen, damit vor
+  // dem Klick klar ist, was angehalten wird.
+  const open = (S && S.name) || "";
+  const running = active ? (z.sequence || "") : "";
+  const label = !active ? "Starten"
+    : running && running !== open ? "„" + running + "“ stoppen" : "Stoppen";
+  button.replaceChildren(icon(active ? "stop" : "play"),
+                         el("span", {class: "btn-text"}, label));
+  button.title = active ? "Lauf von „" + (running || "?") + "“ stoppen"
+                        : "„" + (open || "Sequenz") + "“ starten";
   button.classList.toggle("danger", active);
   // Die Lampe am Reiter: dass etwas laeuft, sieht man auch aus dem Editor.
   $("tab-run-lamp").classList.toggle("on", active);
@@ -1741,15 +1929,14 @@ function mailboxFollowUp() {
  */
 function runFollowUp() {
   for (const ms of [400, 900, 1600]) {
-    setTimeout(async () => runEdge(!!((await ask("run_status")) || {}).active), ms);
+    setTimeout(async () => runEdge(await ask("run_status")), ms);
   }
 }
 
 function edgePulse() {
   setInterval(async () => {
     if (view === "run") return;      // dort fragt schon der schnelle Takt
-    const z = await ask("run_status");
-    runEdge(!!(z && z.active));
+    runEdge(await ask("run_status"));
   }, 2000);
 }
 
@@ -1929,7 +2116,7 @@ function phaseStrip(z, finished) {
 
 async function renderRun() {
   const z = await ask("run_status");
-  runEdge(!!(z && z.active));   // auch hier mitfuehren, sonst kippt die Flanke
+  runEdge(z);   // auch hier mitfuehren, sonst kippt die Flanke
   if (view !== "run") return;
   const target = $("view-run");
   target.replaceChildren();
@@ -1990,6 +2177,11 @@ async function renderRun() {
     el("span", {class: "num"}, "läuft " + duration(now - (z.start || now)))));
 
   target.appendChild(phaseStrip(z));
+  // **Wartet der Lauf auf eine Entscheidung, steht die Tafel oben** — direkt
+  // unter der Phasenleiste, vor Block, Scan und Zählern. Sie stand darunter,
+  // und bei 960×540 lag sie ausser Sicht: der Lauf hielt am Haltepunkt, und man
+  // sah nicht, dass er auf einen wartet.
+  if (z.manual) target.appendChild(manualControls(z.manual));
 
   // Kopfzeile in der Typfarbe des laufenden Blocks — dieselbe Gestalt wie seine
   // Karte im Board, damit man ihn wiedererkennt statt ihn zu lesen. Ohne Typ
@@ -2021,7 +2213,6 @@ async function renderRun() {
         el("div", {}, el("b", {}, String(counters[key] || 0)),
                       el("small", {}, text.toUpperCase()))))));
 
-  if (z.manual) target.appendChild(manualControls(z.manual));
   target.appendChild(controls(true, z));
 }
 
@@ -2087,7 +2278,7 @@ function lastScanPanel(ls, now) {
       el("span", {class: "small mono", title: timestamp(ls.at)},
          "vor " + duration(Math.max(0, now - (ls.at || now))))),
     el("p", {class: "hint"},
-      (ls.slots || 0) + " Slots gescannt · " + (ls.recognized || 0) + " erkannt"
+      countText(ls.slots || 0, "Slot", "Slots") + " gescannt · " + (ls.recognized || 0) + " erkannt"
       + (missing > 0 ? " · " + missing + " ohne Treffer" : "")
       + " · " + (ls.clicked || 0) + " geklickt"));
   const items = ls.items || [];
@@ -2133,7 +2324,7 @@ function renderSummary(target, z) {
 
   target.appendChild(el("p", {class: "hint summary-" + kind},
     reason + " · " + (z.elapsed_cycles || 0) + " von " +
-    (z.cycles ? z.cycles : "∞") + " Zyklen"));
+    (z.cycles ? countText(z.cycles, "Zyklus", "Zyklen") : "∞ Zyklen")));
 
   if (z.phases && z.phases.length) target.appendChild(phaseStrip(z, true));
   if (z.last_scan) target.appendChild(lastScanPanel(z.last_scan, Date.now() / 1000));
@@ -2176,8 +2367,13 @@ function manualControls(m) {
  *
  * Die Knöpfe führen nichts aus — dieses Fenster hat keinen Zugriff auf
  * `state.stop_event`. Sie legen einen Befehl ab, den der Hauptprozess in
- * derselben Schleife abholt wie seine Hotkeys (`mailbox.py`). Deshalb steht das
- * Hotkey-Kürzel weiterhin daneben: es ist derselbe Weg, nur ohne Fensterwechsel.
+ * derselben Schleife abholt wie seine Hotkeys (`mailbox.py`). Deshalb trägt
+ * jeder Knopf sein Hotkey-Kürzel im Tooltip: es ist derselbe Weg, nur ohne
+ * Fensterwechsel. Daneben stand „oder CTRL+ALT+S / CTRL+ALT+G“ — ohne zu
+ * sagen, welches Kürzel zu welchem Knopf gehört, und drei von fünf fehlten.
+ *
+ * Die Knöpfe teilen sich gleiche Spalten (`run-buttons`): fünf Breiten nach
+ * Textlänge nebeneinander lesen sich wie fünf Rangstufen.
  */
 function controls(running, stamp) {
   const button = (text, command, cls, sym, title) => el("button", {
@@ -2195,15 +2391,18 @@ function controls(running, stamp) {
   // Es stand hier amber gefuellt und oben gruen: zwei Gestalten fuer denselben
   // Befehl, und man fragt sich, ob sie Verschiedenes tun.
   const idle = !running && !(stamp && stamp.countdown);
-  const row = el("div", {class: "row", style: "gap:8px;flex-wrap:wrap"},
+  const buttons = el("div", {class: "button-pair run-buttons"},
     idle ? button("Starten", "start", "launch", "play",
                   "Startet die gespeicherte Fassung — ungespeicherte Änderungen "
-                  + "werden vorher geschrieben") : null,
+                  + "werden vorher geschrieben (CTRL+ALT+S)") : null,
     idle ? button("Schrittweise", "start_manual", "", "play",
                   "Startet und hält vor jedem Block an — du bestätigst jeden einzeln") : null,
-    running ? button("Pause", "pause", "", "pause") : null,
-    running ? button("Warten überspringen", "skip") : null,
-    running ? button("Block überspringen", "skip_step") : null,
+    running ? button("Pause", "pause", "", "pause", "Anhalten und fortsetzen (CTRL+ALT+G)") : null,
+    running ? button("Warten überspringen", "skip", "", null,
+                     "Die laufende Wartezeit abkürzen (CTRL+ALT+K)") : null,
+    running ? button("Block überspringen", "skip_step", "", null,
+                     "Den ganzen Block samt Klick, Taste oder Scan überspringen "
+                     + "(CTRL+ALT+SHIFT+K)") : null,
     running ? (finishing
       ? button("Wird abgeschlossen …", "finish", "on", "check",
                "Sanftes Ende angefordert: der laufende Zyklus läuft zu Ende, "
@@ -2211,10 +2410,15 @@ function controls(running, stamp) {
       : button("Zyklus abschliessen", "finish", "", "check",
                "Sanftes Ende (CTRL+ALT+F): den laufenden Zyklus zu Ende führen, "
                + "dann Abschluss-Phase und Stopp")) : null,
-    running ? button("Stoppen", "stop", "danger", "stop") : null,
-    !running && stamp && stamp.countdown ? button("Zeitplan abbrechen", "stop", "danger", "stop") : null,
-    running ? el("span", {class: "small"}, "oder CTRL+ALT+S / CTRL+ALT+G im Hauptprozess")
-            : null);
+    running ? button("Stoppen", "stop", "danger", "stop", "Sofort anhalten (CTRL+ALT+S)") : null,
+    !running && stamp && stamp.countdown ? button("Zeitplan abbrechen", "stop", "danger", "stop",
+                                                  "Den geplanten Start verwerfen (CTRL+ALT+S)") : null);
+  // `run-controls` klebt unten an der Ansicht (styles.css): bei kleinem
+  // Fenster lag die Leiste zwei Bildschirmhöhen tiefer, und Pause oder Stopp
+  // sind genau die Knöpfe, die man im Lauf nicht erst suchen darf.
+  // Nur im Lauf: im Leerlauf stehen die Knöpfe ohnehin oben.
+  const row = el("div", {class: "row" + (running ? " run-controls" : ""),
+                         style: "gap:8px;flex-wrap:wrap"}, buttons);
   if (idle) {
     const time = el("input", {placeholder: "14:30 oder +30m", autocomplete: "off",
       style: "width:150px"});
@@ -2281,9 +2485,16 @@ function renderPhaseInspector(target, phase) {
         ? "Startphase" : "Abschlussphase") + "“";
 
   target.appendChild(el("p", {class: "hint"},
-    phase.blocks.length + " Blöcke · läuft " + own.when
+    countText(phase.blocks.length, "Block", "Blöcke") + " · läuft " + own.when
     + (loop && phase.repeat > 1 ? ", " + phase.repeat + "× je Zyklus" : "")
     + (loop && phase.start ? ", ab " + phase.start : "")));
+
+  // **Bei kleinem Fenster stehen Felder und Sammel-Aktionen HIER** — der
+  // Phasenkopf im Board zeigt dann nur Name und Zusammenfassung, damit man
+  // sieht, wie die Sequenz aussieht. Bei grossem Fenster blendet `.compact-only`
+  // den Block aus: zweimal dasselbe Feld wäre eine Frage mit zwei Antworten.
+  const fields = phaseFields(phase), bulk = phaseBulk(phase);
+  if (fields || bulk) target.appendChild(el("div", {class: "compact-only column"}, fields, bulk));
 
   // Feste kurze Auswahl als Kacheln — dieselbe Regel wie beim Block-Typ. Die
   // markierte ist die eigene Art; ein belegtes START/ABSCHLUSS ist gesperrt.
@@ -2737,7 +2948,7 @@ function renderBulkEditor(count) {
   const current = S.selection.delay_before_mixed ? null : S.selection.delay_before;
   return el("div", {},
     el("p", {class: "hint"},
-      count + " Blöcke" + (phases > 1 ? " in " + phases + " Phasen" : "")
+      countText(count, "Block", "Blöcke") + (phases > 1 ? " in " + phases + " Phasen" : "")
       + " gemeinsam bearbeiten. Verschieben: ALT+↑/↓"
       + (phases > 1 ? " (je Phase)" : "") + ", löschen: Entf."),
     el("span", {class: "heading"}, "WARTEZEIT FÜR AUSWAHL"),
@@ -2954,9 +3165,9 @@ function buildTrigger(target, b, withTrigger) {
   // erklärt, warum sich der Trigger nicht einschalten lässt.
   if (withoutOff && b.trigger === "none"
       && b.point_id !== null && b.point_id !== undefined) return;
-  target.appendChild(heading("FARB-TRIGGER (VOR DEM SCHRITT)",
+  target.appendChild(heading("FARB-TRIGGER (VOR DEM BLOCK)",
     withTrigger
-      ? "Wartet vor dem Schritt darauf, dass die Farbe des Punkts da ist (oder weg)."
+      ? "Wartet vor dem Block darauf, dass die Farbe des Punkts da ist (oder weg)."
       : "Dieser Block-Typ wertet keinen Farb-Trigger aus — die Laufzeit kehrt " +
         "vorher um. Die Bedingung steht nur hier, damit sie sich abschalten lässt.",
     "color-trigger"));
@@ -2995,7 +3206,7 @@ function buildVerification(target, b) {
   // Bleibt bei JEDEM Typ: „hat die Aktion gewirkt?" ergibt auch bei einer Taste
   // und bei einem Scan Sinn — anders als der Trigger davor.
   const directions = [DIRECTION_OFF].concat(DIRECTIONS);
-  target.appendChild(heading("NACHPRÜFUNG (NACH DEM SCHRITT)",
+  target.appendChild(heading("NACHPRÜFUNG (NACH DEM BLOCK)",
     "„Hat die Aktion gewirkt?“ Bleibt die Wirkung aus, wird die Aktion " +
     "wiederholt (verify_retries), danach greift ELSE.", "verify"));
   target.appendChild(segment(directions, b.verify,
@@ -3020,14 +3231,14 @@ function withoutElseText(ownTimeout) {
   // Hat der Block eine EIGENE Zeitgrenze, gilt die — sonst die Einstellung.
   const seconds = ownTimeout !== null && ownTimeout !== undefined ? ownTimeout : o.seconds;
   const time = seconds > 0 ? seconds + " s" : "ohne Timeout";
-  return "Ohne ELSE wartet der Schritt bis zum Timeout (" + time + "), danach: " +
+  return "Ohne ELSE wartet der Block bis zum Timeout (" + time + "), danach: " +
          o.consequence + " (config.json: pixel_timeout_action)." +
-         (o.emergency_stop > 0 ? " Nach " + o.emergency_stop + " Timeouts in Folge greift " +
+         (o.emergency_stop > 0 ? " Nach " + countText(o.emergency_stop, "Timeout", "Timeouts") + " in Folge greift " +
                             "die Notbremse." : "");
 }
 
 const ELSE_DESCRIPTIONS = {
-  skip: "Nur diesen Schritt überspringen.",
+  skip: "Nur diesen Block überspringen.",
   skip_cycle: "Den laufenden Zyklus abbrechen und den nächsten beginnen.",
   restart: "Die Sequenz von vorn beginnen.",
   click: "Stattdessen einen anderen Punkt klicken.",
@@ -3052,7 +3263,7 @@ function buildElse(target, b) {
     : withoutElseText(b.trigger_timeout);
   target.appendChild(heading("ELSE — WENN DIE BEDINGUNG NICHT GREIFT",
     "ELSE ist ein „stattdessen“, kein „zusätzlich“: greift es, entfällt die " +
-    "eigene Aktion des Schritts. " + effect +
+    "eigene Aktion des Blocks. " + effect +
     (b.else_action ? " Ein zweiter Klick auf die markierte Kachel hebt ELSE wieder auf." : ""),
     "else"));
   // Kacheln statt Klappmenü: die Auswahl ist fest und kurz (fünf Aktionen), und
@@ -3079,7 +3290,7 @@ function buildElse(target, b) {
       // Dieselbe Kachel nochmal: das leere Kommando entfernt die Aktion. Eine
       // andere Kachel wechselt sie wie gewohnt.
       onclick: () => call("block_else", {action: a === b.else_action ? "" : a}),
-    }, a))));
+    }, S.action_short[a]))));
   if (b.else_action === "click") {
     target.appendChild(selection("ELSE-Punkt", pointList(b.else_point), b.else_point,
       (v) => v && call("block_else", {action: "click", point: Number(v)})));
@@ -3129,7 +3340,7 @@ function shortcutTable() {
 
 function toggleShortcuts(open) {
   const veil = $("shortcuts");
-  const show = open === undefined ? veil.hidden : open;
+  const show = open === undefined ? !veil.open : open;
   if (show) {
     // `...`: replaceChildren nimmt Knoten, keine Liste — mit einer Liste stand
     // „[object HTMLDivElement]" in der Tafel.
@@ -3138,8 +3349,10 @@ function toggleShortcuts(open) {
         el("span", {class: "heading"}, title.toUpperCase()),
         rows.map(([what, keys]) => el("div", {class: "shortcut-row"},
           el("span", {}, what), el("kbd", {}, keys))))));
+    veil.showModal();
+  } else {
+    veil.close();
   }
-  veil.hidden = !show;
 }
 
 /* -------------------------------------------------------------------- Dialog */
@@ -3153,12 +3366,12 @@ function showQuestion(ask) {
   $("dialog-text").textContent = ask.text || "";
   $("dialog-discard").textContent = ask.proceed_label || "Weiter";
   $("dialog-save").hidden = !ask.save;
-  $("veil").hidden = false;
+  $("veil").showModal();
 }
 
 function closeQuestion() {
   openQuestion = null;
-  $("veil").hidden = true;
+  $("veil").close();
   // Die Auswahl im Kopf laedt direkt — wer die Rueckfrage abbricht, hat die
   // Liste schon auf dem anderen Namen stehen, waehrend die alte Sequenz offen
   // bleibt. Zurueck auf das, was wirklich offen ist.
@@ -3180,8 +3393,15 @@ async function proceed(discard) {
     if (answer) setStatus({text: answer.message, kind: answer.ok ? "ok" : "warn"});
     return renderSequenceList();
   }
+  // „Trotzdem speichern" einer Rückfrage, die beim Speichern & Weiter kam:
+  // der Wechsel reist mit (`then`) und findet nach dem Speichern statt.
+  if (open.kind === "save" && open.then)
+    return call("save_and_continue", {then: open.then, target: open.target, force: true});
   if (open.kind === "save") return call("save", {force: true});
-  if (!discard) await call("save");
+  // **Gewechselt wird nur nach einem gelungenen Speichern** — das entscheidet
+  // die Brücke. Hier stand `save`, gefolgt von `load`/`new` mit `discard`, auch
+  // wenn das Speichern abgewiesen war: der Entwurf war danach verloren.
+  if (!discard) return call("save_and_continue", {then: open.kind, target: open.target});
   if (open.kind === "load") await call("load", {name: open.target, discard: true});
   else await call("new", {discard: true});
 }
@@ -3330,6 +3550,7 @@ async function callScan(name, data) {
     scanWizardStep = 2;
   await renderScans();
   scanScheduleAutosave(name);
+  return answer;
 }
 
 function scanScheduleAutosave(cause) {
@@ -3409,13 +3630,18 @@ function scanCanvasTools() {
   $("scan-tool-state").textContent = !ready
     ? "Zuerst einen Scan anlegen oder auswählen"
     : SC.mode === "choice"
-    ? (scanKind === "item" ? "Slot anklicken zum Bearbeiten"
-                          : "Werkzeug wählen oder rechts ein Feld ändern")
+    // Bei null Slots gibt es nichts anzuklicken: dann steht dort, wie der erste
+    // entsteht — die Anweisung zum Bearbeiten setzte einen voraus.
+    ? (scanKind !== "item" ? "Werkzeug wählen oder rechts ein Feld ändern"
+       : SC.slots.length ? "Slot anklicken zum Bearbeiten"
+       : "Noch keine Slots — links „Slots automatisch finden“ oder „Einzelnen Slot zeichnen“")
     // Beim Aufziehen steht der STAND dabei, nicht nur der Name des Werkzeugs:
     // ohne ihn sieht man dem Bild nicht an, ob schon eine Ecke gesetzt ist.
     : "Aktiv: " + (det || (mode ? mode.text : SC.mode))
       + (SC.corner ? " — erste Ecke gesetzt, zweite Ecke anklicken · ESC bricht ab" : "");
   $("scan-tool-state").classList.toggle("kind-warn", !!SC.corner);
+  // Bei schmaler Bühne ist die Zeile gekürzt — der Tooltip trägt sie ganz.
+  $("scan-tool-state").title = $("scan-tool-state").textContent;
   $("scan-pin").classList.toggle("on", !!SC.tool_pinned);
   $("scan-pin").hidden = SC.mode === "choice";
   $("scan-pin").setAttribute("aria-pressed", String(!!SC.tool_pinned));
@@ -3493,19 +3719,20 @@ async function scanMaintainImage() {
     // zweiter Zustand — und er steht nur da, wenn er auch druecken kann.
     const canShoot = scanConfigOpen() && SC.pillow;
     empty.replaceChildren(
-      el("svg", {}),                       // Platzhalter, gleich ersetzt
+      emptyStageArt(),
       el("b", {}, !scanConfigOpen() ? "Noch kein Scan"
                   : SC.pillow ? "Noch kein Bild" : "Kein Bild ohne Pillow"),
       el("span", {}, !scanConfigOpen()
         ? "Zuerst links einen Scan anlegen oder auswählen. Danach kann ein Screenshot aufgenommen werden."
         : SC.pillow
         ? "Ein Screenshot friert den Bildschirm ein — darauf werden die Slots aufgezogen."
-        : "pip install pillow — bis dahin lassen sich Slots nur über die Zahlenfelder rechts setzen."),
-      canShoot ? el("button", {class: "btn primary",
-                               onclick: () => callScan("scan_screenshot", {kind: scanKind})},
-                    "Screenshot aufnehmen") : null,
-      canShoot ? el("small", {}, "oder links in Schritt 1 ein Fenster wählen") : null);
-    empty.replaceChild(emptyStageArt(), empty.firstChild);
+        : "pip install pillow — bis dahin lassen sich Slots nur über die Zahlenfelder rechts setzen."));
+    if (canShoot) {
+      empty.append(el("button", {class: "btn primary",
+                                 onclick: () => callScan("scan_screenshot", {kind: scanKind})},
+                      "Screenshot aufnehmen"),
+                   el("small", {}, "oder links in Schritt 1 ein Fenster wählen"));
+    }
     return;
   }
   $("scan-surface").hidden = false;
@@ -3589,8 +3816,8 @@ function scanTools() {
   nameField.value = open ? open.name : "";
   nameField.disabled = !open;
   $("scan-scope").textContent = open
-    ? open.slots.length + " Slots · " + open.items.length + " Items"
-    : SC.slots.length + " Slots · " + SC.items.length + " Items";
+    ? countText(open.slots.length, "Slot", "Slots") + " · " + countText(open.items.length, "Item", "Items")
+    : countText(SC.slots.length, "Slot", "Slots") + " · " + countText(SC.items.length, "Item", "Items");
 
   const target = $("scan-modes");
   target.replaceChildren();
@@ -4156,8 +4383,11 @@ function scanListItems(target) {
   if (!listEl.length) {
     target.appendChild(el("p", {class: "hint"}, SC.items.length
       ? "Kein Item passt zum Filter. Der Bestand hat " + SC.items.length + " Stück."
-      : "Noch keine Items. Einen Slot wählen und „Item lernen“ — oder alle "
-        + "Slots auf einmal."));
+      : SC.slots.length
+      ? "Noch keine Items. Einen Slot wählen und „Item lernen“ — oder alle "
+        + "Slots auf einmal."
+      : "Noch keine Items. Zuerst Slots festlegen (links, Schritt 2) — gelernt "
+        + "wird dann aus einem Slot oder allen auf einmal."));
     return;
   }
   scanFetchPreviews(listEl.map((i) => i.name));
@@ -4349,7 +4579,7 @@ function scanScanCard(c) {
     title: "Ein Block vom Typ ITEM-SCAN verweist per Name hierauf"}, c.name);
   const stamp = el("div", {class: "scan-card-state"},
     el("span", {class: "small mono"},
-       c.slots.length + " Slots · " + c.items.length + " Items"),
+       countText(c.slots.length, "Slot", "Slots") + " · " + countText(c.items.length, "Item", "Items")),
     open ? el("span", {class: "small", style: "color:var(--slot-ok)"}, "offen") : null,
     c.missing_items.length
       ? el("span", {class: "small", style: "color:var(--err)",
@@ -4650,9 +4880,9 @@ function scanBuildInspector() {
         + "Lauf Items dazugelernt."),
       el("div", {class: "row"},
         SC.dirty ? el("button", {class: "btn primary", onclick: async () => {
-          await callScan("scan_save");
-          await callScan("scan_reload", {discard: true});
-        }}, "Speichern & neu laden") : null,
+          const result = await callScan("scan_save", {force_scans: true});
+          if (result && result.status.kind === "ok") await callScan("scan_reload");
+        }}, "Plattenstand mit Studio-Stand überschreiben") : null,
         el("button", {class: "btn", onclick: () => callScan("scan_reload",
                                                            {discard: true})},
            SC.dirty ? "Änderungen verwerfen & neu laden" : "Neu laden"))) : null,
@@ -4701,7 +4931,8 @@ function scanBuildInspector() {
     const withTemplate = (SC.items || []).filter((i) => (i.templates || []).length).length;
     if (withTemplate) {
       work.appendChild(el("button", {class: "btn",
-        title: withTemplate + " Item(s) mit Vorlage gehen nacheinander an das Modell. "
+        title: "Das Modell benennt " + countText(withTemplate, "Item", "Items")
+               + " mit Vorlage, eins nach dem anderen. "
                + (SC.catalog_on
                   ? "Jeder Name wird aus dem Katalog gewählt, danach werden "
                     + "Kategorie und Priorität gesetzt."
@@ -5029,7 +5260,7 @@ function scanInspSelection(target) {
     "Mit einem Rechteck im Bild gewählt (im Modus „Auswählen“ neben einen Slot " +
     "klicken). STRG-Klick nimmt einzelne dazu oder heraus. Alles hier lässt " +
     "sich mit STRG+Z zurücknehmen.", "selection"));
-  target.appendChild(el("p", {class: "hint"}, SC.selection.length + " Slots gewählt"));
+  target.appendChild(el("p", {class: "hint"}, countText(SC.selection.length, "Slot", "Slots") + " gewählt"));
   // Die Namen stehen da, nicht nur die Zahl: was man loescht, soll man vorher
   // lesen koennen. Bei dreissig wird die Liste lang - dafuer scrollt sie.
   target.appendChild(el("div", {class: "column", style: "gap:2px;max-height:160px;"
@@ -5052,7 +5283,7 @@ function scanInspSelection(target) {
   target.appendChild(el("button", {class: "btn wide", disabled: !photoPresent(),
     title: "Aus jedem gewählten Slot ein Item — Doppelte werden übersprungen",
     onclick: () => callScan("scan_learn_preview", {scope: "selection"})},
-    SC.selection.length + " Items prüfen & lernen"));
+    countText(SC.selection.length, "Item", "Items") + " prüfen & lernen"));
 
   target.appendChild(el("div", {class: "button-pair", style: "margin-top:14px"},
     el("button", {class: "btn", onclick: () => callScan("scan_cancel")},
@@ -5342,20 +5573,22 @@ function detRenderChoice() {
     .concat(listEl.map((c) => ({value: c.name, text: c.name}))),
     open ? open.name : "",
     (v) => callScan(detCommand("open"), {name: v})));
+  // Dieselbe Gestalt wie beim Item-Scan: „Scan-Name“, der Knopf über die volle
+  // Breite, der Umfang als eigene Zeile darunter. Hier stand „Name“, ein Knopf
+  // so breit wie sein Wort und die Zahl rechts daneben — beim Umschalten der
+  // Scan-Art sprang die linke Spalte von einer Gestalt in die andere.
   if (open) {
-    children.push(field("Name", open.name,
+    children.push(field("Scan-Name", open.name,
       (v) => callScan(detCommand("scan_field"),
                      {name: open.name, field: "name", value: v})));
   }
-  children.push(el("div", {class: "row"},
-    el("button", {class: "btn quiet", onclick: () => {
-      scanDetStep = 2;
-      callScan(detCommand("new"));
-    }}, boss ? "+ neuer Boss-Scan" : "+ neuer Icon-Scan"),
-    el("span", {class: "grow"}),
-    el("span", {class: "small mono"}, open
-      ? (boss ? detBosses().length + " Bosse" : detHowText(open.detection))
-      : listEl.length + (listEl.length === 1 ? " Scan" : " Scans"))));
+  children.push(el("button", {class: "btn quiet wide", onclick: () => {
+    scanDetStep = 2;
+    callScan(detCommand("new"));
+  }}, "+ neuer Scan"));
+  children.push(el("span", {class: "small mono scan-scope"}, open
+    ? (boss ? countText(detBosses().length, "Boss", "Bosse") : detHowText(open.detection))
+    : countText(listEl.length, "Scan", "Scans")));
   target.replaceChildren(...children);
 }
 
@@ -5586,7 +5819,7 @@ function detDetectionFields(obj, kind, name) {
     {field: field, value: value}, name ? {name: name} : {}));
   const template = obj.detection !== "marker";
   return [
-    segment([{value: "template", text: "Template"}, {value: "marker", text: "Farb-Marker"}],
+    segment([{value: "template", text: "Vorlage"}, {value: "marker", text: "Farb-Marker"}],
       obj.detection === "marker" ? "marker" : "template",
       // Umschalten heisst hier: das andere loswerden. Beides stehen zu lassen
       // waere `_check_profile_match`s UND — dann muessen BEIDE stimmen, und
@@ -5707,7 +5940,7 @@ function detTestBar(target) {
     el("b", {style: "color:" + color},
       t.ok ? "Test: " + t.name + " erkannt" : "Test: " + t.name + " nicht erkannt"));
   if (t.method && t.confidence !== null && t.method === "Template")
-    target.appendChild(el("span", {class: "metric"}, "Template · " + t.confidence.toFixed(2)));
+    target.appendChild(el("span", {class: "metric"}, "Vorlage · " + t.confidence.toFixed(2)));
   if (t.marker_total)
     target.appendChild(el("span", {class: "metric"},
       t.marker_found + " von " + t.marker_total + " Markern · nötig " + t.marker_required));
@@ -5868,7 +6101,7 @@ function detLibraryCard(b) {
   }
   if (open) {
     cardEl.appendChild(el("p", {class: "hint"},
-      "Seine Aktion ist noch „Schritt überspringen“ — er wird erkannt, aber es "
+      "Seine Aktion ist noch „Block überspringen“ — er wird erkannt, aber es "
       + "passiert nichts."));
   } else {
     cardEl.appendChild(el("div", {class: "scan-card-numbers"},
@@ -6017,7 +6250,7 @@ function detInspLibrary(target) {
     "Gilt zusätzlich in jedem Boss-Scan. Ein lokaler Boss mit gleichem Namen "
     + "hat Vorrang.", "boss-library"));
   target.appendChild(el("p", {class: "hint"},
-    SC.boss_library.length + " Boss(e). Neu entdeckte Bosse landen hier, wenn "
+    countText(SC.boss_library.length, "Boss", "Bosse") + ". Neu entdeckte Bosse landen hier, wenn "
     + "boss_learn_global eingeschaltet ist (Reiter Einstellungen) — sonst im "
     + "Scan, der sie gefunden hat."));
   target.appendChild(el("button", {class: "btn primary",
@@ -6072,7 +6305,12 @@ function detOverlay(svg, px) {
  * GESPEICHERTEN Stand — was im Fenster offen ist, liegt nicht auf Platte. */
 let T = null;
 let shareExport = {};    // welche Teile ins Bündel kommen
+// Der getippte Dateiname. Das Feld wird bei jedem Neuaufbau neu gebaut — ein
+// Haken oder „Nur die offene" leerte es, und der Export trug danach den
+// Vorschlag statt des getippten Namens.
+let shareName = "";
 let shareImport = {};    // welche Teile eingelesen werden
+let shareSeqs = {};      // welche Sequenzen ins Bündel kommen (Name → an/aus)
 let shareMode = "auto";
 let shareMerge = true;
 
@@ -6084,6 +6322,10 @@ async function renderShare(fresh) {
     if (shareExport[t.key] === undefined) shareExport[t.key] = true;
     if (shareImport[t.key] === undefined) shareImport[t.key] = true;
   }
+  // Neue Sequenzen sind angehakt, verschwundene fallen aus der Merkliste.
+  const known = {};
+  for (const s of T.sequences) known[s.name] = shareSeqs[s.name] !== false;
+  shareSeqs = known;
   const memo = rememberFocus();
   shareRenderExport();
   shareRenderMiddle();
@@ -6100,7 +6342,10 @@ async function callShare(name, data) {
   await renderShare();
 }
 
-function shareCheckbox(target, selection, numbers) {
+/* `below` hängt an einen Teil, was zu ihm gehört — direkt unter seine Zeile.
+ * Die Sequenzliste stand zuerst hinter allen Teilen und las sich damit als
+ * Unterpunkt von „Einstellungen". */
+function shareCheckbox(target, selection, numbers, below) {
   for (const t of T.parts) {
     const row = el("label", {class: "share-row on"});
     const box = el("input", {type: "checkbox"});
@@ -6109,14 +6354,43 @@ function shareCheckbox(target, selection, numbers) {
     row.append(box, el("span", {}, t.text),
       el("span", {class: "num"}, String(numbers[t.key] ?? 0)));
     target.appendChild(row);
+    if (below && below[t.key]) below[t.key](target);
   }
+}
+
+/** Die angehakten Sequenzen, in der Reihenfolge der Liste. */
+function shareChosen() {
+  return T.sequences.filter((s) => shareSeqs[s.name]).map((s) => s.name);
+}
+
+/** Je Sequenz ein Haken — darunter „alle" und „nur die offene" als Abkürzung. */
+function shareSequenceList(target) {
+  const listEl = el("div", {class: "share-list share-seqs"});
+  for (const s of T.sequences) {
+    const row = el("label", {class: "share-row on"});
+    const box = el("input", {type: "checkbox"});
+    box.checked = !!shareSeqs[s.name];
+    box.addEventListener("change", () => { shareSeqs[s.name] = box.checked; renderShare(); });
+    row.append(box, el("span", {}, s.name),
+      s.open ? el("span", {class: "num"}, "offen") : el("span"));
+    listEl.appendChild(row);
+  }
+  target.appendChild(listEl);
+  const setAll = (fn) => { for (const s of T.sequences) shareSeqs[s.name] = fn(s); renderShare(); };
+  listEl.appendChild(el("div", {class: "button-pair"},
+    el("button", {class: "btn quiet", onclick: () => setAll(() => true)}, "Alle"),
+    el("button", {class: "btn quiet", disabled: !T.sequences.some((s) => s.open),
+      onclick: () => setAll((s) => s.open)}, "Nur die offene")));
 }
 
 function shareRenderExport() {
   const target = $("share-export");
   const head = el("div", {class: "section"},
     heading("EXPORTIEREN",
-      "Schreibt ein ZIP nach exports/. Enthält nur, was gespeichert ist.", "export"));
+      (T.folder.set ? "Schreibt ein ZIP in den Teilen-Ordner. "
+                    : "Schreibt ein ZIP nach exports/. ")
+      + "Enthält nur, was gespeichert ist. Eine einzelne Sequenz heisst wie "
+      + "sie — ein neuer Export ersetzt den alten.", "export"));
   // **Die Warnung trägt ihren Ausweg.** Sie sagte „erst speichern" — in einem
   // Reiter, in dem es keinen Speichern-Knopf gibt (der steht im Editor bzw.
   // rechts im Scans-Reiter). Man musste den Reiter verlassen, speichern und
@@ -6131,9 +6405,13 @@ function shareRenderExport() {
   target.replaceChildren(head);
 
   const bodyEl = el("div", {class: "section growing"});
-  shareCheckbox(bodyEl, shareExport, T.inventory);
-  bodyEl.appendChild(field("Dateiname (leer = mit Zeitstempel)", "",
-    () => {}, {id: "share-name"}));
+  const chosen = shareChosen();
+  shareCheckbox(bodyEl, shareExport,
+    Object.assign({}, T.inventory, {sequences: chosen.length}),
+    {sequences: (t) => { if (shareExport.sequences && T.sequences.length) shareSequenceList(t); }});
+  bodyEl.appendChild(field(chosen.length === 1 && shareExport.sequences
+      ? "Dateiname (leer = " + chosen[0] + ")" : "Dateiname (leer = mit Zeitstempel)", shareName,
+    () => {}, {id: "share-name", oninput: (e) => { shareName = e.target.value; }}));
   // **Die Referenzpunkte kommen aus dem Spielfenster.** Ist es offen, rechnet
   // der Empfänger die Koordinaten selbst um; sonst setzt er zwei Punkte von Hand.
   bodyEl.appendChild(el("p", {class: "hint"}, T.window && T.window.found
@@ -6145,10 +6423,43 @@ function shareRenderExport() {
         : "Kein Fenstertitel eingestellt (window_focus_title) — der Empfänger "
           + "setzt beim Import zwei Punkte von Hand.")));
   bodyEl.appendChild(el("button", {class: "btn primary",
+    disabled: !T.folder.found,
+    title: T.folder.found ? "" : "Der Teilen-Ordner ist gerade nicht da.",
     onclick: () => callShare("export_start",
-      {parts: shareExport, name: ($("share-name") || {}).value || ""})},
+      {parts: shareExport, sequences: chosen,
+       name: shareName})},
     "Bündel schreiben"));
   target.appendChild(bodyEl);
+}
+
+/** Wohin der Export schreibt — und der Griff, das zu ändern. */
+function shareFolderCard() {
+  const f = T.folder;
+  // Dieselbe Überschrift wie die Karten darunter (`h3`), das Warum im ⓘ.
+  const cardEl = el("div", {class: "share-card"},
+    el("h3", {}, labeled("Teilen-Ordner",
+      "Ein Ordner in OneDrive, Dropbox oder auf einem Netzlaufwerk. Bündel "
+      + "landen dort, und was andere PCs dort ablegen, steht hier unter "
+      + "„Vorhandene Bündel“. Geteilt werden Bündel, nicht die Sequenzen "
+      + "selbst: jeder PC hat eigene Monitore, und erst der Import rechnet die "
+      + "Stellen auf sein Fenster um.", "share-folder")));
+  // Derselbe Aufbau wie „Datei wählen …" beim Import: der Dialog als Knopf,
+  // darunter das Feld für den, der den Pfad schon kennt.
+  cardEl.appendChild(el("div", {class: "button-pair"},
+    el("button", {class: "btn", onclick: () => callShare("share_folder_choose")},
+      "Ordner wählen …"),
+    el("button", {class: "btn quiet", disabled: !f.set,
+      onclick: () => callShare("share_folder_set", {path: ""})}, "Entfernen")));
+  cardEl.appendChild(field("oder Pfad", f.set ? f.path : "",
+    (v) => callShare("share_folder_set", {path: v}), {id: "share-folder"}));
+  cardEl.appendChild(f.set && !f.found
+    ? el("p", {class: "hint warning"},
+        "Der Ordner ist gerade nicht da — Exportieren ist gesperrt, bis er wieder "
+        + "erreichbar ist oder ein anderer gewählt wird.")
+    : el("p", {class: "hint"}, f.set
+        ? "Bündel landen hier, und was andere PCs hier ablegen, steht darunter."
+        : "Keiner gesetzt — Bündel bleiben unter exports/ auf diesem PC."));
+  return cardEl;
 }
 
 /** Sequenz und Scans schreiben — was der Export gleich lesen soll. Dieselben
@@ -6157,9 +6468,12 @@ async function saveEverythingForShare() {
   // Erst die Sequenz über `call()`, damit der Editor seinen Stand mitbekommt
   // (und eine Rückfrage „ausserhalb geändert" dort erscheint, wo sie hingehört).
   if (S && S.dirty) await call("save");
+  if (S && S.dirty) return;
   if (SC && SC.dirty) {
     const answer = await ask("scan_save");
-    if (answer) SC = answer;
+    if (!answer) return;
+    SC = answer;
+    if (SC.dirty) return setStatus(SC.status);
   }
   await renderShare();
   if (T && !T.open) setStatus({text: "Gespeichert — der Export nimmt jetzt alles mit.", kind: "ok"});
@@ -6167,30 +6481,40 @@ async function saveEverythingForShare() {
 
 function shareRenderMiddle() {
   const target = $("share-middle");
-  target.replaceChildren();
+  target.replaceChildren(shareFolderCard());
   const cardEl = el("div", {class: "share-card"}, el("h3", {}, "Vorhandene Bündel"));
   if (!T.exports.length) {
-    cardEl.appendChild(el("p", {class: "hint"},
-      "Noch keins. „Bündel schreiben“ legt eines unter exports/ an."));
+    cardEl.appendChild(el("p", {class: "hint"}, T.folder.set
+      ? "Noch keins — weder im Teilen-Ordner noch unter exports/."
+      : "Noch keins. „Bündel schreiben“ legt eines unter exports/ an."));
   }
   const listEl = el("div", {class: "share-list"});
   for (const e of T.exports) {
-    listEl.appendChild(el("div", {class: "share-row"},
+    // Woher es kommt, steht als Wort: ein Symbol für „geteilt" müsste man kennen.
+    listEl.appendChild(el("div", {class: "share-row", title: e.path},
       el("span", {class: "mono"}, e.name),
+      el("span", {class: "num"}, e.shared ? "Teilen-Ordner" : "exports"),
       el("span", {class: "num mono"}, e.kb + " KB"),
+      // „Vorschau öffnen" und „Jetzt importieren" statt „einlesen" und „Bündel
+      // einlesen": zwei fast gleiche Namen für einen folgenlosen Blick und einen
+      // Schritt, der Dateien schreibt.
       el("button", {class: "btn quiet",
-        onclick: () => callShare("import_check", {path: "exports/" + e.name})},
-        "einlesen")));
+        onclick: () => callShare("import_check", {path: e.path})},
+        "Vorschau öffnen")));
   }
   cardEl.appendChild(listEl);
   target.appendChild(cardEl);
 
   target.appendChild(el("div", {class: "share-card"},
     el("h3", {}, "Weitergeben"),
-    el("p", {class: "hint"},
-      "Die ZIP-Datei verschicken. Der Empfänger legt sie in seinen "
-      + "Autoclicker-Ordner und liest sie hier oder mit CTRL+ALT+I ein. "
-      + "Koordinaten werden dabei auf sein Fenster umgerechnet.")));
+    el("p", {class: "hint"}, T.folder.set
+      ? "Bündel im Teilen-Ordner sehen die anderen PCs von selbst, sobald er "
+        + "synchronisiert ist, und lesen sie hier ein. Koordinaten werden "
+        + "dabei auf ihr Fenster umgerechnet."
+      : "Die ZIP-Datei verschicken. Der Empfänger legt sie in seinen "
+        + "Autoclicker-Ordner und liest sie hier oder mit CTRL+ALT+I ein. "
+        + "Koordinaten werden dabei auf sein Fenster umgerechnet. Ohne "
+        + "Verschicken geht es mit einem Teilen-Ordner (oben).")));
 }
 
 function shareRenderImport() {
@@ -6233,14 +6557,65 @@ function shareRenderImport() {
 
   bodyEl.appendChild(toggle("Vorhandenes behalten und ergänzen", shareMerge,
     (v) => { shareMerge = v; renderShare(); }));
+  // Hier stand „Gleiche Namen werden übersprungen“ — der Import legt aber
+  // eine zweite Sequenz mit Nummer an. Was genau passiert, sagt die Liste
+  // darunter; die Brücke rechnet sie mit derselben Regel wie der Import.
   bodyEl.appendChild(el("p", {class: "hint"}, shareMerge
-    ? "Gleiche Namen werden übersprungen."
-    : "Achtung: gleiche Namen werden überschrieben."));
+    ? "Nichts wird überschrieben: ist ein Name schon vergeben, bekommt die neue Sequenz eine Nummer."
+    : "Achtung: Sequenzen mit gleichem Namen werden ersetzt."));
+  shareImportPlan(bodyEl, i);
   bodyEl.appendChild(el("button", {class: "btn primary",
     onclick: () => callShare("import_start",
       {parts: shareImport, mode: shareMode, merge: shareMerge})},
-    "Bündel einlesen"));
+    "Jetzt importieren"));
   target.appendChild(bodyEl);
+}
+
+/* Was „Jetzt importieren“ tut, Zeile für Zeile — bevor man es tut. Je
+ * Sequenz eine Zeile mit Marke, darunter die Einstellungen. */
+const SHARE_PLAN = {
+  new: ["neu", "summary-ok"],
+  renamed: ["mit Nummer", "summary-warn"],
+  replace: ["ersetzt", "summary-err"],
+  unreadable: ["nicht lesbar", "summary-err"],
+};
+
+function shareImportPlan(target, i) {
+  target.appendChild(heading("WAS PASSIERT",
+    "Gerechnet mit derselben Regel wie der Import, gegen die Sequenzen, die "
+    + "jetzt auf diesem PC liegen.", "import-plan"));
+  const listEl = el("div", {class: "share-list"});
+  const plan = (i.plan || {})[shareMerge ? "merge" : "replace"] || [];
+  if (shareImport.sequences) {
+    for (const p of plan) {
+      const [badge, kind] = SHARE_PLAN[p.action] || ["?", ""];
+      const name = p.action === "renamed" ? p.name + " → " + p.target : p.name;
+      listEl.appendChild(el("div", {class: "share-row", title: shareImportPlanTitle(p)},
+        el("span", {}, name), el("span", {class: "num " + kind}, badge)));
+    }
+    if (!plan.length) listEl.appendChild(el("p", {class: "hint"}, "Keine Sequenz im Bündel."));
+  } else if (plan.length) {
+    listEl.appendChild(el("p", {class: "hint"}, "Sequenzen werden nicht eingelesen."));
+  }
+  const settings = !i.content.config ? ["nicht im Bündel", ""]
+    : shareImport.config ? ["werden übernommen", "summary-warn"] : ["bleiben", ""];
+  listEl.appendChild(el("div", {class: "share-row"},
+    el("span", {}, "Einstellungen (programmweit)"),
+    el("span", {class: "num " + settings[1]}, settings[0])));
+  target.appendChild(listEl);
+  if (i.content.config && shareImport.config && (i.kept_settings || []).length)
+    target.appendChild(el("p", {class: "hint"},
+      "Bleiben wie auf diesem PC: " + i.kept_settings.join(", ") + "."));
+  if (shareImport.sequences && plan.some((p) => p.action === "unreadable"))
+    target.appendChild(el("p", {class: "hint"},
+      "Eine Sequenz ohne lesbare sequence.json bricht den Import ab — es wird dann nichts eingelesen."));
+}
+
+function shareImportPlanTitle(p) {
+  if (p.action === "renamed") return "„" + p.name + "“ gibt es schon — die neue heisst „" + p.target + "“.";
+  if (p.action === "replace") return "Die vorhandene „" + p.name + "“ wird ersetzt.";
+  if (p.action === "unreadable") return "Im Ordner " + p.name + " fehlt eine lesbare sequence.json.";
+  return "Kommt neu dazu.";
 }
 
 /* ------------------------------------------------------------ Ansicht: Bericht
@@ -6335,7 +6710,7 @@ function repWaitSplit(w, sessions) {
   if (!w || !w.measured_sessions) {
     boxEl.appendChild(el("p", {class: "hint"},
       "Keine Messung: diese Logs stammen von vor der Wartezeit-Erfassung. Der "
-      + "naechste Lauf schreibt sie mit."));
+      + "nächste Lauf schreibt sie mit."));
     return boxEl;
   }
   const span = w.measured_duration || 0;
@@ -6360,8 +6735,8 @@ function repWaitSplit(w, sessions) {
   boxEl.appendChild(legend);
   if (w.measured_sessions < sessions) {
     boxEl.appendChild(el("p", {class: "hint"},
-      "Gemessen in " + w.measured_sessions + " von " + sessions
-      + " Sitzungen — die übrigen Logs sind älter als die Erfassung."));
+      "Gemessen in " + w.measured_sessions + " von "
+      + countText(sessions, "Sitzung", "Sitzungen") + " — die übrigen Logs sind älter als die Erfassung."));
   }
   return boxEl;
 }
@@ -6389,7 +6764,7 @@ function emptyState(title, text, ...actions) {
     buttons.length ? el("div", {class: "row empty-state-actions"}, ...buttons) : null);
 }
 
-/** Schaltet das Session-Log ein — derselbe Weg wie „In config.json schreiben"
+/** Schaltet das Session-Log ein — derselbe Weg wie „Einstellungen speichern"
  * in den Einstellungen, nur für genau diesen einen Wert. */
 async function enableSessionLog() {
   const answer = await ask("config_write", {values: {session_log_enabled: true}});
@@ -6407,15 +6782,19 @@ function reportRenderLeft() {
   const head = el("div", {class: "section sticky"},
     heading("SITZUNGEN",
       "Eine Zeile je Lauf, neueste oben. „Alle zusammen“ ist der Normalfall: "
-      + "die Frage nach dem haengenden Schritt stellt sich ueber die Nacht, "
-      + "nicht ueber eine einzelne Datei.", "report-sessions"));
+      + "die Frage nach dem hängenden Block stellt sich über die Nacht, "
+      + "nicht über eine einzelne Datei.", "report-sessions"));
   // **Ein Leerzustand nennt den Handgriff, nicht den Config-Schlüssel.** Hier
   // stand „session_log_enabled ist aus" — richtig, aber ein Satz, mit dem man
   // erst in den Einstellungen suchen geht. Der Knopf schaltet es direkt ein.
   if (!B.active) {
     head.appendChild(el("div", {class: "foreign-hint"},
-      el("span", {}, "Das Session-Log ist aus — neue Läufe schreiben nichts mit, "
-        + "und dieser Reiter bleibt leer."),
+      // Was schon geschrieben ist, bleibt: „dieser Reiter bleibt leer" stand
+      // auch über zwei vorhandenen Sitzungen.
+      el("span", {}, "Das Session-Log ist aus — neue Läufe werden nicht "
+        + "protokolliert." + (B.sessions && B.sessions.length
+          ? " Die bisherigen Sitzungen bleiben hier sichtbar."
+          : " Bis dahin bleibt dieser Reiter leer.")),
       el("button", {class: "btn primary", onclick: enableSessionLog},
         "Session-Log einschalten")));
   }
@@ -6438,7 +6817,7 @@ function reportRenderLeft() {
 
   bodyEl.appendChild(repSession({
     file: "", title: "Alle zusammen",
-    bottom: B.sessions.length + " Sitzung(en)",
+    bottom: B.sessions.length + (B.sessions.length === 1 ? " Sitzung" : " Sitzungen"),
   }));
   for (const s of B.sessions) {
     // Die Sequenz ist der Titel, das Datum steht darunter: beim Suchen fragt
@@ -6448,13 +6827,14 @@ function reportRenderLeft() {
       file: s.file,
       title: s.sequence || s.file,
       bottom: [repBegin(s.begin), repDuration(s.duration),
-               repNumber(s.clicks) + " Klicks"].filter(Boolean).join(" · "),
+               repNumber(s.clicks) + (s.clicks === 1 ? " Klick" : " Klicks")]
+                 .filter(Boolean).join(" · "),
       warning: s.timeouts ? s.timeouts + "× Timeout" : "",
     }));
   }
   if (B.skipped_files) {
     bodyEl.appendChild(el("p", {class: "hint"},
-      B.skipped_files + " aeltere Datei(en) nicht gelesen — der Reiter liest die "
+      countText(B.skipped_files, "ältere Datei", "ältere Dateien") + " nicht gelesen — der Reiter liest die "
       + "neuesten 50."));
   }
   target.appendChild(bodyEl);
@@ -6482,7 +6862,7 @@ function reportRenderMiddle() {
   if (!b || !b.sessions) {
     target.appendChild(emptyState("Noch nichts auszuwerten",
       "Der Bericht zeigt, was vergangene Läufe hinterlassen haben: welcher "
-      + "Schritt am häufigsten hängt, wie lange auf Farben gewartet wurde, was "
+      + "Block am häufigsten hängt, wie lange auf Farben gewartet wurde, was "
       + "gefunden wurde. Er liest dafür die Protokolle, die ein Lauf mit "
       + "eingeschaltetem Session-Log schreibt.",
       B.active ? null : el("button", {class: "btn primary", onclick: enableSessionLog},
@@ -6504,9 +6884,9 @@ function reportRenderMiddle() {
   // DIE Frage, fuer die es den Reiter gibt — deshalb steht sie oben und nicht
   // zwischen den Item-Zahlen.
   if (b.timeouts.length) {
-    target.appendChild(repList("TIMEOUTS — WO DIE SEQUENZ HAENGT",
-      "Der oberste Eintrag ist der Schritt, den es zu reparieren lohnt: dort "
-      + "ist eine Farb-Bedingung am haeufigsten nicht aufgegangen.", "report-timeouts",
+    target.appendChild(repList("TIMEOUTS — WO DIE SEQUENZ HÄNGT",
+      "Der oberste Eintrag ist der Block, den es zu reparieren lohnt: dort "
+      + "ist eine Farb-Bedingung am häufigsten nicht aufgegangen.", "report-timeouts",
       // Welcher Block das ist, sagt `targets` (gegen die offene Sequenz
       // aufgeloest) — die Rangzeile oeffnet ihn, statt ihn nur zu nennen.
       b.timeouts.map(([name, n]) => ({name: name, value: n, kind: "warn",
@@ -6520,20 +6900,20 @@ function reportRenderMiddle() {
   target.appendChild(repWaitSplit(b.waits, b.sessions));
   if (b.color_waits && b.color_waits.length) {
     target.appendChild(repWaitList("AUF FARBE GEWARTET — NACH BLOCK",
-      "Summe je Block, laengste zuerst. Ein Timeout zaehlt mit seiner vollen "
+      "Summe je Block, längste zuerst. Ein Timeout zählt mit seiner vollen "
       + "Wartezeit.", "report-color-waits", b.color_waits, "color-wait"));
   }
   if (b.planned_waits && b.planned_waits.length) {
     target.appendChild(repWaitList("GEPLANTE WARTEZEIT — NACH BLOCK",
       "Was die eingestellten Wartezeiten zusammen gekostet haben. Hier "
-      + "verkuerzen heisst: der Lauf wird schneller, ohne dass das Spiel "
+      + "verkürzen heisst: der Lauf wird schneller, ohne dass das Spiel "
       + "mitreden muss.", "report-planned-waits", b.planned_waits, "planned-wait"));
   }
 
   if (b.verify_miss.length) {
-    target.appendChild(repList("NACHPRUEFUNG — KLICKS OHNE WIRKUNG",
-      "Haeufige Fehlschlaege heissen: das Klickziel sitzt falsch, oder das "
-      + "Spiel braucht laenger als verify_timeout.", "report-verify",
+    target.appendChild(repList("NACHPRÜFUNG — KLICKS OHNE WIRKUNG",
+      "Häufige Fehlschläge heissen: das Klickziel sitzt falsch, oder das "
+      + "Spiel braucht länger als verify_timeout.", "report-verify",
       b.verify_miss.map(([name, n, good]) => ({
         name: name, value: n, kind: "error",
         extra: "bestätigt " + good + "/" + (good + n),
@@ -6550,7 +6930,7 @@ function reportRenderMiddle() {
   }
   if (b.disturbances.length) {
     target.appendChild(repList("UNTERBRECHUNGEN",
-      "Fokusverluste und Humanize-Pausen. Eine Haeufung heisst, dass das "
+      "Fokusverluste und Humanize-Pausen. Eine Häufung heisst, dass das "
       + "Spielfenster oft nicht vorn war.", "report-disturbances",
       b.disturbances.map(([name, n]) => ({name: name, value: n}))));
   }
@@ -6575,7 +6955,7 @@ function reportRenderRight() {
     heading("ERTRAG",
       "Stueckzahlen aus dem Log mal Marktwert aus der Analyse. Die Verbindung "
       + "zwischen beiden ist eine Datei (scan_market_value_file) — die "
-      + "Marktanalyse selbst laeuft getrennt.", "report-yield"));
+      + "Marktanalyse selbst läuft getrennt.", "report-yield"));
   target.replaceChildren(head);
 
   const bodyEl = el("div", {class: "section growing"});
@@ -6609,7 +6989,7 @@ function reportRenderRight() {
   // „eingesammelt und verkauft". Das steht hier und nicht im ⓘ: wer die Zahl
   // liest, muss es lesen, ohne danach zu fragen.
   bodyEl.appendChild(el("p", {class: "hint warning"},
-    "Obergrenze: gezaehlt wird, was der Scan ERKANNT hat — nicht, was "
+    "Obergrenze: gezählt wird, was der Scan ERKANNT hat — nicht, was "
     + "eingesammelt und verkauft wurde."));
 
   const highest = e.rows.reduce((m, z) => Math.max(m, z[3]), 0) || 1;
@@ -6622,9 +7002,452 @@ function reportRenderRight() {
 
   if (e.without_value.length) {
     bodyEl.appendChild(el("p", {class: "hint"},
-      e.without_value.length + " Item(s) ohne Marktwert: "
+      countText(e.without_value.length, "Item", "Items") + " ohne Marktwert: "
       + e.without_value.map(([name, n]) => name + " (" + n + "×)").join(", ")));
   }
+  target.appendChild(bodyEl);
+}
+
+/* ------------------------------------------------------------- Ansicht: Markt
+ *
+ * Zusammenfassung und Verlauf der Marktanalyse (`market_analysis/`), und ihr
+ * Start. Eigener Zustand neben `S`, wie Bericht und Teilen: der Reiter liest
+ * `zusammenfassung.json`, nicht die geoeffnete Sequenz. Gerechnet wird nichts —
+ * die Zahlen sind die der Blaetter „Zusammenfassung“ und „Verlauf“; welches Item
+ * der Verlauf zeigt, entscheidet die Bruecke (`market_data({item})`).
+ *
+ * Gebaut aus denselben Bausteinen wie der Bericht (`tools-metrics`,
+ * `share-card`, `rep-rank`); eigen ist nur die Zeile mit drei Balken je Item. */
+
+let M = null;
+let marketTimer = 0;
+
+async function renderMarket(data) {
+  const answer = await ask("market_data", data === undefined ? null : data);
+  if (!answer || view !== "market") return;
+  marketPaint(answer);
+}
+
+function marketPaint(answer) {
+  M = answer;
+  const memo = rememberFocus();
+  marketRenderLeft();
+  marketRenderMiddle();
+  marketRenderRight();
+  restoreFocus(memo);
+  // Nachfragen nur, solange die Analyse laeuft: sie schreibt ihr Protokoll
+  // weiter, und am Ende die Datei, die dieser Reiter zeigt.
+  clearTimeout(marketTimer);
+  if (M.run && M.run.running)
+    marketTimer = setTimeout(() => { if (view === "market") renderMarket(); }, 2000);
+}
+
+async function marketStart() {
+  const answer = await ask("market_run", null);
+  if (!answer) return;
+  if (answer.message)
+    setStatus({text: answer.message, kind: answer.run && answer.run.running ? "ok" : "err"});
+  if (view === "market") marketPaint(answer);
+}
+
+/** Gold je Stunde, gerundet mit Tausenderpunkten; leer bleibt „—“. */
+function mktGold(n) {
+  return n === null || n === undefined ? "—" : repNumber(n);
+}
+
+/** Der Trank-Bonus mit Vorzeichen — ohne Wert (Lauf von davor) nur „—“. */
+function mktPlus(n) {
+  return n === null || n === undefined ? "—" : "+" + repNumber(n);
+}
+
+function marketRenderLeft() {
+  const target = $("mkt-left");
+  const run = M.run || {};
+  const head = el("div", {class: "section sticky"},
+    heading("ANALYSE",
+      "Die Marktanalyse holt Preise und Rezepte aus der Spiel-API und rechnet "
+      + "Gold/h je Item. Der vollständige Vergleich kann mehrere Minuten dauern. "
+      + "Das Ergebnis erscheint hier und in der Excel-Datei.", "market-run"));
+  head.appendChild(el("button", {
+    class: "btn primary wide", disabled: !!run.running, onclick: marketStart,
+    title: "Startet die Marktanalyse mit den konfigurierten Spielboni"},
+    icon("play"), run.running ? "Läuft … " + repDuration(run.seconds) : "Analyse starten"));
+  target.replaceChildren(head);
+
+  // Was der letzte Start ergeben hat. **Durchgelaufen ist grün und ohne
+  // Ausgabe** — die Zeilen der Analyse braucht man nur, solange sie läuft
+  // oder wenn sie abgebrochen ist; danach waren sie eine Wand aus ⚠/ℹ, unter
+  // der „Fertig“ kaum zu sehen war.
+  if (run.started && !run.running && run.ok) {
+    head.appendChild(el("div", {class: "tools-success mkt-done"}, toolsIcon("ok"),
+      el("div", {}, el("b", {}, "Analyse durchgelaufen"),
+        el("span", {}, "nach " + repDuration(run.seconds) + " — die Mitte zeigt den neuen Lauf."))));
+  } else if (run.started && !run.running) {
+    head.appendChild(el("p", {class: "hint warning"},
+      "Abgebrochen nach " + repDuration(run.seconds) + " — die letzten Zeilen stehen darunter."));
+  }
+  if (run.hint) head.appendChild(el("p", {class: "hint warning"}, run.hint));
+  if (run.tail && run.tail.length && (run.running || run.ok === false))
+    head.appendChild(el("pre", {class: "mkt-log mono"}, run.tail.join("\n")));
+  if (M.error) head.appendChild(el("p", {class: "hint warning"}, M.error));
+
+  // Die Läufe zum Anklicken — derselbe Baustein wie die Sitzungen im Bericht.
+  const bodyEl = el("div", {class: "section growing"},
+    heading("LÄUFE",
+      "Jeder gespeicherte Lauf der Analyse, jüngster oben. Ein Klick zeigt in der "
+      + "Mitte, was er damals ergeben hat. Ältere Läufe kennen den Standard und den "
+      + "Trank noch nicht.", "market-runs"));
+  const runs = M.runs_list || [];
+  if (!runs.length) {
+    bodyEl.appendChild(el("p", {class: "hint"}, "Noch kein Lauf — die Analyse ist noch nie gelaufen."));
+  }
+  for (const r of runs) {
+    const on = (M.selected_run || "") === r.id;
+    bodyEl.appendChild(el("button", {
+      class: "rep-session" + (on ? " on" : ""),
+      onclick: () => renderMarket({run: r.id})},
+      el("span", {class: "rep-session-title"},
+        (r.id ? "" : "Letzter Lauf · ") + repBegin(r.stamp)),
+      el("span", {class: "rep-session-bottom"},
+        r.best ? "1. " + mktName(r.best) + " · " + mktGold(r.rank_gold) + mktSource(r)
+               : countText(r.items, "Item", "Items"))));
+  }
+  target.appendChild(bodyEl);
+}
+
+/* Drei Stufen je Item: ohne Ausruestung (rot), mit Ausruestung (blau) und
+ * was der Trank obendrauf bringt (gold, am Ende des blauen Balkens). Eine
+ * Legende fuer alle Zeilen, statt die Bedeutung in jeder Zeile zu wiederholen. */
+const MKT_PARTS = [
+  ["standard", "Standard", "Ohne Ausrüstung: dieselbe Kette ohne Ausrüstung, die Zeit spart"],
+  ["gear", "Ausrüstung", "Mit deiner Ausrüstung, ohne Trank"],
+  ["tools", "Werkzeuge", "Guardian-Werkzeuge (Mallet, Lamp, Spoon) — fest ausgerüstet, im Rang"],
+  ["storage", "Lager", "Seed und Material Storage — fest gebaut, im Rang"],
+  ["potion", "Trank", "Zusätzliches Gold je Stunde mit Potion of Trickery"],
+];
+
+/* Die Legende schaltet Zuschläge weg (gewünscht am 03.12.2026): Ausrüstung,
+ * Werkzeuge, Lager und Trank — aus heisst, ihr Stück fällt aus jedem Balken, er
+ * wird kürzer. Der Standard ist der Sockel und immer da; sein Eintrag ist kein
+ * Schalter. Reihenfolge und Achse bleiben, damit die Längen vergleichbar bleiben.
+ * Gemerkt je Fenster, reine Ansicht. Zweimal anders gebaut und verworfen: Stücke,
+ * die beim Ausschalten blau wurden, änderten den Balken nicht. */
+const MKT_FIXED = "standard";
+let marketHidden = new Set();
+try {
+  marketHidden = new Set(JSON.parse(localStorage.getItem("studio.marketHidden") || "[]"));
+} catch (e) { /* egal */ }
+
+function mktShown(key) {
+  return key === MKT_FIXED || !marketHidden.has(key);
+}
+
+function mktToggle(key) {
+  if (marketHidden.has(key)) marketHidden.delete(key); else marketHidden.add(key);
+  try {
+    localStorage.setItem("studio.marketHidden", JSON.stringify([...marketHidden]));
+  } catch (e) { /* egal */ }
+  marketRenderMiddle();
+}
+
+function mktLegend() {
+  return el("div", {class: "mkt-legend"},
+    ...MKT_PARTS.map(([key, label, what]) => key === MKT_FIXED
+      ? el("span", {class: "mkt-legend-item fixed", title: what + "\nImmer da: der Sockel"},
+           el("span", {class: "mkt-swatch mkt-" + key}), label)
+      : el("button", {
+        class: "mkt-legend-item" + (mktShown(key) ? "" : " off"), type: "button",
+        "aria-pressed": mktShown(key) ? "true" : "false",
+        title: what + "\nKlick: " + (mktShown(key) ? "ausblenden" : "einblenden"),
+        onclick: () => mktToggle(key)},
+        el("span", {class: "mkt-swatch mkt-" + key}), label)));
+}
+
+/** Der angezeigte Name: das Produkt (`magical_log`), wo das Rezept anders heisst
+ *  (`magical`) — gefragt am 03.12.2026: „was ist magical?“. Adressiert wird
+ *  weiter mit dem Rezeptnamen, an ihm hängt der Verlauf. */
+function mktName(item) {
+  return (M.names && M.names[item]) || item;
+}
+
+function mktSource(z) {
+  return z.source === "Papier" ? " · Schätzung" : "";
+}
+
+/** Eine Kachel: was, wie viel, welches Item. */
+function mktTile(label, value, sub) {
+  return el("div", {class: "mkt-tile"},
+    el("span", {class: "mkt-tile-label"}, label),
+    el("strong", {class: "mkt-tile-value mono"}, value),
+    el("span", {class: "mkt-tile-sub"}, sub));
+}
+
+/** Eine runde Schrittweite für die Achse (1, 2, 2,5 oder 5 mal einer
+ *  Zehnerpotenz), so dass etwa sechs Striche entstehen. */
+function mktStep(highest) {
+  const raw = Math.max(1, highest / 6);
+  const power = Math.pow(10, Math.floor(Math.log10(raw)));
+  return [1, 2, 2.5, 5, 10].map((f) => f * power).find((s) => s >= raw);
+}
+
+/** Gold kurz für die Achse: 250000 → „250k“. */
+function mktShort(n) {
+  return n >= 1e6 ? repNumber(n / 1e6, 1) + "M" : n >= 1e3 ? repNumber(n / 1e3) + "k" : repNumber(n);
+}
+
+/* Welcher Preis die Balken trägt: das Gebot (was man JETZT bekommt, die Zahl
+ * des Rangs) oder einer der gehandelten Schnitte (was eine Stunde dazu
+ * brächte — ein Was-wäre-wenn, nicht im Rang). Reiner Ansichtszustand. */
+/* Kurz beschriftet (eine Zeile auch bei 960 px); was „Jetzt“ und „24 h“ heissen,
+ * steht im Hinweis darunter und im ⓘ der Karte. 24 h steht hinten: es ist kein
+ * Preis des Markts, sondern ein Test darauf (gewünscht am 03.12.2026).
+ * [Schlüssel, Beschriftung, Gold/h-Feld, Stückpreis-Feld, Endung von tools_…/storage_…] */
+const MKT_BASES = [
+  ["now", "Jetzt", "gear", "bid", ""],
+  ["day", "Ø Tag", "gold_day", "avg_day", "_day"],
+  ["week", "Ø Woche", "gold_week", "avg_week", "_week"],
+  ["month", "Ø Monat", "gold_month", "avg_month", "_month"],
+  ["day24", "24 h", "gold_24h", "price_24h", "_24h"],
+];
+let marketBasis = "now";
+
+function mktBasis() {
+  return MKT_BASES.find((b) => b[0] === marketBasis) || MKT_BASES[0];
+}
+
+/** Gold/h einer Zeile zur gewählten Preisbasis — `null`, wenn es dafür keinen
+ *  Schnitt gibt (Item nicht gemessen, NPC-Verkauf, Lauf von davor). */
+function mktValue(z) {
+  const v = z[mktBasis()[2]];
+  return v === null || v === undefined ? null : v;
+}
+
+/** Werkzeug- oder Lager-Bonus zur gewählten Basis — die Analyse rechnet ihn zum
+ *  selben Preis wie das Gold/h (die Planke zum Planken-Schnitt). Ein Lauf von
+ *  davor kennt ihn nur zum Gebot. */
+function mktPart(z, key) {
+  const v = z[key + mktBasis()[4]];
+  return v === null || v === undefined ? z[key] || 0 : v;
+}
+
+/** Der Stückpreis zur gewählten Basis, brutto: Gebot oder Schnitt — bei 24 h die
+ *  Spanne, durch die ein Tag Produktion das Buch hinunterläuft (gewünscht am
+ *  03.12.2026), das Mittel im Tooltip. Beim NPC-Verkauf steht keiner. */
+function mktPrice(z) {
+  const v = z[mktBasis()[3]];
+  const fmt = (n) => repNumber(n, n < 100 ? 1 : 0);
+  if (v === null || v === undefined || z.sold_to === "NPC-Vendor")
+    return el("span", {class: "mkt-price mono"});
+  const low = z.price_24h_low, high = z.price_24h_high;
+  if (marketBasis === "day24" && low !== null && low !== undefined && high !== null
+      && high !== undefined && low !== high)
+    return el("span", {class: "mkt-price mono",
+      title: "Ein Tag Produktion: bestes Gebot " + fmt(high) + " g bis " + fmt(low)
+        + " g (darunter der NPC), im Mittel " + fmt(v) + " g je Stück"},
+      fmt(low) + "–" + fmt(high) + " g");
+  return el("span", {class: "mkt-price mono", title: "Preis je Stück (" + mktBasis()[1] + ")"},
+    fmt(v) + " g");
+}
+
+function mktBasisSwitch(top) {
+  const available = MKT_BASES.filter(([key, , field]) =>
+    key === "now" || top.some((z) => z[field] != null));
+  if (!available.some(([key]) => key === marketBasis)) marketBasis = "now";
+  if (available.length === 1) return null;
+  return el("div", {},
+    el("div", {class: "mkt-basis"},
+      el("span", {class: "hint"}, "Preis:"),
+      segment(available.map(([key, label]) => ({value: key, text: label})), marketBasis,
+              (key) => { marketBasis = key; marketRenderMiddle(); })),
+    marketBasis === "now" ? null : el("p", {class: "hint mkt-which",
+      title: marketBasis === "day24"
+        ? "Ein Tag Produktion durchs Orderbuch, der Rest an den NPC, je Stunde gemittelt."
+        : "Dieselbe Stunde zum Schnitt verkauft — zum Schnitt verkauft man nicht sofort. "
+          + "Blasse Zeilen: kein Schnitt (nicht gemessen oder NPC)."},
+      marketBasis === "day24" ? "Ein ganzer Tag durchs Buch — nicht im Rang."
+                              : "Was-wäre-wenn zum " + mktBasis()[1] + " — nicht im Rang."));
+}
+
+/** „−15 % ↗“: wie weit das Gebot vom Monatsschnitt weg ist, und wohin der
+ *  Markt läuft (Tag gegen Woche gegen Monat). */
+const MKT_TREND = {steigend: "↗", fallend: "↘", seitwaerts: "→"};
+
+/* Der 24-h-Test als Zeichen: ✓ ein Tag geht, ~ knapp, ✗ nicht (s. DAY_TEST_* in der
+ * Analyse). Ohne Messung kein Zeichen. */
+const MKT_DAY = {ok: ["check", "ok"], knapp: ["warn", "tight"], nein: ["cross", "no"]};
+
+function mktDayMark(z) {
+  const mark = MKT_DAY[z.day_verdict];
+  if (!mark) return el("span", {class: "mkt-day"});
+  const share = z.day_share === null || z.day_share === undefined ? ""
+    : " — ein Tag Produktion sind " + Math.round(z.day_share * 100) + " % des Tageshandels";
+  return el("span", {
+    class: "mkt-day mono " + mark[1],
+    title: "24 h farmen: " + {ok: "geht", knapp: "knapp", nein: "nicht ohne Preisverfall"}[z.day_verdict]
+      + "\n" + mktGold(z.gold_24h) + " Gold/h über den Tag gegen " + mktGold(z.gear)
+      + " in der ersten Stunde" + share}, icon(mark[0], 11));
+}
+
+function mktBadge(z) {
+  if (z.source === "Papier")
+    return el("span", {class: "mkt-badge", title: "Papierwert aus dem besten Preis. "
+      + "Der Verkauf einer ganzen Stunde wurde nicht durchs Orderbuch gemessen."}, "Schätzung");
+  const day = mktDayMark(z);
+  if (z.vs_month === null || z.vs_month === undefined) return el("span", {class: "mkt-badge"}, day);
+  const pct = Math.round(z.vs_month * 100);
+  const text = (pct > 0 ? "+" : pct < 0 ? "−" : "±") + Math.abs(pct) + " % "
+    + (MKT_TREND[z.trend] || "");
+  return el("span", {class: "mkt-badge"}, day, el("span", {
+    class: "mono" + (pct <= -10 ? " low" : pct >= 10 ? " high" : ""),
+    title: "Gebot " + repNumber(z.bid) + " g gegen Ø Monat " + repNumber(z.avg_month)
+      + " g (Ø Woche " + repNumber(z.avg_week) + ", Ø Tag " + repNumber(z.avg_day) + ")"
+      + "\nTrend: " + (z.trend || "—") + " — Tag gegen Woche gegen Monat"}, text));
+}
+
+function mktRow(z, scale) {
+  const width = (n) => Math.max(0, (n || 0) / scale * 100).toFixed(2) + "%";
+  // Ausgeblendete Stücke (Legende) haben keine Breite; gerechnet wird wie immer.
+  const part = (key, n) => mktShown(key) ? width(n) : "0%";
+  const value = mktValue(z);
+  // Der Standard ist zum GEBOT gerechnet. Ohne Ausrüstung entstehen weniger Stück je
+  // Stunde, die Marge je Stück ist dieselbe — also steht er zu jedem Preis im selben
+  // Verhältnis zum Wert mit Ausrüstung (gewünscht am 03.12.2026: Rot bei jedem Knopf).
+  // Fehlt er (Lauf von davor), ist der ganze Balken blau.
+  const gear = value || 0;
+  const ratio = z.gear > 0 && z.standard > 0 ? Math.min(1, z.standard / z.gear) : 0;
+  const plain = gear > 0 ? gear * ratio : 0;
+  // Die Lager stecken IM Wert mit Ausrüstung (sie sind fest gebaut): ihr Stück
+  // ist das Ende des blauen Teils, nicht etwas obendrauf wie der Trank.
+  // Beide zum selben Preis wie der Balken (gewünscht am 03.12.2026), s. mktPart().
+  const storage = value === null ? 0
+    : Math.max(0, Math.min(mktPart(z, "storage"), gear - plain));
+  // Ebenso die Guardian-Werkzeuge: was ihre Drops einbringen, steckt im Blau.
+  const tools = value === null ? 0
+    : Math.max(0, Math.min(mktPart(z, "tools"), gear - plain - storage));
+  return el("button", {
+    class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
+    title: mktName(z.item) + mktSource(z) + "\nohne Ausrüstung: " + mktGold(z.standard)
+      + "\nmit Ausrüstung (" + mktBasis()[1] + "): " + mktGold(value)
+      + "\ndavon Lager: " + mktPlus(storage)
+      + "\ndavon Guardian-Werkzeuge: " + mktPlus(tools)
+      + "\nTrank: " + mktPlus(z.potion)
+      + (z.avg_month ? "\nzum Ø Tag / Woche / Monat: " + mktGold(z.gold_day) + " / "
+         + mktGold(z.gold_week) + " / " + mktGold(z.gold_month) : "")
+      + (z.sold_to ? "\nVerkauf an: " + z.sold_to : "") + "\n\nKlick: Verlauf zeigen",
+    onclick: () => renderMarket({item: z.item})},
+    el("span", {class: "mkt-name"}, mktName(z.item) + (z.sold_to === "NPC-Vendor" ? " (NPC)" : "")),
+    // EIN Balken je Item, gestapelt: rot bis zum Standard, blau und türkis bis
+    // zur Zahl mit Ausrüstung (türkis ist der Teil, den die Lager einbringen),
+    // gold der Trank obendrauf. Die ganze Länge ist also „mit Ausrüstung und
+    // Trank“, und wo das Rot endet, steht der Standard.
+    el("span", {class: "mkt-bars"},
+      el("span", {class: "mkt-bar"},
+        el("span", {class: "mkt-fill mkt-standard", style: "width:" + part("standard", plain)}),
+        el("span", {class: "mkt-fill mkt-gear",
+                    style: "width:" + part("gear", gear - plain - storage - tools)}),
+        el("span", {class: "mkt-fill mkt-tools", style: "width:" + part("tools", tools)}),
+        el("span", {class: "mkt-fill mkt-storage", style: "width:" + part("storage", storage)}),
+        el("span", {class: "mkt-fill mkt-potion",
+                    style: "width:" + part("potion", value === null ? 0 : z.potion)}))),
+    mktPrice(z), mktBadge(z));
+}
+
+function mktChart(top) {
+  // Die Achse hängt an ALLEN Preisbasen, nicht an der gewählten: sonst skaliert sie
+  // beim Umschalten mit, und ein Balken, der über 24 h schrumpft, bliebe gleich lang.
+  const highest = top.reduce((m, z) => Math.max(m, z.standard || 0,
+    ...MKT_BASES.map((b) => (z[b[2]] || 0) + (z.potion || 0))), 0) || 1;
+  const step = mktStep(highest);
+  const ticks = Math.ceil(highest / step);
+  const scale = ticks * step;
+  // Bei 24 h steht eine Spanne statt eines Preises: die Spalte wird breiter.
+  const chart = el("div", {class: "mkt-chart" + (marketBasis === "day24" ? " range" : ""),
+                           style: "--ticks:" + ticks});
+  for (const z of top) chart.appendChild(mktRow(z, scale));
+  const axis = el("span", {class: "mkt-ticks"});
+  for (let i = 0; i <= ticks; i++)
+    axis.appendChild(el("span", {class: "mkt-tick mono", style: "left:" + (i / ticks * 100) + "%"},
+      mktShort(i * step)));
+  chart.appendChild(el("div", {class: "mkt-axis"}, el("span"), axis, el("span"), el("span")));
+  return chart;
+}
+
+function marketRenderMiddle() {
+  const target = $("mkt-middle");
+  target.replaceChildren();
+  const top = M.top || [];
+  if (!top.length) {
+    target.appendChild(emptyState("Noch keine Marktanalyse",
+      "Hier stehen die besten selbst farmbaren Items mit ihrem Gold/h — ohne "
+      + "Ausrüstung, mit Ausrüstung und mit Trank — und wie sie sich über die "
+      + "Läufe entwickelt haben. Dafür muss die Marktanalyse einmal laufen.",
+      M.run && M.run.running ? null
+        : el("button", {class: "btn primary", onclick: marketStart},
+             icon("play"), "Analyse starten")));
+    return;
+  }
+  const most = (key) => top.reduce((m, z) => (z[key] || 0) > (m[key] || 0) ? z : m, top[0]);
+  const best = top[0], plain = most("standard"), potion = most("with_potion"),
+        bonus = most("potion");
+  target.appendChild(el("div", {class: "mkt-tiles"},
+    mktTile("Standard (bestes)", mktGold(plain.standard), mktName(plain.item)),
+    mktTile("Gold/h auf Platz 1", mktGold(best.rank_gold ?? best.gear),
+            mktName(best.item) + mktSource(best)),
+    mktTile("Mit Trank (bestes)", mktGold(potion.with_potion),
+            mktName(potion.item) + (potion.potion === null || potion.potion === undefined ? "" : " " + mktPlus(potion.potion))),
+    mktTile("Grösster Trank-Bonus", mktPlus(bonus.potion), mktName(bonus.item))));
+
+  const card = el("div", {class: "share-card mkt-card"},
+    heading("BESTE ITEMS — GOLD PRO STUNDE",
+      "Die besten selbst farmbaren Items dieses Laufs mit deinen Spielboni. "
+      + "Schätzungen stehen mit ihrer Preisquelle dabei. Ketten mit "
+      + "Zukauf fehlen. Ein Klick auf eine Zeile zeigt rechts ihren Verlauf.", "market-top"),
+    // Welcher Lauf hier steht — sonst sieht ein alter aus wie der heutige.
+    el("p", {class: "hint mkt-which"},
+      (M.selected_run ? "Lauf vom " : "Letzter Lauf vom ") + repBegin(top[0].date || M.created)
+      + (top.some((z) => z.standard !== null && z.standard !== undefined) ? "."
+         : " — damals ohne Standard und Trank erfasst.")),
+    mktBasisSwitch(top), mktLegend(), mktChart(top));
+  target.appendChild(card);
+}
+
+function marketRenderRight() {
+  const target = $("mkt-right");
+  // Der Name steht im Titel: „VERLAUF“ allein liess offen, WESSEN Verlauf
+  // das ist — gefragt am 02.12.2026.
+  const head = el("div", {class: "section sticky"},
+    heading(M.item ? "VERLAUF VON " + mktName(M.item).toUpperCase() : "VERLAUF",
+      "Wie sich ein Item über die gespeicherten Läufe entwickelt hat, jüngster "
+      + "oben. Ältere Läufe kennen den Standard und den Trank noch nicht; dort "
+      + "steht „—“. Ein Sprung kann auch eine geänderte Rechnung sein, nicht nur "
+      + "der Markt.", "market-history"));
+  const items = M.items || [];
+  if (items.length) {
+    const select = el("select", {onchange: (e) => renderMarket({item: e.target.value})},
+      ...items.map((name) => el("option", {value: name}, mktName(name))));
+    select.value = M.item;
+    head.appendChild(select);
+  }
+  target.replaceChildren(head);
+
+  const bodyEl = el("div", {class: "section growing"});
+  const series = M.series || [];
+  if (!series.length) {
+    bodyEl.appendChild(el("p", {class: "hint"}, items.length
+      ? "Für dieses Item gibt es keinen gespeicherten Lauf."
+      : "Der Verlauf entsteht mit jedem Lauf der Analyse."));
+    target.appendChild(bodyEl);
+    return;
+  }
+  const highest = series.reduce((m, z) => Math.max(m, z.rank_gold ?? z.gear ?? 0), 0) || 1;
+  const card = el("div", {class: "share-card"});
+  for (const z of series) {
+    const gold = z.rank_gold ?? z.gear;
+    card.appendChild(repRank(repBegin(z.date), mktGold(gold), (gold || 0) / highest,
+      // Kurz: Platz und Standard. Die Boni stehen im Diagramm des gewählten Laufs.
+      "Platz " + z.place + mktSource(z) + " · Standard " + mktGold(z.standard)));
+  }
+  bodyEl.appendChild(card);
   target.appendChild(bodyEl);
 }
 
@@ -6792,7 +7615,7 @@ function cancelWork(cancel) {
     button.textContent = "Bricht ab …";
   }
   sayWork("Wartet noch auf die laufende Vorlage — die Antwort ist schon "
-              + "unterwegs und laesst sich nicht zurueckholen.");
+              + "unterwegs und lässt sich nicht zurückholen.");
 }
 
 /** Die Zeile im Arbeits-Kasten austauschen, ohne ihn neu aufzubauen.
@@ -7209,7 +8032,9 @@ function toolsBuildColors() {
     toolsColorAnalysis = await withWait("tool", "tool_colors", {kind: kind});
     toolsRenderMiddle(); toolsRenderRight();
   };
-  out.push(el("div", {class: "grid3 tools-action"},
+  // `button-pair`, nicht `grid3`: drei feste Spalten liefen bei schmaler Mitte
+  // rechts aus dem Bild („Vollbild analysiere…“); das Knopfpaar bricht um.
+  out.push(el("div", {class: "button-pair tools-action"},
     el("button", {class: "btn primary", onclick: () => startBtn("point")}, "Pixel unter Maus"),
     el("button", {class: "btn", onclick: () => startBtn("region")}, "Bereich analysieren"),
     el("button", {class: "btn", onclick: () => startBtn("fullscreen")}, "Vollbild analysieren")));
@@ -7313,7 +8138,7 @@ function toolsFillRecordingOutput(target, live = toolsRecordingLive, started = t
   const headText = data.paused ? "PAUSIERT" : started ? "LIVE" : "LETZTE EREIGNISSE";
   target.replaceChildren(el("div", {class: "tools-output-header"},
     el("span", {}, headText),
-    el("span", {class: "tools-output-counter"}, String(data.count || 0) + " Ereignisse")));
+    el("span", {class: "tools-output-counter"}, countText(data.count || 0, "Ereignis", "Ereignisse"))));
   const rows = el("div", {class: "tools-output-rows"});
   if (!events.length) {
     rows.appendChild(el("div", {class: "tools-output-empty"},
@@ -7336,7 +8161,7 @@ function toolsFillRecordingOutput(target, live = toolsRecordingLive, started = t
   // hier sehen und nicht erst an der Sequenz merken, dass ein Schritt fehlt.
   if (data.right_clicks) {
     target.appendChild(el("div", {class: "hint rc-hint"},
-      data.right_clicks + " Rechtsklick(s) nicht aufgezeichnet — der Autoclicker "
+      countText(data.right_clicks, "Rechtsklick", "Rechtsklicks") + " nicht aufgezeichnet — der Autoclicker "
       + "kann keine ausführen."));
   }
 }
@@ -7466,7 +8291,7 @@ async function toolsCheck() {
   const n = toolsReport.errors || 0, h = toolsReport.hints || 0;
   setStatus({
     text: !toolsReport.ok ? (toolsReport.message || "Prüfung fehlgeschlagen.")
-        : (n || h) ? n + " Fehler, " + h + " Hinweis(e)."
+        : (n || h) ? n + " Fehler, " + countText(h, "Hinweis", "Hinweise") + "."
         : "Alles in Ordnung.",
     kind: !toolsReport.ok || n ? "err" : h ? "warn" : "ok",
   });
@@ -7740,7 +8565,7 @@ function toolsFillReclickOutput(target) {
   target.replaceChildren(el("div", {class: "tools-output-header"},
     el("span", {}, headText),
     el("span", {class: "tools-output-counter"},
-      total ? done + " von " + total + " Punkt(en)" : "—")));
+      total ? done + " von " + countText(total, "Punkt", "Punkten") : "—")));
 
   if (!total) {
     target.appendChild(el("div", {class: "tools-output-rows"},
@@ -7772,7 +8597,7 @@ function toolsFillReclickOutput(target) {
         + "hinfahren und dort klicken."));
   } else if (!running && total) {
     target.appendChild(el("div", {class: "hint rc-hint"},
-      (d.changed || 0) + " Stelle(n) geändert. Was davon geschrieben wurde, "
+      countText(d.changed || 0, "Stelle", "Stellen") + " geändert. Was davon geschrieben wurde, "
       + "hängt daran, ob übernommen oder verworfen wurde."));
   }
 
@@ -7797,7 +8622,7 @@ function toolsFillReclickOutput(target) {
   target.appendChild(rows);
   if (d.others)
     target.appendChild(el("div", {class: "hint rc-hint"},
-      d.others + " Stelle(n) erreicht die Runde nicht (beobachtete Pixel, "
+      countText(d.others, "Stelle", "Stellen") + " erreicht die Runde nicht (beobachtete Pixel, "
       + "ELSE) — dafür bleibt walk im Punkte-Menü."));
 }
 
@@ -7820,8 +8645,8 @@ function toolsStartReclickLive() {
       // Endet die Runde, sagt es die Statuszeile — sonst merkt man es nur,
       // wenn man gerade hinsieht.
       if (wasRunning && !stamp.active)
-        setStatus({text: "Klick-Runde beendet — " + (stamp.changed || 0)
-                     + " Stelle(n) geändert.", kind: "ok"});
+        setStatus({text: "Klick-Runde beendet — "
+                     + countText(stamp.changed || 0, "Stelle", "Stellen") + " geändert.", kind: "ok"});
       quiet = stamp.active ? 0 : quiet + 1;
     } else {
       quiet += 1;
@@ -7945,7 +8770,7 @@ function toolsRenderRight() {
   const rows = W.calibration.preview || [];
   const head = el("div", {class: "section"},
     el("span", {class: "heading"}, "VORSCHAU"),
-    el("div", {class: "hint"}, rows.length + " Stelle(n), Auszug"));
+    el("div", {class: "hint"}, countText(rows.length, "Stelle", "Stellen") + ", Auszug"));
   const listEl = el("div", {class: "section growing", style: "gap:4px"});
   for (const z of rows) {
     listEl.appendChild(el("div", {class: "tools-preview"},
@@ -8059,9 +8884,11 @@ function remTokenField(s) {
     + "auf diesem PC — nicht in der config.json, nicht im Export, und dieses Fenster "
     + "zeigt ihn nach dem Speichern nie wieder an.";
   if (s.token_set && !remTokenOpen) {
+    // Die beiden Knoepfe teilen sich gleiche Spalten unter dem Zustand: neben
+    // „eingetragen“ waren sie so breit wie ihr Wort und standen schief.
     return el("div", {class: "field"}, labeled("Bot-Token", help, "rem-token"),
-      el("div", {class: "row"},
-        el("span", {class: "grow overview-ok"}, icon("check"), "eingetragen"),
+      el("span", {class: "overview-ok"}, icon("check"), "eingetragen"),
+      el("div", {class: "button-pair"},
         el("button", {class: "btn quiet",
           onclick: () => { remTokenOpen = true; remRenderLeft(); }}, "ersetzen"),
         el("button", {class: "btn quiet", onclick: async () =>
@@ -8147,19 +8974,23 @@ function remWordsCard() {
   const card = el("div", {class: "share-card", id: "rem-words"},
     remCardHead("Freigegebene Wörter",
       "Wer im Kanal „!start raid“ schreibt, startet hier die Sequenz hinter „raid“ — "
-      + R.lead + " Sekunden nach der Nachricht, auf allen PCs im selben Augenblick. "
+      + countText(R.lead, "Sekunde", "Sekunden") + " nach der Nachricht, auf allen PCs im selben Augenblick. "
       + "Jeder PC ordnet das Wort SEINER Sequenz zu; ein Wort, das hier fehlt, "
       + "startet hier nichts.", "rem-words-help"));
   const choices = R.sequences.map((n) => ({value: n, text: n}));
   for (const w of s.words) {
     const options = w.exists ? choices
       : [{value: w.sequence, text: w.sequence + " (fehlt)"}].concat(choices);
-    card.appendChild(el("div", {class: "rem-row" + (w.exists ? "" : " missing")},
+    // Liste und Eingabezeile stehen auf DEMSELBEN Raster (`rem-words-grid`):
+    // Pfeil, Auswahl und Knopf lagen in der Liste woanders als darunter, wo
+    // man das naechste Wort eintippt — zwei Zeilen, die fast fluchten.
+    card.appendChild(el("div", {class: "rem-row rem-grid rem-words-grid"
+                                       + (w.exists ? "" : " missing")},
       el("code", {class: "rem-word"}, "!start " + w.word),
       icon("arrow"),
       selection(null, options, w.sequence, async (v) =>
         remAdopt(await ask("remote_word", {action: "set", word: w.word, sequence: v}))),
-      el("button", {class: "btn quiet", title: "Freigabe entfernen", onclick: async () =>
+      el("button", {class: "btn quiet rem-action", title: "Freigabe entfernen", onclick: async () =>
         remAdopt(await ask("remote_word", {action: "remove", word: w.word}))}, icon("trash"))));
   }
   if (!s.words.length) {
@@ -8172,9 +9003,10 @@ function remWordsCard() {
   const add = async () => remAdopt(await ask("remote_word",
     {action: "set", word: word.value, sequence: sequence.value}));
   word.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
-  card.appendChild(el("div", {class: "rem-row rem-add", id: "rem-word-add"},
-    el("span", {class: "rem-word"}, "!start"), word, icon("arrow"), sequence,
-    el("button", {class: "btn", onclick: add}, icon("plus"), "freigeben")));
+  card.appendChild(el("div", {class: "rem-row rem-grid rem-words-grid rem-add", id: "rem-word-add"},
+    el("span", {class: "rem-word-cell"}, el("span", {class: "rem-word"}, "!start"), word),
+    icon("arrow"), sequence,
+    el("button", {class: "btn rem-action", onclick: add}, icon("plus"), "freigeben")));
   return card;
 }
 
@@ -8186,10 +9018,10 @@ function remUsersCard() {
       + "auf der Liste steht, bekommt im Kanal keine Antwort. Dich selbst auch "
       + "eintragen, sonst startest du hier aus Discord nichts.", "rem-users-help"));
   for (const u of s.users) {
-    card.appendChild(el("div", {class: "rem-row"},
-      el("span", {class: "grow"}, u.name || "ohne Namen"),
+    card.appendChild(el("div", {class: "rem-row rem-grid rem-users-grid"},
+      el("span", {}, u.name || "ohne Namen"),
       el("span", {class: "small mono"}, u.id),
-      el("button", {class: "btn quiet", title: "nicht mehr erlauben", onclick: async () =>
+      el("button", {class: "btn quiet rem-action", title: "nicht mehr erlauben", onclick: async () =>
         remAdopt(await ask("remote_user", {action: "remove", id: u.id}))}, icon("trash"))));
   }
   if (!s.users.length) {
@@ -8197,10 +9029,14 @@ function remUsersCard() {
       "Noch niemand. Am einfachsten: im Kanal etwas schreiben lassen und rechts unter "
       + "„Zuletzt im Kanal“ auf „erlauben“ klicken."));
   }
-  const id = el("input", {autocomplete: "off", placeholder: "Discord-ID"});
+  // Dieselbe Reihenfolge wie die Liste darueber: Name, dann ID. Die
+  // Eingabezeile fragte erst die ID und dann den Namen — umgekehrt zu dem, was
+  // direkt darueber stand.
   const name = el("input", {autocomplete: "off", placeholder: "Name (nur Anzeige)"});
-  card.appendChild(el("div", {class: "rem-row rem-add", id: "rem-user-add"}, id, name,
-    el("button", {class: "btn", onclick: async () => remAdopt(await ask("remote_user",
+  const id = el("input", {autocomplete: "off", placeholder: "Discord-ID"});
+  card.appendChild(el("div", {class: "rem-row rem-grid rem-users-grid rem-add", id: "rem-user-add"},
+    name, id,
+    el("button", {class: "btn rem-action", onclick: async () => remAdopt(await ask("remote_user",
       {action: "add", id: id.value, name: name.value}))}, icon("plus"), "erlauben")));
   return card;
 }
@@ -8650,8 +9486,11 @@ function renderCfgRight() {
     el("div", {class: "row"},
       el("span", {class: "heading grow"}, "ÄNDERUNGEN"),
       keys.length ? el("span", {class: "num"}, keys.length) : null),
-    el("button", {class: "btn primary", disabled: !keys.length, onclick: cfgSave},
-       "In config.json schreiben"),
+    // Der Knopf sagt, was er TUT; wohin, steht im Tooltip. „In config.json
+    // schreiben" nannte die Datei statt des Zwecks.
+    el("button", {class: "btn primary", disabled: !keys.length, onclick: cfgSave,
+                  title: "Schreibt die Änderungen nach config.json — sie gelten für alle Sequenzen"},
+       "Einstellungen speichern"),
     keys.length ? el("button", {class: "btn", onclick: () => {
       cfgChanged = {}; cfgCorrections = []; renderSettings();
     }}, "Änderungen verwerfen") : null);
@@ -8781,6 +9620,7 @@ function wire() {
   $("status-action").addEventListener("click", () => call("undo"));
   $("status-action").prepend(icon("undo"));
   $("btn-help").addEventListener("click", () => toggleShortcuts());
+  $("shortcuts-close").addEventListener("click", () => toggleShortcuts(false));
   $("shortcuts").addEventListener("click", (e) => {
     if (e.target === $("shortcuts")) toggleShortcuts(false);
   });
@@ -8814,6 +9654,10 @@ function wire() {
   $("board-step-left").addEventListener("click", () => stepBoard(-1));
   $("board-step-right").addEventListener("click", () => stepBoard(1));
   try {
+    if (localStorage.getItem("studio.boardCompact") === "1") {
+      boardCompact = true;
+      $("editor-body").classList.add("board-compact");
+    }
     if (localStorage.getItem("studio.leftClosed") === "1")
       $("editor-body").classList.add("left-closed");
   } catch (e) { /* ohne Speicher bleibt sie offen */ }
@@ -9022,6 +9866,10 @@ function wire() {
   });
 
   $("dialog-cancel").addEventListener("click", closeQuestion);
+  $("veil").addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeQuestion();
+  });
   $("dialog-discard").addEventListener("click", () => proceed(true));
   $("dialog-save").addEventListener("click", () => proceed(false));
 
@@ -9048,9 +9896,13 @@ function inTextField() {
 }
 
 function keyboard(e) {
+  const save = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s";
+  if ($("shortcuts").open || openQuestion) {
+    if (save) e.preventDefault();
+    if (e.key === "?" && !openQuestion) toggleShortcuts(false);
+    return;
+  }
   if (e.key === "Escape") {
-    if (!$("shortcuts").hidden) return toggleShortcuts(false);
-    if (openQuestion) return closeQuestion();
     if (inTextField()) return document.activeElement.blur();
     if (view === "scans") return callScan("scan_cancel");
     if (view === "settings") return;
@@ -9065,14 +9917,14 @@ function keyboard(e) {
     }
     return call("selection_clear");
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+  if (save) {
     e.preventDefault();
     // Derselbe Griff, drei Dateien: welche gemeint ist, sagt der offene Reiter.
     if (view === "settings") return cfgSave();
     if (view === "scans") return callScan("scan_save");
     return saveSequence();
   }
-  if (inTextField() || openQuestion) return;
+  if (inTextField()) return;
   if (e.key === "?") { e.preventDefault(); return toggleShortcuts(); }
   if (view === "scans") {
     // STRG+Z steht NACH der Textfeld-Abfrage: in einem Eingabefeld gehoert das
@@ -9149,6 +10001,12 @@ function keyboard(e) {
     e.preventDefault();
     return call("redo");
   }
+  // **Löschen, Duplizieren und Verschieben nur, wo man die Auswahl sieht.** Hier
+  // galt „alles ausser Scans und Einstellungen": wer im Bericht oder in der
+  // Übersicht Entf drückte, löschte den zuletzt im Editor gewählten Block — ohne
+  // ihn zu sehen, und der Hinweis kam erst hinterher. Zurück und Wieder bleiben
+  // überall: dort ist dieselbe Sequenz offen, und sie machen nur rückgängig.
+  if (view !== "editor") return;
   if (e.key === "Delete" && selectedPhase !== null) {
     e.preventDefault();
     return deleteSelectedPhase();

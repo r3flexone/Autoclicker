@@ -1,6 +1,11 @@
 :root{
   --bg:#0C0F14; --panel:#141921; --sub:#1C2333; --line:#2A3245;
-  --text:#E2E8F0; --muted:#94A3B8; --dim:#64748B;
+  --text:#E2E8F0; --muted:#94A3B8;
+  /* `--dim` trägt kleine Texte (Typ-Etiketten, Anleitungen im Assistenten).
+     #64748B stand auf dem Panel bei 3,7 : 1 und auf dem Grund bei 4,0 — unter
+     den 4,5 : 1 für Text, ausgerechnet bei der Zeile, die den nächsten Handgriff
+     erklärt. #8090A6 hält 4,8 bis 5,9 auf Grund, Panel und `--sub`. */
+  --dim:#8090A6;
   --accent:#F59E0B; --ok:#3ED07A; --err:#EF4444;
   /* Jede Phasenart hat ihre Farbe — INIT und END waren beide dasselbe Grau und
      damit im Board nicht auseinanderzuhalten.
@@ -217,12 +222,21 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .badge{width:30px;height:30px;display:flex;align-items:center;justify-content:center;flex:none}
 .badge img{display:block;width:100%;height:100%}
 .title{font-size:13px;letter-spacing:.15em;font-weight:700}
+/* Unter 1700 px bleibt nur das Symbol: der Schriftzug kostet 145 px, und der
+   Fenstertitel sagt ohnehin, wo man ist. Die Kopfzeile muss bei 1300 px in
+   eine Zeile passen — mit Schriftzug brach sie im Editor bis gut 1550 px um.
+   Die Grenze lag bei 1500 px, bis der zehnte Reiter („Markt“) kam: unter
+   Windows blieben bei 1600 px dann noch 190 px frei, die breiteren Schriften
+   der Linux-CI brauchten mehr, und der Rauchtest dort (gemessen bei 1600 px,
+   der Standardgrösse des Fensters) brach um. */
+@media (max-width:1699px){.header .title{display:none}}
 .dirty-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
 /* Die Sequenz als EIN Bedienelement: Kuerzel, Auswahl, Ungespeichert-Punkt
    und „Neu" in einer Kachel. Die Auswahl darin traegt keinen eigenen Rahmen —
-   die Kachel ist der Rahmen. Steht rechts (margin-left:auto), zusammen mit
-   den Aktionen, die dieselbe Sequenz meinen. */
-.seq-chip{margin-left:auto;display:flex;align-items:center;gap:8px;padding:0 0 0 10px;
+   die Kachel ist der Rahmen. Steht rechts, direkt hinter den Aktionen, die
+   dieselbe Sequenz meinen; den freien Platz davor nehmen die Aktionen
+   (margin-left:auto). */
+.seq-chip{display:flex;align-items:center;gap:8px;padding:0 0 0 10px;
   background:var(--bg);border:1px solid var(--line);border-radius:5px;overflow:hidden;
   flex:none}
 .seq-chip-label{font-size:9.5px;letter-spacing:.1em;color:var(--dim);flex:none;cursor:pointer}
@@ -232,7 +246,22 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .seq-chip-new{padding:6px 10px;border-left:1px solid var(--line);color:var(--muted);
   font-size:12.5px;flex:none}
 .seq-chip-new:hover{background:var(--sub);color:var(--text)}
-.header .actions{flex:none}
+/* In Reitern, die für alle Sequenzen gelten (Bericht, Markt, Fernstart,
+   Einstellungen), wird die Auswahl blass statt unsichtbar — dieselbe Regel
+   wie bei abhängigen Feldern: sie wirkt hier nicht, ist aber da. */
+.seq-chip.global{opacity:.5}
+.seq-chip.global:hover,.seq-chip.global:focus-within{opacity:1}
+.header .actions{flex:none;margin-left:auto}
+/* Läuft eine andere Sequenz als die offene, trägt Stoppen ihren Namen. Ein
+   langer Name kürzt sich, statt den Kopf in eine zweite Zeile zu schieben;
+   ganz steht er im Tooltip. */
+#btn-run .btn-text{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* In Reitern, die andere Dateien bearbeiten, ist die Gruppe unsichtbar, aber
+   nicht weg: sie haelt ihren Platz, damit der Kopf in jedem Reiter dieselbe
+   Gestalt hat (s. `setView`). `visibility` nimmt sie zugleich aus der
+   Tab-Reihenfolge und vom Mauszeiger. */
+.off-view{visibility:hidden}
+.btn.icon-only{padding:5px 8px}
 /* Nimmt den freien Platz statt einer festen Zeichenzahl: der Deckel stand bei
    46ch, und daneben lag ein Abstandhalter, der den ganzen Rest der Kopfzeile
    aufbrauchte. Eine Meldung wie "Nicht gespeichert: ITEM-SCAN in 'Loop 1'
@@ -571,7 +600,7 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    die Bruecke, denn er aendert nichts an der Sequenz. */
 .tabs{display:flex;align-items:center;gap:2px;background:var(--bg);border:1px solid var(--line);
   border-radius:6px;padding:3px;flex:none}
-.tab{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:4px;
+.tab{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:4px;
   font-size:12.5px;color:var(--muted)}
 /* Die Gliederung der Reiter: BAUEN · BEOBACHTEN · VERWALTEN. Ein Strich, kein
    Wort — die Gruppen erklaeren sich an ihren Mitgliedern. */
@@ -819,6 +848,14 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .scan-tool:hover{border-color:var(--dim);color:var(--text)}
 .scan-tool.on{border-color:var(--accent);color:var(--text);background:#F59E0B18}
 .scan-short{display:none}
+/* Der Werkzeug-Zustand steht in EINER Zeile und kürzt sich: bei schmaler Bühne
+   brach „Werkzeug wählen oder rechts ein Feld ändern" auf drei Zeilen um und
+   wurde von der 42 px hohen Leiste abgeschnitten. Der volle Text steht im
+   Tooltip (`title`, gesetzt mit dem Text). */
+#scan-tool-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+/* Die Zoomangabe kürzt sich nicht — „50 %" auf zwei Zeilen ist keine Zahl mehr. */
+#scan-zoom{flex:none;white-space:nowrap}
 @container (max-width:900px){
   .scan-canvas-bar{gap:3px;padding-inline:6px}
   .scan-canvas-bar .btn,.scan-canvas-bar .scan-tool{padding-inline:7px;font-size:11.5px}
@@ -1072,6 +1109,20 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .button-pair{display:grid;gap:6px;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr))}
 .button-pair > .btn{width:100%;min-width:0;white-space:normal}
+/* Die Steuerknoepfe des Live-Runs: gleiche Spalten wie jedes Knopfpaar, aber
+   fest breit statt ueber die ganze Zeile gezogen — fuenf Knoepfe auf 1200 px
+   waeren je 240 px breit, und Starten/Schrittweise im Leerlauf noch breiter. */
+.button-pair.run-buttons{grid-template-columns:none;grid-auto-flow:column;
+  grid-auto-columns:minmax(0,172px)}
+/* **Die Steuerleiste klebt unten an der Ansicht.** Sie steht nach Block,
+   letztem Scan und Zählern — bei 960×540 zwei Bildschirmhöhen tief, und Pause
+   oder Stopp sind die Knöpfe, die man im Lauf nicht erst suchen darf. Passt
+   alles ins Fenster, steht sie, wo sie immer stand; `sticky` greift erst, wenn
+   die Ansicht scrollt. Der Grund verdeckt, was darunter durchläuft; der
+   negative Rand nimmt das Polster von `.run` mit, damit dort nichts
+   durchscheint. */
+.run-controls{position:sticky;bottom:-24px;z-index:2;background:var(--bg);
+  margin:0 -28px -24px;padding:12px 28px 24px;border-top:1px solid var(--line)}
 /* Der Umfang steht als eigene Zeile unter den Knoepfen: rechts angeklebt wurde
    er abgeschnitten („6 Slot… · 6 Ite…"), sobald die Knoepfe die Zeile fuellen. */
 .scan-scope{color:var(--dim)}
@@ -1179,7 +1230,12 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .share-card h3{font-size:12.5px;font-weight:600;margin-bottom:8px}
 .share-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px}
 .share-row .num{margin-left:auto}
+/* Zwei Marken in einer Zeile (Herkunft · Grösse) stehen rechts beisammen —
+   zwei automatische Ränder verteilten den freien Platz auf beide. */
+.share-row .num + .num{margin-left:0}
 .share-list{display:flex;flex-direction:column;gap:4px}
+/* Die Sequenzen gehören zum Haken „Sequenzordner“ darüber — eingerückt. */
+.share-seqs{padding-left:22px;margin-bottom:6px}
 
 /* --------------------------------------------------------------- Fernstart
    Gebaut aus dem, was da ist: Karten sind `share-card`, die Spalten `section`,
@@ -1191,6 +1247,25 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .rem-row.missing .rem-word{color:var(--accent)}
 .rem-add{margin-top:6px;padding-top:10px;border-top:1px solid var(--line)}
 .rem-word{font-family:var(--mono);font-size:11.5px;color:var(--text);white-space:nowrap;flex:none}
+/* Liste und Eingabezeile einer Karte auf einem Raster: die Spalten fluchten,
+   und der Knopf am Zeilenende hat in beiden dieselbe Breite (der Papierkorb
+   steht rechts darin, „freigeben"/„erlauben" fuellt sie). */
+.rem-grid{display:grid;align-items:center;gap:8px}
+.rem-words-grid{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) 108px}
+.rem-users-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 108px}
+.rem-grid > span:not(.rem-word-cell){min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rem-word-cell{display:flex;align-items:center;gap:8px;min-width:0}
+.rem-word-cell input{flex:1;min-width:0}
+.rem-action{justify-self:end}
+.rem-add .rem-action{justify-self:stretch}
+/* **Im kleinen Fenster steht die Neueingabe untereinander**: Wort, Sequenz,
+   „freigeben". In einer Zeile blieben dem Wort bei 960 px 55 px — ein längeres
+   Wort und der Sequenzname liessen sich nicht gleichzeitig lesen. Die
+   vorhandenen Freigaben bleiben Zeilen: dort wird gelesen, nicht getippt. */
+@media (max-width:1399px){
+  .rem-add.rem-words-grid{grid-template-columns:minmax(0,1fr)}
+  .rem-add.rem-words-grid > svg{display:none}
+}
 .rem-card-head{margin-bottom:4px}
 .rem-card-head h3{margin-bottom:0}
 .rem-wide{max-width:720px;margin-bottom:12px}
@@ -1279,10 +1354,11 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .cfg-new{color:var(--accent)}
 
 /* ------------------------------------------------------------------- Dialog */
-.veil{position:fixed;inset:0;background:#0C0F14CC;display:flex;align-items:center;
-  justify-content:center;z-index:20}
+.veil{margin:auto;border:0;border-radius:8px;background:transparent;color:inherit;
+  max-width:calc(100% - 24px);max-height:calc(100% - 24px)}
+.veil::backdrop{background:#0C0F14CC}
 .dialog{background:var(--panel);border:1px solid var(--line);border-radius:8px;
-  padding:20px;width:420px;display:flex;flex-direction:column;gap:14px}
+  padding:20px;width:420px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:14px}
 .dialog h2{font-size:14px}
 .dialog p{font-size:12.5px;color:var(--muted);line-height:1.6}
 .dialog .buttons{display:flex;gap:8px;justify-content:flex-end}
@@ -1376,7 +1452,8 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 /* NUR der Abstand. Vorher stand hier zusaetzlich `display:flex` — und weil die
    Regel weiter unten steht als `.grid2`/`.grid3`, gewann sie bei gleicher
    Spezifitaet: die beiden Stellen, die ausdruecklich `tools-action grid2` bzw.
-   `grid3 tools-action` schreiben, bekamen nie ihre gleichen Spalten. Sichtbar
+   `grid3 tools-action` (heute `button-pair`) schreiben, bekamen nie ihre
+   gleichen Spalten. Sichtbar
    war das als Knopfreihe in Textbreite — genau die Ungleichheit, die die
    Klasse verhindern sollte. Wer eine Reihe will, schreibt `row` dazu. */
 .tools-action{margin:13px 0}
@@ -1701,3 +1778,187 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
    und ein Pfad passen in 320 px nicht in eine Zeile. */
 .seq-footer .button-pair{grid-template-columns:repeat(3,minmax(0,1fr))}
 .seq-footer .button-pair > .btn{white-space:nowrap;padding-left:0;padding-right:0}
+
+/* Reiter „Markt“: Kacheln oben, darunter ein Balkendiagramm mit EINEM
+   gestapelten Balken je Item (drei Stufen). Eigene Farben, denn keine der vorhandenen meint „Gold“: Rosenrot ist der
+   Vergleich (ohne Ausruestung; nicht --err, es ist kein Fehler), Blau die Zahl des Rangs, Gold der Trank am Ende
+   des blauen Balkens. Die gewaehlte Zeile traegt den Akzent als Rahmen. */
+:root{--mkt-standard:#E05A6D; --mkt-gear:#3B82F6; --mkt-storage:#14B8A6; --mkt-tools:#A855F7; --mkt-potion:#CA8A04}
+.mkt-standard{background:var(--mkt-standard)}
+.mkt-gear{background:var(--mkt-gear)}
+.mkt-storage{background:var(--mkt-storage)}
+.mkt-tools{background:var(--mkt-tools)}
+.mkt-potion{background:var(--mkt-potion)}
+/* Kacheln und Diagramm liegen auf DERSELBEN rechten Kante (s. Bericht). */
+.mkt-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;
+  margin:12px 0;max-width:880px}
+#mkt-middle .share-card{max-width:880px}
+.mkt-tile{display:grid;gap:2px;padding:12px 14px;border:1px solid var(--line);
+  border-radius:8px;background:var(--sub);min-width:0}
+.mkt-tile-label{font-size:12px;color:var(--muted)}
+.mkt-tile-value{font-size:22px;font-weight:600;color:var(--text)}
+.mkt-tile-sub{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mkt-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 10px;font-size:12px;color:var(--muted)}
+.mkt-day{display:inline-flex;align-items:center}
+.mkt-legend-item{display:inline-flex;align-items:center;gap:5px;padding:1px 4px;margin:0 -4px;
+  border:0;border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.mkt-legend-item:hover{background:var(--sub)}
+/* Der Standard ist kein Schalter: kein Zeiger, kein Hover. */
+.mkt-legend-item.fixed{cursor:default}
+.mkt-legend-item.fixed:hover{background:transparent}
+/* Ausgeblendet: ausgegraut - Wort und Feldchen gedaempft (so gewuenscht, nicht
+   durchgestrichen). */
+.mkt-legend-item.off{opacity:.4}
+.mkt-swatch{width:10px;height:10px;border-radius:2px}
+.mkt-chart{--name:minmax(90px,190px);--price:62px;display:grid;gap:2px}
+.mkt-chart.range{--price:104px}
+.mkt-row{display:grid;grid-template-columns:var(--name) 1fr var(--price) 88px;gap:10px;align-items:center;
+  width:100%;padding:5px 6px;border:1px solid transparent;border-radius:6px;
+  background:transparent;text-align:left;cursor:pointer}
+.mkt-row:hover{background:var(--sub)}
+.mkt-row.on{border-color:var(--accent)}
+.mkt-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  text-align:right;font-size:12px;color:var(--muted)}
+.mkt-row.on .mkt-name{color:var(--text)}
+/* Gitterlinien hinter den Balken: eine je Achsenstrich (`--ticks` setzt das Skript). */
+.mkt-bars{display:grid;gap:3px;padding:2px 0;
+  background-image:linear-gradient(to right,var(--line) 1px,transparent 1px);
+  background-size:calc(100% / var(--ticks)) 100%}
+.mkt-bar{display:flex;height:14px}
+.mkt-fill{height:100%}
+.mkt-bar .mkt-fill:last-child{border-radius:0 2px 2px 0}
+.mkt-axis{display:grid;grid-template-columns:var(--name) 1fr var(--price) 88px;gap:10px;padding:0 6px;
+  height:22px;margin-top:2px;border-top:1px solid var(--line)}
+.mkt-ticks{position:relative}
+.mkt-tick{position:absolute;top:4px;transform:translateX(-50%);font-size:11px;color:var(--dim)}
+.mkt-done{margin-top:8px;padding:10px 12px}
+/* Preisbasis und die Marke „Gebot gegen Monatsschnitt“ je Zeile. Unter dem
+   Schnitt ist fuer einen Verkaeufer der schlechtere Moment, also warm; ohne
+   Schnitt (nicht gemessen) bleibt die Spalte leer, die Zeile blass. */
+.mkt-basis{display:flex;align-items:center;gap:8px;margin:4px 0 8px;max-width:420px}
+.mkt-basis .segment{flex:1}
+.mkt-badge{display:flex;justify-content:flex-end;gap:8px;font-size:11px;color:var(--dim);
+  white-space:nowrap}
+.mkt-badge .low{color:var(--mkt-standard)}
+.mkt-badge .high{color:var(--ok)}
+/* 24-h-Test: gruen geht, gelb knapp, rot nicht - mit Zeichen, nicht nur Farbe. */
+.mkt-day{min-width:1ch;font-weight:600}
+.mkt-day.ok{color:var(--ok)}
+.mkt-day.tight{color:var(--mkt-potion)}
+.mkt-day.no{color:var(--err)}
+.mkt-row.no-value .mkt-name{opacity:.55}
+/* Stueckpreis zur gewaehlten Basis: neben dem Gold/h die Zahl, die man aus dem Spiel kennt. */
+.mkt-price{font-size:11px;color:var(--muted);text-align:right;white-space:nowrap}
+.mkt-log{white-space:pre-wrap;word-break:break-word;font-size:11px;color:var(--muted);
+  background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;
+  margin:6px 0 0;max-height:240px;overflow:auto}
+
+/* ------------------------------------------------------------ Kleines Fenster */
+/* **Ein Viertel eines 16:9-Bildschirms muss gehen** — 960×540 bei 1920×1080,
+   1280×720 bei 2560×1440. Dort standen die Seitenspalten fest bei 290 und
+   370 px, und für Board oder Scan-Bild blieben bei 960 px gut 300 px: ausgerechnet
+   der Arbeitsbereich wurde als erster gequetscht. Unter 1400 px Fensterbreite
+   gilt deshalb die kompakte Fassung:
+   - die Seitenspalten werden schmaler (240 / 300 px),
+   - Speichern und Starten zeigen nur ihr Symbol (der Tooltip sagt den Rest),
+   - Blöcke im Board zeigen nur ihre Kopfzeile, Phasen Name und
+     Zusammenfassung: man sieht, wie die Sequenz AUSSIEHT. Was wegfällt, steht
+     rechts, sobald man den Block oder die Phase anklickt (`.compact-only`).
+   Gemessen wird am Fenster, nicht am Board — sonst änderte „Punkte
+   ausblenden" nebenbei die Gestalt jeder Karte. */
+.compact-only,.phase-summary,.card-point{display:none}
+/* Dieselbe Kante wie das Quadrat in der STELLE-Zeile des Leibs; der Rand
+   dunkler, weil es auf der farbigen Kopfzeile sitzt, nicht auf Grau. */
+.card-point{width:12px;height:12px;border-radius:3px;border:1px solid #0009;flex:none}
+@media (max-width:1399px){
+  .page{width:240px}
+  .page.right{width:300px}
+  #btn-save .btn-text,#btn-run .btn-text{display:none}
+  .seq-chip select{width:130px}
+  /* **Halb so breit wie eine volle Phase.** Ohne Leib trägt eine Karte nur
+     noch Farbe, Titel und Nummer, und dafür reichen 128 px — so stehen bei
+     960 px drei Phasen nebeneinander statt anderthalb. */
+  .phases{gap:10px;padding:14px 14px 40px}
+  .phase{width:128px;gap:6px}
+  .phase-header{padding:7px 8px}
+  /* Der Name bekommt die ganze Zeile, Blockzahl und Zusammenfassung die
+     zweite: nebeneinander blieben vom Namen sonst drei Buchstaben. */
+  .phase-header .row{flex-wrap:wrap;row-gap:2px}
+  .phase-header .phase-name{flex:1 1 100%;min-width:0}
+  .phase .card-body{display:none}
+  .card-header{padding:6px 8px;gap:5px}
+  /* Die Farbe des Punkts kommt aus dem weggefallenen Leib in den Kopf — man
+     unterscheidet Karten an der Farbe des Knopfs, nicht am Namen. Die
+     Typ-Marke weicht dem Titel; den Typ sagt die Kopffarbe (Legende rechts im
+     Überblick) und der Tooltip. Ohne Titel bleibt sie, sonst stünde nichts da. */
+  .card-point{display:block}
+  .card-header.titled .card-type{display:none}
+  /* Live-Run: die Phasenleiste bleibt bei 960 px in EINER Zeile (fünf Phasen,
+     die laufende dreifach, sind sieben Spalten zu je 110 px), und die Zähler
+     stehen schmal daneben statt als zweiter Block darunter — beides kostete
+     Höhe, und die fehlt hier, nicht die Breite. Gilt auch unter 1000 px:
+     dort stapelte die alte Regel den Block über die Zähler. */
+  .run{padding:16px 18px;gap:12px}
+  .run-controls{bottom:-16px;margin:0 -18px -16px;padding:10px 18px 16px}
+  .phase-strip{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}
+  .phase-tile{padding:9px 11px}
+  .run-middle{grid-template-columns:minmax(0,1fr) 150px}
+  .tile > div{padding:8px 10px}
+  .tile b{font-size:16px}
+  /* Werkzeuge: in 240 px brach jede Beschreibung auf vier Zeilen, und von
+     sechs Werkzeugen passten dreieinhalb ins Fenster. Es bleiben Symbol und
+     Name; die Beschreibung steht im Tooltip der Karte. */
+  .tools-nav{padding:8px;gap:8px;grid-template-columns:30px 1fr 12px}
+  .tools-nav-icon{width:30px;height:30px}
+  .tools-nav-short{display:none}
+  .phase-header .phase-tool,.phase-header .phase-all{display:none}
+  .phase-summary{display:inline}
+  .compact-only{display:flex}
+  /* Bei 240 px blieben vom Punktnamen drei Buchstaben; die Koordinaten
+     stehen im Inspektor des Blocks, der den Punkt benutzt. */
+  .point .xy{display:none}
+}
+/* **Dieselbe Gestalt auf Wunsch auch im grossen Fenster** (Knopf „Kompakt" in
+   der Phasenleiste, `setBoardCompact()`): nur das Board und das Phasen-Menü,
+   nicht die Seitenspalten — die werden im grossen Fenster nicht eng. Unter
+   1400 px gilt sie ohnehin, dort steht der Knopf deshalb nicht. */
+#editor-body.board-compact .phases{gap:10px;padding:14px 14px 40px}
+#editor-body.board-compact .phase{width:128px;gap:6px}
+#editor-body.board-compact .phase-header{padding:7px 8px}
+#editor-body.board-compact .phase-header .row{flex-wrap:wrap;row-gap:2px}
+#editor-body.board-compact .phase-header .phase-name{flex:1 1 100%;min-width:0}
+#editor-body.board-compact .phase .card-body{display:none}
+#editor-body.board-compact .card-header{padding:6px 8px;gap:5px}
+#editor-body.board-compact .card-point{display:block}
+#editor-body.board-compact .card-header.titled .card-type{display:none}
+#editor-body.board-compact .phase-header .phase-tool,
+#editor-body.board-compact .phase-header .phase-all{display:none}
+#editor-body.board-compact .phase-summary{display:inline}
+#editor-body.board-compact .compact-only{display:flex}
+@media (max-width:1399px){.density-toggle{display:none}}
+/* **Unter 1100 px rückt der Kopf zusammen, damit er in EINER Zeile bleibt.**
+   Bei 960 px brach er um, und die zweite Zeile kostete 35 px von gut 500. */
+@media (max-width:1099px){
+  .header{gap:6px;padding:6px 10px}
+  .header .actions{gap:4px}
+  /* Zehn Reiter seit „Markt“: mit 5 px Rand lief der Kopf bei 960 px in eine
+     zweite Zeile, und das „?“ stand allein darunter. */
+  .tab{padding:4px 3px;font-size:11.5px}
+  .mkt-chart{--name:minmax(70px,130px)}
+  .mkt-legend{gap:2px 9px;font-size:11px}
+  .mkt-legend-item{gap:4px}
+  .tab-gap{margin:0 1px}
+  .seq-chip{padding-left:0}
+  .seq-chip-label{display:none}
+  .seq-chip select{width:104px;padding-left:8px}
+}
+
+/* **Die Einstellungen stapeln, sobald ihre Spalte schmal wird.** Text links,
+   Bedienelement rechts braucht rund 600 px; darunter bekam die rechte Spalte
+   ihre 264 px trotzdem, und die Erklärung stand ein Wort pro Zeile (gemessen
+   bei 960 px Fensterbreite). Untereinander liest sich beides. Gefragt wird die
+   Spalte selbst, nicht das Fenster — sie ist es, die schmal wird. */
+.cfg-middle{container-type:inline-size}
+@container (max-width:600px){
+  .cfg-row{grid-template-columns:minmax(0,1fr);gap:8px}
+}

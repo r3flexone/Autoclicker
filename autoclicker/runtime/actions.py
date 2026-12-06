@@ -209,6 +209,17 @@ def _input_allowed(state: AutoClickerState, label: str) -> bool:
     return False
 
 
+def _input_free(state: AutoClickerState) -> bool:
+    """Darf JETZT gedrückt werden — ohne zu warten? (Kein Stopp, kein Skip, keine Pause.)
+
+    Die nicht-wartende Hälfte von `_input_allowed`, für die Pause in
+    `send_click`. Der Fokus fehlt bewusst: zwischen Hinsetzen und Drücken
+    wechselt kein Fenster von selbst, und die Abfrage kostete jedes Mal.
+    """
+    return not (state.stop_event.is_set() or state.skip_step_event.is_set()
+                or state.pause_event.is_set())
+
+
 def input_refused(state: AutoClickerState) -> bool:
     """Hat `safe_click`/`safe_key` die Eingabe VERWEIGERT (Stopp, Block-Skip)?
 
@@ -239,11 +250,20 @@ def safe_click(state: AutoClickerState, x: int, y: int, label: str = "") -> bool
         if state.stop_event.is_set():
             return False
         _humanize_delay(state)
-        if not _input_allowed(state, label):
-            return False
-        jx, jy = _humanize_jitter(x, y, state)
-        successful = send_click(
-            jx, jy, state.config.click_move_delay, state.config.click_post_delay)
+        while True:
+            if not _input_allowed(state, label):
+                return False
+            jx, jy = _humanize_jitter(x, y, state)
+            # **Auch die Pause NACH dem Hinsetzen fragt** (`_input_free`): dort
+            # stand ein blinder Schlaf, und ein Stopp darin kam erst nach dem
+            # Klick an. Positional, weil Testersatz `lambda x, y, *a` heisst.
+            successful = send_click(jx, jy, state.config.click_move_delay,
+                                    state.config.click_post_delay, lambda: _input_free(state))
+            # Abgewiesen, weil gestoppt oder pausiert wurde? Dann entscheidet
+            # oben `_input_allowed` — wartet die Pause ab oder lehnt ab. Sonst
+            # (das System nahm den Klick nicht) bleibt es beim False.
+            if successful or _input_free(state):
+                break
     if not successful:
         return False
     log_event(state, "click", detail=label, x=jx, y=jy)

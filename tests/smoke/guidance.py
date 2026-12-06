@@ -85,8 +85,24 @@ def run():
         expect(not f.page.is_visible("#btn-block-delete"),
                "im Ueberblick steht ein gesperrter Loeschen-Knopf")
 
-        # ------------------------------------------------ Meldung gehoert dem Reiter
+        # In der Hilfe gehört die Tastatur der Tafel, auch bei ausgewähltem Block.
         f.click(".card")
+        blocks = f.count(".card")
+        f.click("#btn-help")
+        expect(f.page.eval_on_selector("#shortcuts", "e => e.contains(document.activeElement)"),
+               "beim Öffnen der Hilfe bleibt der Fokus im Editor")
+        f.page.keyboard.press("Delete")
+        f.settle()
+        expect(f.count(".card") == blocks, "Entf in der Hilfe löscht einen Block")
+        f.page.keyboard.press("Tab")
+        expect(not f.page.evaluate("!!document.activeElement.closest('.app')"),
+               "Tab springt aus der Hilfe ins Studio")
+        f.page.keyboard.press("Escape")
+        f.settle()
+        expect(f.page.is_hidden("#shortcuts") and f.page.evaluate("document.activeElement.id") == "btn-help",
+               "Escape schliesst die Hilfe nicht mit Fokus auf dem Hilfeknopf")
+
+        # ------------------------------------------------ Meldung gehoert dem Reiter
         f.page.keyboard.press("Delete")
         f.settle()
         own = f.status()
@@ -103,6 +119,11 @@ def run():
         f.tab("run")
         f.tab("sequences")
         expect(not f.status().strip(), "beim zweiten Reiterwechsel kam die Meldung wieder")
+
+        f.tab("scans")
+        empty = f.text("#scan-empty")
+        expect("Noch kein Scan" in empty and "null" not in empty,
+               f"die leere Scan-Fläche zeigt einen Platzhalter: {empty!r}")
 
         # --------------------------------------------------- Live-Run-Vorschau
         f.tab("run")

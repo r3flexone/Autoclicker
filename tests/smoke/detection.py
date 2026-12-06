@@ -55,6 +55,25 @@ def run():
         f.click('#scan-kind button[data-scan-kind="item"]')
         expect("Aufnahme" in f.text("#view-scans"),
                "die Aufnahme-Karte kam nicht zum Item-Assistenten zurueck")
+
+        # **Die Bildleiste bleibt bei schmaler Bühne einzeilig.** Der Hinweis
+        # „Werkzeug wählen oder rechts ein Feld ändern" brach bei 960 px auf
+        # drei Zeilen um und wurde von der 42 px hohen Leiste abgeschnitten;
+        # die Zoomangabe stand als „50 / %" auf zwei.
+        f.click('#scan-kind button[data-scan-kind="boss"]')
+        f.page.set_viewport_size({"width": 960, "height": 510})
+        f.settle()
+        lines = f.page.evaluate("""() => ['#scan-tool-state', '#scan-zoom'].map(s => {
+          const e = document.querySelector(s);
+          const h = parseFloat(getComputedStyle(e).lineHeight) || 16;
+          return Math.round(e.getBoundingClientRect().height / h);
+        })""")
+        expect(all(n <= 1 for n in lines),
+               f"Hinweis oder Zoom brechen in der Bildleiste um (Zeilen): {lines}")
+        expect(f.page.eval_on_selector("#scan-tool-state", "e => !!e.title"),
+               "der gekürzte Hinweis trägt keinen Tooltip")
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.settle()
         error.extend(f.error)
     return error
 

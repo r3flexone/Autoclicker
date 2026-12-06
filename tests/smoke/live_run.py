@@ -86,6 +86,50 @@ def run():
     expect = make_expect(error)
 
     with Window(b) as f:
+        # **Ein fremder Lauf holt den Reiter nicht nach vorn.** Der gestellte
+        # Lauf begann vor fünf Minuten, also nicht auf einen Knopf dieses
+        # Fensters hin. Die Lampe geht an (der Puls der Seite hat ihn gesehen),
+        # die Ansicht bleibt, und die Statuszeile sagt, was läuft.
+        # Frisch geschrieben, weil ein Stand über 5 s als verwaist gilt — und
+        # der aus `setup()` ist so alt, wie der Browser zum Starten brauchte.
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(True)), encoding="utf-8")
+        lamp = "document.querySelector('#tab-run-lamp').classList.contains('on')"
+        f.page.wait_for_function(lamp, timeout=5000)
+        f.settle()
+        expect(f.page.is_hidden("#view-run"), "ein fremder Lauf hat den Reiter umgeschaltet")
+        expect("zu sehen im Reiter Live-Run" in f.status(),
+               f"die Statuszeile sagt nicht, was läuft: {f.status()!r}")
+        # Speichern meint die offene, Stoppen die laufende Sequenz — ist es
+        # eine andere, trägt Stoppen ihren Namen.
+        other = _status(True)
+        other["sequence"] = "Raid"
+        Path(RUN_STATUS_FILE).write_text(json.dumps(other), encoding="utf-8")
+        f.page.wait_for_function(
+            "document.querySelector('#btn-run').textContent.includes('Raid')", timeout=5000)
+        expect("„Farm“ speichern" == f.page.get_attribute("#btn-save", "title"),
+               "Speichern nennt die offene Sequenz nicht")
+        # Reiter für alle Sequenzen machen die Auswahl blass, die übrigen nicht.
+        f.tab("settings")
+        expect(f.count(".seq-chip.global") == 1, "in den Einstellungen ist die Auswahl nicht blass")
+        expect(f.text("#cfg-right").count("Einstellungen speichern") == 1,
+               "der Speichern-Knopf der Einstellungen sagt seinen Zweck nicht")
+        f.tab("editor")
+        expect(f.count(".seq-chip.global") == 0, "im Editor ist die Auswahl blass")
+
+        # **Der eigene Start holt ihn nach vorn.** Lauf vorbei, „Starten“
+        # gedrückt, und der Lauf, der danach beginnt, ist der eigene.
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(False)), encoding="utf-8")
+        f.page.wait_for_function("!" + lamp, timeout=5000)
+        f.click("#btn-run")
+        own = _status(True)
+        own["start"] = time.time()
+        Path(RUN_STATUS_FILE).write_text(json.dumps(own), encoding="utf-8")
+        f.page.wait_for_function("!document.querySelector('#view-run').hidden", timeout=5000)
+        f.settle()
+        expect(f.page.get_attribute("#btn-run", "title") == "Lauf von „Farm“ stoppen",
+               "Stoppen nennt den laufenden Durchgang nicht")
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(True)), encoding="utf-8")
+
         f.tab("run")
         f.page.wait_for_selector(".last-scan", timeout=5000)
         text = f.text("#view-run")
@@ -118,6 +162,48 @@ def run():
         expect("20× · 1 geklickt · Ore · P2" in text,
                f"die Zeile unter dem Namen stimmt nicht: {text!r}")
         f.image("live_run")
+
+        # **Im kleinen Fenster bleiben Pause und Stopp erreichbar.** Die
+        # Steuerleiste stand unter Block, Scan und Zählern — bei 960×540 zwei
+        # Bildschirmhöhen tief. Sie klebt jetzt unten an der Ansicht.
+        f.page.set_viewport_size({"width": 960, "height": 510})
+        f.settle()
+        reach = f.page.evaluate("""() => {
+          const run = document.querySelector('#view-run');
+          const stop = document.querySelector('.run-controls .btn.danger');
+          if (!run || !stop) return {missing: true};
+          const r = stop.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {overflow: run.scrollHeight > run.clientHeight + 20,
+                  inside: r.bottom <= window.innerHeight && r.top >= 0,
+                  free: !!hit && stop.contains(hit)};
+        }""")
+        expect(reach.get("overflow"),
+               f"die Ansicht scrollt bei 960×510 gar nicht — Test misst nichts: {reach}")
+        expect(reach.get("inside") and reach.get("free"),
+               f"Stoppen ist bei 960×510 nicht zu sehen oder verdeckt: {reach}")
+        # **Wartet der Lauf am Haltepunkt, steht die Tafel oben.** Sie kam nach
+        # Block, Scan und Zählern und lag bei 960×540 ausser Sicht — der Lauf
+        # stand, und man sah nicht, dass er auf einen wartet.
+        gate = _status(True)
+        gate["manual"] = {"active": True, "breakpoint": True, "phase": "A", "block": 3,
+                          "blocks": 8, "title": "Item-Scan",
+                          "action": "Item-Scan 'Inventar' (all)"}
+        Path(RUN_STATUS_FILE).write_text(json.dumps(gate), encoding="utf-8")
+        f.page.wait_for_selector(".manual-panel", timeout=5000)
+        f.settle()
+        seen = f.page.evaluate("""() => {
+          const p = document.querySelector('.manual-panel').getBoundingClientRect();
+          const bar = document.querySelector('.run-controls').getBoundingClientRect();
+          return {top: Math.round(p.top), bottom: Math.round(p.bottom),
+                  bar: Math.round(bar.top)};
+        }""")
+        expect(seen["bottom"] <= seen["bar"],
+               f"die Haltepunkt-Tafel liegt bei 960×510 unter der Steuerleiste: {seen}")
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(True)), encoding="utf-8")
+        f.page.wait_for_selector(".manual-panel", state="detached", timeout=5000)
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.settle()
 
         # Nach dem Ende bleibt sie in der Zusammenfassung stehen.
         Path(RUN_STATUS_FILE).write_text(json.dumps(_status(False)), encoding="utf-8")

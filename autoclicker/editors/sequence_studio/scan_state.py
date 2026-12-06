@@ -103,13 +103,13 @@ class ScanStateMixin:
         """
         if self._scan_loaded:
             return
-        self._scan_loaded = True
         # Früh geladen (Punkte-Liste) und inzwischen von aussen geändert? Dann
         # frisch lesen — zu verlieren gibt es nichts, der Reiter war nie offen.
         if (self._scan_configs_loaded and not self._scan_dirty
                 and self._disk_state() != self._disk):
             self._scan_configs_loaded = False
         self._scan_configs_load()
+        self._scan_loaded = True
         # Der zuletzt bearbeitete Scan ist offen — dieselbe Regel wie bei den
         # Sequenzen (`last_edited()` in `sequence_studio.py`) und aus
         # demselben Grund: ein echtes „zuletzt geöffnet" müsste jemand
@@ -142,9 +142,9 @@ class ScanStateMixin:
         if self._scan_configs_loaded or (self._scan_loaded and self.scans):
             return
         self._scan_configs_loaded = True
+        self._disk = self._disk_state()
         self.scans = self._scans_load()
         self._detection_load()
-        self._disk = self._disk_state()
 
     def _scan_unload(self) -> None:
         """Beim nächsten Zugriff neu von Platte lesen — Konfigurationen UND Bild."""
@@ -192,46 +192,26 @@ class ScanStateMixin:
             "und Bereiche dazu erfasst werden.", "warn")
 
     def _disk_state(self) -> dict:
-        """Pfad -> Änderungszeit für alles, was der Reiter von Platte liest.
-
-        Der Ordner der Scans kommt als Ganzes mit: eine gelöschte oder neu
-        dazugekommene Datei ändert seinen eigenen Zeitstempel, und genau das
-        soll auffallen.
-        """
-        stamp = {}
+        """Pfad und Dateistand aller Scans, einschliesslich der Boss-Bibliothek."""
         scan_folder = self.filepath.parent / "item_scans"
-        paths = [scan_folder]
-        paths += sorted(scan_folder.glob("*.json")) if scan_folder.is_dir() else []
-        # Boss- und Icon-Scans gehören dazu, seit der Reiter sie bearbeitet:
-        # der Konsolen-Editor bleibt als zweiter Weg bestehen, und ein per LLM
-        # entdeckter Boss landet im Lauf in der Bibliothek. Ohne diese Pfade
-        # meldete „auf Platte hat sich etwas geändert" ausgerechnet das nicht,
-        # woran man gerade arbeitet.
-        paths += self._detection_paths()
-        for p in paths:
-            try:
-                stamp[str(p)] = p.stat().st_mtime
-            except OSError:
-                stamp[str(p)] = 0.0
-        return stamp
+        paths = [*scan_folder.glob("*.json"), *self._detection_paths()]
+        return {str(path): self._disk_stamp(path) for path in paths}
 
-    def _disk_track(self, *paths) -> None:
-        """Der eigene Schreibvorgang zählt nicht als Fremdänderung.
+    @staticmethod
+    def _disk_stamp(path):
+        try:
+            stamp = path.stat()
+        except OSError:
+            return None
+        return stamp.st_mtime_ns, stamp.st_size, stamp.st_ino
 
-        Ein eigenes Schreiben (Scan-Datei, gemerktes Bild, Löschen) dreht die
-        Änderungszeit des Ordners weiter — sonst meldete der Reiter direkt nach
-        der eigenen Aktion eine Fremdänderung.
-
-        Ohne Argumente der ganze Stand (nach dem Speichern), mit Argumenten nur die
-        genannten Pfade — sonst verschluckt es eine fremde Änderung anderswo.
-        """
-        stamp = self._disk_state()
-        if not paths:
-            self._disk = stamp
-            return
-        for path in paths:
-            if str(path) in stamp:
-                self._disk[str(path)] = stamp[str(path)]
+    def _disk_track(self, path) -> None:
+        """Merkt nur die Datei, die das Studio gerade geschrieben oder gelöscht hat."""
+        stamp = self._disk_stamp(path)
+        if stamp is None:
+            self._disk.pop(str(path), None)
+        else:
+            self._disk[str(path)] = stamp
 
     def _disk_changed_externally(self) -> bool:
         """Hat jemand anders die Dateien angefasst, seit wir sie gelesen haben?
@@ -241,7 +221,7 @@ class ScanStateMixin:
         ebenso. Eigene Speicherungen zählen nicht mit — `scan_save()` zieht den
         Stand nach.
         """
-        return bool(self._scan_loaded) and self._disk_state() != self._disk
+        return self._scan_configs_loaded and self._disk_state() != self._disk
 
     def scan_reload(self, data: Optional[dict] = None) -> dict:
         """Liest Slots, Items und Scans neu von Platte.
@@ -275,6 +255,7 @@ class ScanStateMixin:
             self.open_scan = remaining
             self.scan_kind, self.scan_name = KIND_SCAN, remaining
             self._photo_load(remaining)
+        self._scan_working_set(self.open_scan)
         return self._scan_report(
             f"Neu geladen: {len(self.slots)} Slot(s), {len(self.items)} Item(s), "
             f"{len(self.scans)} Scan(s).")

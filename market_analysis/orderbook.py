@@ -2,13 +2,13 @@
 
 try:
     from .config import (
-        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, OUTLIER_PRICE_FACTOR,
-        net_player_price,
+        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, DAY_TEST_OK, DAY_TEST_TIGHT,
+        OUTLIER_PRICE_FACTOR, net_player_price,
     )
 except ImportError:
     from config import (  # type: ignore
-        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, OUTLIER_PRICE_FACTOR,
-        net_player_price,
+        COMPREHENSIVE_AVG_FIELDS, COMPREHENSIVE_VOLUME_FIELD, DAY_TEST_OK, DAY_TEST_TIGHT,
+        OUTLIER_PRICE_FACTOR, net_player_price,
     )
 
 
@@ -156,8 +156,15 @@ NO_PATIENCE = {"price": None, "revenue": None, "gold_h": None, "markup": None,
 
 
 def patience_analysis(depth: dict | None, top_bid: float, units_per_hour: float,
-                      cost_per_unit: float) -> dict:
-    """Berechnet Preis, Ertrag und Wartezeit eines eigenen Angebots."""
+                      cost_per_unit: float, side_per_unit: float = 0.0) -> dict:
+    """Berechnet Preis, Ertrag und Wartezeit eines eigenen Angebots.
+
+    `side_per_unit` ist der Nebenertrag je Stueck (der rohe Rest beim Auto-Cook),
+    derselbe, der in `Gold/h realistisch` steckt. Ohne ihn stand cooked_piranha
+    mit Geduld bei 21.000 Gold/h und sofort bei 90.000 - das eigene Angebot sah
+    schlechter aus als der Sofortverkauf, obwohl es mehr je Stueck bringt, und mit
+    `RANKING_BASIS = "patience"` rutschte jede Auto-Cook-Kette nach hinten.
+    """
     if not depth or units_per_hour <= 0:
         return dict(NO_PATIENCE)
 
@@ -184,12 +191,64 @@ def patience_analysis(depth: dict | None, top_bid: float, units_per_hour: float,
     return {
         "price": price,
         "revenue": revenue,
-        "gold_h": units_per_hour * (revenue - cost_per_unit),
+        "gold_h": units_per_hour * (revenue + side_per_unit - cost_per_unit),
         "markup": revenue / net_bid - 1.0 if net_bid > 0 else None,
         "waiting_h": waiting,
         "per_piece": units_per_hour < 1.0,
         "offers_in_book": sum(amount for _, amount in offers),
     }
+
+
+def day_verdict(gold_day: float | None, gold_now: float | None) -> str | None:
+    """Laesst sich das Item 24 h lang farmen? "ok", "knapp" oder "nein".
+
+    Gemessen am Anteil, der vom Stundenwert uebrig bleibt, wenn man eine ganze
+    Tagesproduktion durchs Buch verkauft (`DAY_TEST_OK`, `DAY_TEST_TIGHT`). Ohne
+    Messung oder bei einem Verlust schon in der ersten Stunde gibt es kein Urteil.
+    """
+    if gold_day is None or gold_now is None or gold_now <= 0:
+        return None
+    share = gold_day / gold_now
+    return "ok" if share >= DAY_TEST_OK else "knapp" if share >= DAY_TEST_TIGHT else "nein"
+
+
+def day_share(depth: dict | None, units_per_day: float) -> float | None:
+    """Wie viel einer Tagesproduktion vom Tageshandel des Items ausmacht (1,0 = alles)."""
+    volume = (depth or {}).get(COMPREHENSIVE_VOLUME_FIELD) or 0
+    return units_per_day / volume if volume > 0 and units_per_day > 0 else None
+
+
+# Tag, Woche, Monat - in dieser Reihenfolge, wie sie das Studio anbietet.
+AVERAGE_KEYS = ("Avg1D", "Avg7D", "Avg30D")
+
+
+def gold_at_averages(depth: dict | None, units_per_hour: float, cost_per_hour: float,
+                     side_per_hour: float | dict = 0.0) -> dict:
+    """Was eine Stunde brächte, wenn man zum 1-, 7- und 30-Tage-Schnitt verkaufte.
+
+    ``{"Avg1D": (Preis, Gold/h), ...}``; ohne Schnitt (kein Handel) ``(None, None)``.
+    Dieselbe Rechnung wie fürs Gebot - gleiche Menge, gleiche Kosten, gleiche
+    Steuer auf ein Angebot von einer Stunde (mindestens ein Stück), derselbe
+    Nebenertrag, solange er eine Zahl ist -, nur der Preis ist ein anderer. Ein **Was-wäre-wenn**: zum
+    Schnitt wird nicht sofort verkauft, und wie tief das Buch dort ist, sagt er
+    nicht. Er beantwortet die Frage "ist das Gebot gerade ungewöhnlich niedrig".
+
+    `side_per_hour` darf ein ``{Schnitt: Nebenertrag}`` sein: dann zählen die
+    Drops der Werkzeuge zu IHREM Schnitt (die Planke zum Planken-Schnitt), nicht
+    zum heutigen Gebot (gewünscht am 03.12.2026; `_side_at_averages`).
+    """
+    out = {}
+    lot = max(units_per_hour, 1.0)
+    for key in AVERAGE_KEYS:
+        price = float((depth or {}).get(COMPREHENSIVE_AVG_FIELDS[key]) or 0)
+        side = (side_per_hour.get(key, 0.0) if isinstance(side_per_hour, dict)
+                else side_per_hour)
+        if price > 0 and units_per_hour > 0:
+            out[key] = (price, units_per_hour * net_player_price(price, lot)
+                        + side - cost_per_hour)
+        else:
+            out[key] = (None, None)
+    return out
 
 
 def price_position(reference: float, depth: dict | None) -> tuple[float | None, str]:

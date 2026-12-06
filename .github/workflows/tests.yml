@@ -59,6 +59,10 @@ jobs:
         if: matrix.images == 'mit'
         run: python -m pip install pillow numpy opencv-python-headless
 
+      - name: Abhängigkeiten der Marktanalyse
+        if: matrix.images == 'mit'
+        run: python -m pip install -r market_analysis/requirements.txt
+
       # Teilinstallationen sind ebenfalls unterstützt: Pillow ohne OpenCV.
       - name: Nur Pillow
         if: matrix.images == 'pillow'

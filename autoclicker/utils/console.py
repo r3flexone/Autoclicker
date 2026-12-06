@@ -278,6 +278,75 @@ def set_console_title(text: str) -> None:
 
 
 # =============================================================================
+# KONSOLENFENSTER AUSBLENDEN
+# =============================================================================
+# Ist das Studio die Startoberfläche, ist die Konsole nur Log und Rückfallweg —
+# ein zweites Fenster, das niemand ansieht. Ausgeblendet wird sie nur, solange
+# sie niemand braucht: wer liest (`utils/io.py`), wer mit Fehler endet und wer
+# ein abgestürztes Studio zurücklässt, holt sie zurück (`show_console()`).
+#
+# **Das geht nur im klassischen conhost.** Unter Windows 11 übernimmt sonst
+# das Windows Terminal, und dort wirkt `ShowWindow` auf das Konsolenfenster
+# nicht — gemessen am 09.11.2026: das Terminal blieb sichtbar. Die Verknüpfung
+# aus `start.bat` startet deshalb über `conhost.exe`.
+
+_SW_HIDE, _SW_SHOW = 0, 5
+_hidden_window = 0          # das von hide_console() versteckte Fenster, 0 = keins
+
+
+def _console_window() -> int:
+    """Das Konsolenfenster dieses Prozesses, 0 ohne Konsole (IDE, Linux)."""
+    try:
+        return int(ctypes.windll.kernel32.GetConsoleWindow() or 0)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return 0
+
+
+def hide_console() -> bool:
+    """Blendet das eigene Konsolenfenster aus; True, wenn es wirklich weg ist.
+
+    Ein Fenster, das danach noch sichtbar ist (Windows Terminal), gilt als
+    nicht versteckt — dann gibt es auch nichts zurückzuholen.
+    """
+    global _hidden_window
+    handle = _console_window()
+    if not handle:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        user32.ShowWindow(handle, _SW_HIDE)
+        if user32.IsWindowVisible(handle):
+            return False
+    except (AttributeError, OSError):
+        return False
+    _hidden_window = handle
+    return True
+
+
+def show_console() -> None:
+    """Holt ein von `hide_console()` verstecktes Fenster zurück — sonst nichts.
+
+    Billig genug für jeden Leseaufruf: ohne verstecktes Fenster ist es ein
+    Vergleich mit 0.
+    """
+    global _hidden_window
+    if not _hidden_window:
+        return
+    handle, _hidden_window = _hidden_window, 0
+    try:
+        user32 = ctypes.windll.user32
+        user32.ShowWindow(handle, _SW_SHOW)
+        user32.SetForegroundWindow(handle)
+    except (AttributeError, OSError):
+        pass
+
+
+def console_hidden() -> bool:
+    """Ist die Konsole gerade von `hide_console()` versteckt?"""
+    return bool(_hidden_window)
+
+
+# =============================================================================
 # KONSOLEN-ERKENNUNG (beim Import einmalig ausgeführt)
 # =============================================================================
 

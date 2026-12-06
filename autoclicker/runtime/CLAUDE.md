@@ -43,6 +43,13 @@ beendet sie. `_run_end_phase` prüfte nur `quit_event`: nach CTRL+ALT+S stand
 `safe_click`, aber Erkennungs-Blöcke liefen — ein Boss-Scan samt LLM-Aufruf,
 eine Minute nachdem gestoppt war.
 
+**Auch die Pause zwischen Hinsetzen und Drücken fragt** (`_input_free()`, an
+`send_click` als `allowed`). Sie ist kurz (`click_move_delay`, Standard 10 ms),
+aber einstellbar, und ein Stopp darin liess den Klick noch durch. Lehnt das
+Backend dort ab, weil gestoppt oder pausiert wurde, geht `safe_click` zurück zu
+`_input_allowed()`: die Pause wird abgewartet und der Klick danach genau einmal
+gesendet, ein Stopp verweigert ihn.
+
 **Ein Fehler in einem Handler beendet nicht den Hauptprozess.** Hotkeys und
 Briefkasten-Befehle laufen über `run_safely()` in `main.py`. Gefangen war nur
 `PlatformError`; jede andere Ausnahme lief aus der Hauptschleife, die Hotkeys
@@ -213,7 +220,9 @@ Vier Regeln:
   endlosen Zyklen ist F der einzige Weg zum Ende. Stopp, Notbremse, Fehler,
   Programmende nein, und das **Zeitlimit** auch nicht: `session_max_hours` ist
   eine Obergrenze der Sitzung, eine Folgesequenz danach hebelte sie aus. Entfällt
-  sie, sagt die Konsole es.
+  sie, sagt die Konsole es. Der harte Stopp hat Vorrang vor dem sanften Ende.
+  `stop_requested` erfasst Stopp-Befehle auch während der Bereinigung, in der
+  der Worker `stop_event` bereits zum Beenden der Hintergrundarbeit setzt.
 - **Was dazwischenkommt, gewinnt.** Läuft beim Abholen schon etwas oder steht ein
   Countdown, fällt die Folge weg; in der Pause bricht CTRL+ALT+S ab wie jeden
   Countdown.
@@ -347,6 +356,14 @@ Durchgangs nicht mehr in den Editor zurück.
 ## Sequenz-Modell
 Eine `Sequence` hat 3 Phasen: `init_steps` (einmalig), `loop_phases` (mehrere `LoopPhase`s je mit eigenem `repeat`-Counter, optional `scheduled_start` für Uhrzeit-Trigger), `end_steps` (einmalig nach allen Zyklen). Jeder `SequenceStep` ist polymorph: kann Klick, Key-Press, Wait-Pixel-Trigger, Item-Scan, Boss-Scan, Boss-Watcher (kontinuierliche Überwachung), Wait-only oder Screenshot sein — gesteuert über die gesetzten Felder. `else_config` definiert Fallback bei Trigger-Miss.
 
+**Eine Startzeit wird überall gleich geprüft** (`clock_time()` in
+`utils/parsing.py`: Konsole, Studio, Laden, Timer, `_next_schedule`). Die
+Laufzeit prüfte nur „zwei Zahlen“, und „25:99“ aus einer von Hand geänderten
+Datei liess den Worker „auf den Zeitplan“ warten — ohne Zielzeit, ohne Meldung,
+für immer. Beim Laden steht die Warnung mit Phase und Wert (die Datei bleibt,
+wie sie ist); wird keine Phase je fällig, endet `_wait_for_schedule` mit
+derselben Angabe.
+
 **Ein Zyklus ohne Schritt ist kein Zyklus.** Eine Sequenz, deren Phasen ALLE
 auf eine Uhrzeit warten („täglich um 07:00"), drehte vorher in `_run_main_loop`
 ohne einen einzigen Schritt — gemessen 133 Umläufe in einer halben Sekunde,
@@ -356,7 +373,8 @@ so eine an). `_run_loop_phases` sagt jetzt, wie viele Phasen liefen; bei null
 zählt der Zyklus nicht, und `_wait_for_schedule` schläft in Sekundenschritten
 bis zum nächsten Termin (mit `waiting_for` für die Live-Ansicht, Stopp/Pause/
 sanftes Ende greifen weiter) — oder beendet den Lauf mit Ansage, wenn es gar
-keinen Zeitplan gibt.
+keinen Zeitplan gibt. Eine Phase ohne Blöcke liefert keinen Termin und wird
+vom Timer auch zur eingetragenen Uhrzeit nicht vorgemerkt.
 
 **`else` ist ein *stattdessen*, kein *zusätzlich*.** Greift die else-Aktion, entfällt die
 eigene Aktion des Schritts — so steht es in der Editor-Hilfe (`else skip` = „nur DIESEN

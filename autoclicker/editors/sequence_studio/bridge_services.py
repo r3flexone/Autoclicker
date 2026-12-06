@@ -356,7 +356,32 @@ class BridgeServicesMixin:
             state_value["block_color"] = hex_color(BLOCK_COLORS[type_value])
             state_value["block_ink"] = ink_color(BLOCK_COLORS[type_value])
             state_value["block_badge"] = BLOCK_LABELS[type_value]
+        state_value["own"] = self._own_run(state_value.get("start"))
         return state_value
+
+    # Wann dieses Fenster zuletzt einen Start abgeschickt hat (time.time()).
+    _start_sent: Optional[float] = None
+
+    def _own_run(self, start) -> bool:
+        """Hat DIESES Fenster den Lauf gestartet?
+
+        Danach richtet sich, ob die Seite in den Live-Run springt. Nach
+        „Starten“ im Studio ist der Wechsel die passende Rückmeldung; ein Lauf
+        aus einem Zeitplan, dem Fernstart oder per Hotkey riss einen dagegen
+        mitten aus der Eingabe. Eigen heisst: der Lauf begann, nachdem der
+        Befehl abging, und solange der Briefkasten ihn noch ausführt
+        (`MAX_AGE`) — ein älterer Befehl wird drüben verworfen, ein späterer
+        Lauf kann also nicht von ihm stammen.
+        """
+        from ...mailbox import MAX_AGE
+        if self._start_sent is None:
+            return False
+        try:
+            begun = float(start)
+        except (TypeError, ValueError):
+            return False
+        # Eine Sekunde Spiel für die Uhr: beide Seiten lesen time.time().
+        return self._start_sent - 1.0 <= begun <= self._start_sent + MAX_AGE
 
     # Vorlagenbilder des letzten Scans: Pfad → (mtime, data:-URL). Der Laufstatus
     # wird zweimal pro Sekunde gelesen; ohne das hiesse jede Abfrage, alle
@@ -492,7 +517,30 @@ class BridgeServicesMixin:
         command = (data or {}).get("command") or ""
         if command not in self.RUN_COMMANDS:
             return self._report(f"Unbekannter Lauf-Befehl '{command}'.", "err")
+        arguments, refusal = self._run_arguments(command, data or {})
+        if refusal is not None:
+            return refusal
 
+        if not send_command(command, **arguments):
+            return self._report("Befehl konnte nicht abgelegt werden.", "err")
+        if command in ("start", "start_manual"):
+            # Ein Zeitplan zählt nicht: er startet Stunden später, und dann
+            # gilt dasselbe wie für jeden Start, den man nicht gerade gedrückt hat.
+            self._start_sent = time.time()
+        text = {"start": f"'{self.board.name}' gestartet.",
+                "start_manual": f"'{self.board.name}' im Schrittmodus gestartet.",
+                "stop": "Stopp geschickt.",
+                "pause": "Pause umgeschaltet.",
+                "skip": "Aktuelle Wartezeit wird übersprungen.",
+                "skip_step": "Aktueller Block wird vollständig übersprungen.",
+                "finish": "Zyklus wird sauber abgeschlossen.",
+                "manual": "Manueller Modus umgeschaltet.",
+                "manual_action": "Entscheidung geschickt.",
+                "schedule": f"Start für '{self.board.name}' geplant."}[command]
+        return self._report(text)
+
+    def _run_arguments(self, command: str, data: dict) -> tuple[dict, Optional[dict]]:
+        """Was ein Lauf-Befehl mitbekommt — oder die Antwort, warum er nicht geht."""
         arguments: dict = {}
         if command in ("start", "start_manual", "schedule"):
             if self._dirty:
@@ -506,38 +554,26 @@ class BridgeServicesMixin:
                 # Massstab ist deshalb `_dirty`: solange es gesetzt ist, wurde
                 # nicht geschrieben, und die Antwort traegt Fehler oder Frage.
                 if self._dirty:
-                    return state_value
+                    return arguments, state_value
             if not self.filepath.exists():
-                return self._report("Erst speichern — die Datei gibt es noch nicht.", "warn")
+                return arguments, self._report(
+                    "Erst speichern — die Datei gibt es noch nicht.", "warn")
             arguments = {"file": str(self.filepath), "sequence": self.board.name}
         if command == "schedule":
-            time_value = str((data or {}).get("time") or "").strip()
+            time_value = str(data.get("time") or "").strip()
             if not time_value:
-                return self._report("Bitte eine Startzeit eingeben.", "warn")
+                return arguments, self._report("Bitte eine Startzeit eingeben.", "warn")
             arguments["time"] = time_value
         if command == "manual_action":
-            action = str((data or {}).get("action") or "")
+            action = str(data.get("action") or "")
             # Gegen die EINE Liste, nicht gegen eine getippte Kopie: hier
             # standen vier der fuenf Entscheidungen, und „ab hier schrittweise"
             # (`step`) kam als „Unbekannte manuelle Aktion" zurueck — die Tafel
             # im Live-Run hatte eine Kachel, die nichts tat.
             if action not in GATE_COMMANDS:
-                return self._report("Unbekannte manuelle Aktion.", "err")
+                return arguments, self._report("Unbekannte manuelle Aktion.", "err")
             arguments["action"] = action
-
-        if not send_command(command, **arguments):
-            return self._report("Befehl konnte nicht abgelegt werden.", "err")
-        text = {"start": f"'{self.board.name}' gestartet.",
-                "start_manual": f"'{self.board.name}' im Schrittmodus gestartet.",
-                "stop": "Stopp geschickt.",
-                "pause": "Pause umgeschaltet.",
-                "skip": "Aktuelle Wartezeit wird übersprungen.",
-                "skip_step": "Aktueller Block wird vollständig übersprungen.",
-                "finish": "Zyklus wird sauber abgeschlossen.",
-                "manual": "Manueller Modus umgeschaltet.",
-                "manual_action": "Entscheidung geschickt.",
-                "schedule": f"Start für '{self.board.name}' geplant."}[command]
-        return self._report(text)
+        return arguments, None
 
     def point_show(self, data: Optional[dict] = None) -> dict:
         """Setzt die Maus im Hauptprozess auf die Stelle des gewählten Blocks.
@@ -617,6 +653,7 @@ class BridgeServicesMixin:
         from ...mailbox import send_command
         if not send_command("start_from", sequence=self.board.name, **position):
             return self._report("Start konnte nicht gesendet werden.", "err")
+        self._start_sent = time.time()
         lane, row, _step = self._single()
         return self._report(f"'{self.board.name}' gestartet ab {lane.name} · Block {row + 1} "
                             f"— alles davor wird übersprungen.")
@@ -967,6 +1004,37 @@ class BridgeServicesMixin:
         self._state_remember()
         return self._report("Neue Sequenz — noch nicht gespeichert.", "warn")
 
+    def save_and_continue(self, data: dict) -> dict:
+        """„Speichern & weiter": erst speichern, und NUR danach laden bzw. anlegen.
+
+        Die Seite rief `save` und gleich danach `load`/`new` mit `discard` — auch
+        wenn das Speichern abgewiesen war (Name belegt, Schreibfehler). Der
+        Entwurf war danach weder im Fenster noch auf Platte, und das Rückgängig
+        mit ihm weg. Gewechselt wird deshalb nur, wenn danach nichts mehr offen
+        ist; sonst bleibt alles stehen, und die Meldung des Speicherns erklärt,
+        warum.
+
+        Fragt das Speichern selbst zurück (Datei ausserhalb geändert), reist der
+        Wechsel in dieser Rückfrage mit: wer „Trotzdem speichern" sagt, will
+        danach immer noch dorthin, wohin er wollte.
+        """
+        data = data or {}
+        kind = data.get("then")
+        if kind not in ("load", "new"):
+            return self._report(f"Unbekanntes Ziel '{kind}'.", "err")
+        result = self.save({"force": bool(data.get("force"))})
+        # Die Rückfrage steckt schon in der Antwort — `snapshot()` hat sie aus
+        # `_ask` entnommen. Ergänzt wird sie dort.
+        if result.get("question"):
+            result["question"]["then"] = kind
+            result["question"]["target"] = data.get("target") or ""
+            return result
+        if self._dirty:
+            return result
+        if kind == "load":
+            return self.load({"name": data.get("target") or "", "discard": True})
+        return self.new({"discard": True})
+
     def sequence_set(self, data: dict) -> dict:
         """Name, Zyklen, Beschreibung oder Folgesequenz der Sequenz ändern."""
         field, value = (data or {}).get("field"), (data or {}).get("value")
@@ -1088,16 +1156,12 @@ class BridgeServicesMixin:
 
     def _save_done(self, new: Path, moved: bool) -> dict:
         """Nach dem Schreiben: Pfad, gemerkter Stand, „zuletzt benutzt“, Meldung."""
+        if moved:
+            # Den geladenen Stand mitnehmen, damit erkannte Fremdänderungen
+            # auch nach dem Verschieben des Sequenzordners sichtbar bleiben.
+            self._disk = {str(new.parent / Path(path).relative_to(self.filepath.parent)): stamp
+                          for path, stamp in self._disk.items()}
         self.filepath = new
-        if moved and (self._scan_loaded or self._scan_configs_loaded):
-            # Alles im Scans-Reiter leitet seine Pfade bei Gebrauch aus
-            # `self.filepath` ab — nach dem Verschieben stimmen sie von selbst.
-            # Veraltet ist nur der gemerkte Plattenstand (er haengt an den alten
-            # Pfaden und meldete sonst eine Fremdaenderung). Hier stand
-            # `_scan_init()` + `_scan_load()`: das warf Screenshot, Auswahl,
-            # Erkennung, Rueckgaengig und ungespeicherte Scan-Aenderungen weg,
-            # und die rechte Spalte sprang mitten in der Arbeit auf „Slots".
-            self._disk_track()
         self._saved = True
         self._dirty = False
         self._state_remember()
@@ -1153,15 +1217,21 @@ class BridgeServicesMixin:
         # zurückkopieren kann.
         target = backup_path(self.filepath).with_name(
             f"{self.filepath.stem}.ungespeichert.json")
+        return target if self._rescue_sequence(target) else None
+
+    def _rescue_sequence(self, target: Path) -> bool:
+        """Schreibt die Sequenz des Fensters samt Punkten nach `target`.
+
+        Geteilt mit `scan_rescue_write()`: dessen Sicherung braucht dieselbe
+        Sequenz, weil Scan-Aktionen Punkte anlegen, die nur dort stehen.
+        """
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             sequence = board_to_sequence(self.board)
             sequence.points = palette_to_points(self.points)
-            if save_sequence_file(sequence, target):
-                return target
+            return bool(save_sequence_file(sequence, target))
         except (IOError, OSError):
-            return None
-        return None
+            return False
 
 
 def _write_catalog(target: Path, catalog: dict) -> Optional[dict]:
