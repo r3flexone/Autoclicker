@@ -322,7 +322,7 @@ def _window_rect(window, root) -> tuple[int, int, int, int] | None:
     from Xlib import error as xerror
     try:
         geom = window.get_geometry()
-        pos = window.translate_coords(root, 0, 0)
+        pos = root.translate_coords(window, 0, 0)
         x = int(getattr(pos, "dst_x", getattr(pos, "x", 0)))
         y = int(getattr(pos, "dst_y", getattr(pos, "y", 0)))
         width, height = int(geom.width), int(geom.height)

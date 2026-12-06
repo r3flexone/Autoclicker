@@ -34,6 +34,16 @@ class LinuxBackendTests(unittest.TestCase):
                    if not callable(getattr(linux_x11, name, None))]
         self.assertEqual([], missing)
 
+    def test_linux_fensterkoordinaten_beziehen_sich_auf_den_bildschirm(self):
+        xlib = SimpleNamespace(error=SimpleNamespace(XError=OSError))
+        window = SimpleNamespace(get_geometry=lambda: SimpleNamespace(width=600, height=300))
+        root = SimpleNamespace(translate_coords=MagicMock(
+            return_value=SimpleNamespace(dst_x=-300, dst_y=200)))
+        with patch.dict(sys.modules, {"Xlib": xlib}):
+            result = linux_x11._window_rect(window, root)
+        root.translate_coords.assert_called_once_with(window, 0, 0)
+        self.assertEqual(result, (-300, 200, 300, 500))
+
     def test_selector_waehlt_linux_backend(self):
         with patch("autoclicker.platforms.sys.platform", "linux"):
             self.assertIs(load_backend(), linux_x11)
