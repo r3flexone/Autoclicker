@@ -352,15 +352,15 @@ es die Marker-Farben.
   aus `_SENSITIVE_CONFIG_KEYS`, beschriftet über `config_meta.py`.
 
   **Ein gescheitertes Speichern der Einstellungen ist ein gescheiterter Import.**
-  `_import_bundle_config` las die Antwort von `save_config()` nicht: gemeldet
-  wurde „…, Einstellungen“, im laufenden Prozess galt der neue Wert, in der
-  Datei der alte. Jetzt wirft es, und die Transaktion nimmt alles zurück —
-  auch die schon übernommene Config im Speicher.
+  `_import_bundle_config` schreibt die neuen Werte atomar und übernimmt sie
+  danach im laufenden Prozess. Bei einem Schreibfehler bleiben beide alten
+  Stände erhalten und die Transaktion nimmt die Sequenzimporte zurück.
 
-  **`_ImportTransaction` sichert weiterhin vor der ersten Änderung** und rollt
-  bei jedem Fehler zurück. Gesichert wird `config.json` und **jede** Datei unter
-  `sequences/` — nicht nur die JSONs, denn ein Ordner-Bündel ersetzt ganze
-  Sequenzordner samt Vorlagen und gemerkten Bildern.
+  **`_ImportTransaction` verschiebt nur betroffene Sequenzordner.** Der neue
+  Ordner wird vollständig neben dem Ziel vorbereitet, dann wird der bisherige
+  in den Arbeitsordner verschoben. Bei einem Fehler werden installierte Ordner
+  in umgekehrter Reihenfolge zurückgetauscht. Scheitert ein Rücktausch, meldet
+  der Import den Pfad zu den verbleibenden Sicherungen.
 
   **Ein Bündel ist eine fremde Datei, also wird jeder Pfad darin geprüft**
   (`_safe_bundle_path` + eine `resolve()`-Gegenprobe in

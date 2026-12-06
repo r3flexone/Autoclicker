@@ -4,7 +4,6 @@ Exportiert komplette Setups als ZIP-Archiv und importiert sie
 mit optionalem Koordinaten-Remapping für andere Bildschirme.
 """
 
-import copy
 import json
 import logging
 import os
@@ -635,51 +634,27 @@ def _check_bundle_sizes(zf: zipfile.ZipFile, names: list[str]) -> None:
 
 
 class _ImportTransaction:
-    """Sichert die Config und die importrelevanten Dateien und rollt bei Fehlern zurück.
+    """Tauscht nur die importierten Sequenzordner aus und behält ihre Vorgänger."""
 
-    Der State bleibt dabei ausser Betracht: ein Import schreibt Sequenzordner auf die
-    Platte und die Config; Punkte, Scans und Bestand im Speicher fasst er nicht an
-    (geladen wird danach von dort).
-    """
+    def __init__(self):
+        self.directory: Optional[Path] = None
+        self.moves: list[tuple[Path, Path, Path, os.stat_result]] = []
 
-    # Was ausserhalb der Sequenzordner liegt und ein Import anfassen kann.
-    # Hier standen einmal `points.json`, `slots/slots.json`, `items/items.json`
-    # und `boss_scans/global/bosses.json` — alle vier gibt es nicht mehr, sie
-    # sind in die Besitzeinheit gewandert.
-    _FIXED_FILES = ("config.json",)
-    _ROOTS = ("sequences",)
-
-    def __init__(self, state):
-        self.state = state
-        with state.lock:
-            self.config_snapshot = copy.deepcopy(state.config)
-        self.temp = tempfile.TemporaryDirectory(prefix="autoclicker_import_")
-        self.backup_root = Path(self.temp.name)
-        self.initial_dirs = {
-            path.resolve()
-            for raw in self._ROOTS
-            for path in ([Path(raw)] + list(Path(raw).rglob("*")) if Path(raw).exists() else [])
-            if path.is_dir()
-        }
-        self.backed_up_files: set[Path] = set()
-        for source in self._managed_files():
-            relative = source.resolve().relative_to(Path.cwd().resolve())
-            self.backed_up_files.add(relative)
-            target = self.backup_root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-
-    @classmethod
-    def _managed_files(cls) -> set[Path]:
-        files = {Path(raw) for raw in cls._FIXED_FILES if Path(raw).is_file()}
-        # Ein Ordner-Bundle ersetzt ganze Sequenzordner, einschliesslich ihrer
-        # Vorlagen und gemerkten Bilder. Fuer ein echtes Rollback werden deshalb
-        # saemtliche Dateien darunter gesichert, nicht nur die JSON-Struktur —
-        # ein `rglob("*.json")` liesse die PNGs zurueck.
-        sequences = Path("sequences")
-        if sequences.exists():
-            files.update(path for path in sequences.rglob("*") if path.is_file())
-        return files
+    def install(self, source: Path, target: Path, merge: bool) -> None:
+        if self.directory is None:
+            # Derselbe Datenträger wie das Ziel ermöglicht das Umbenennen ganzer Ordner.
+            self.directory = Path(tempfile.mkdtemp(prefix=".import-", dir=target.parent))
+        operation = self.directory / str(len(self.moves))
+        staged = operation / "neu" / target.name
+        previous = operation / "vorher"
+        shutil.copytree(source, staged)
+        identity = staged.stat()
+        if target.exists():
+            if merge:
+                raise FileExistsError(f"Sequenzordner inzwischen belegt: {target}")
+            target.rename(previous)
+        self.moves.append((target, staged, previous, identity))
+        staged.rename(target)
 
     def __enter__(self):
         return self
@@ -687,35 +662,32 @@ class _ImportTransaction:
     def __exit__(self, exc_type, exc, traceback):
         if exc_type is not None:
             self.rollback()
-        self.temp.cleanup()
+        if self.directory is not None:
+            try:
+                shutil.rmtree(self.directory)
+            except OSError as error:
+                logger.warning("Import-Ordner %s konnte nicht aufgeräumt werden: %s",
+                               self.directory, error)
         return False
 
     def rollback(self) -> None:
-        from .config import apply_config
-
-        with self.state.lock:
-            apply_config(self.state.config, self.config_snapshot)
-
-        for target in self._managed_files():
-            target.unlink()
-        for relative in self.backed_up_files:
-            backup = self.backup_root / relative
-            target = Path(relative)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(backup, target)
-
-        # Nur vom fehlgeschlagenen Import neu angelegte, jetzt leere Ordner entfernen.
-        current_dirs = [
-            path
-            for raw in self._ROOTS
-            for path in ([Path(raw)] + list(Path(raw).rglob("*")) if Path(raw).exists() else [])
-            if path.is_dir() and path.resolve() not in self.initial_dirs
-        ]
-        for path in sorted(current_dirs, key=lambda p: len(p.parts), reverse=True):
+        failures = []
+        for target, staged, previous, identity in reversed(self.moves):
             try:
-                path.rmdir()
-            except OSError:
-                pass
+                if not staged.exists() and target.exists():
+                    if not os.path.samestat(identity, target.stat()):
+                        raise FileExistsError(f"Sequenzordner inzwischen belegt: {target}")
+                    target.rename(staged)
+                if previous.exists():
+                    if target.exists():
+                        raise FileExistsError(f"Sequenzordner inzwischen belegt: {target}")
+                    previous.rename(target)
+            except OSError as error:
+                failures.append(f"{target.name}: {error}")
+        if failures:
+            details = "; ".join(failures)
+            raise OSError(f"Import konnte nicht vollständig zurückgenommen werden ({details}). "
+                          f"Sicherungen liegen in {self.directory}.")
 
 
 def _safe_bundle_path(name: str) -> Optional[PurePosixPath]:
@@ -789,17 +761,17 @@ def _remap_item_scan_data(data: dict, transform: dict, with_slots: bool = True) 
 def _import_sequence_bundle(state: 'AutoClickerState', zf: zipfile.ZipFile,
                             names: list[str], transform: dict,
                             import_sequences: bool, import_config: bool,
-                            merge: bool) -> tuple[bool, str]:
+                            merge: bool, transaction: _ImportTransaction) -> tuple[bool, str]:
     """Importiert das nach Sequenzordnern geordnete Bundle."""
     imported_ones = []
-    with tempfile.TemporaryDirectory(prefix="autoclicker_import_") as temp:
-        temp_root = Path(temp)
-        if import_sequences:
+    if import_sequences:
+        with tempfile.TemporaryDirectory(prefix="autoclicker_import_") as temp:
+            temp_root = Path(temp)
             _unpack_bundle(zf, names, temp_root)
             for source in sorted(p for p in temp_root.iterdir() if p.is_dir()):
-                imported_ones.append(_import_sequence_folder(source, transform, merge))
-        if import_config and "config.json" in names:
-            _import_bundle_config(state, zf)
+                imported_ones.append(_import_sequence_folder(source, transform, merge, transaction))
+    if import_config and "config.json" in names:
+        _import_bundle_config(state, zf)
 
     parts = [f"{len(imported_ones)} Sequenz(en) mit zugehörigen Scans und Vorlagen"]
     if import_config and "config.json" in names:
@@ -935,7 +907,8 @@ def import_kept_settings() -> list[str]:
     return labels
 
 
-def _import_sequence_folder(source: Path, transform: dict, merge: bool) -> str:
+def _import_sequence_folder(source: Path, transform: dict, merge: bool,
+                            transaction: _ImportTransaction) -> str:
     """Einen entpackten Sequenzordner umrechnen und an seinen Platz bringen.
 
     Wohin, sagt `_sequence_target()`: mit `merge` bekommt ein vergebener Name
@@ -958,12 +931,10 @@ def _import_sequence_folder(source: Path, transform: dict, merge: bool) -> str:
     if shown != name:
         data["name"] = shown
         atomic_write(main_file, compact_json(data))
-    if not merge and target.exists():
-        shutil.rmtree(target)
-    shutil.copytree(source, target)
-    seq = load_sequence_file(target / "sequence.json")
+    seq = load_sequence_file(main_file)
     if seq is None:
         raise ValueError(f"{target.name}: importierte Sequenz ist nicht lesbar")
+    transaction.install(source, target, merge)
     return seq.name
 
 
@@ -980,17 +951,14 @@ def _import_bundle_config(state: 'AutoClickerState', zf: zipfile.ZipFile) -> Non
     # ungeprueft im laufenden Config-Objekt, und unbekannte
     # Schluessel gleich mit. Hineingeschrieben statt getauscht,
     # weil `state.config` das Modul-CONFIG ist (s. apply_config).
-    merged = AppConfig.from_dict({**state.config.to_dict(), **allowed})
+    with state.lock:
+        merged = AppConfig.from_dict({**state.config.to_dict(), **allowed})
+    # Atomar auf Platte schreiben, dann die laufende Config aktualisieren.
+    # Bei einem Schreibfehler bleibt die alte Config bestehen.
+    if not save_config(merged):
+        raise OSError("Einstellungen konnten nicht gespeichert werden.")
     with state.lock:
         apply_config(state.config, merged)
-    # **Ein gescheitertes Speichern ist ein gescheiterter Import.** Die Antwort
-    # wurde nicht gelesen: gemeldet wurde „…, Einstellungen", im laufenden
-    # Programm galten die neuen Werte, in der Datei die alten — bis zum nächsten
-    # Start. Die Ausnahme löst `_ImportTransaction` aus, und die nimmt alles
-    # zurück, auch die schon übernommene Config im Speicher.
-    if not save_config(state.config):
-        raise OSError("Einstellungen konnten nicht gespeichert werden — "
-                      "der Import ist vollständig zurückgenommen.")
 
 
 def import_bundle(state: 'AutoClickerState', filepath: str,
@@ -1036,9 +1004,9 @@ def import_bundle(state: 'AutoClickerState', filepath: str,
                     "Bundle aus einer aelteren Fassung (vor den Sequenzordnern) — "
                     "es laesst sich nicht mehr einlesen. Die Sequenz im Studio neu "
                     "bauen; das ist inzwischen billiger als der Umweg.")
-            with _ImportTransaction(state):
+            with _ImportTransaction() as transaction:
                 return _import_sequence_bundle(
-                    state, zf, names, transform, import_sequences, import_config, merge)
+                    state, zf, names, transform, import_sequences, import_config, merge, transaction)
 
     except Exception as e:
         logger.error(f"Import fehlgeschlagen: {e}")

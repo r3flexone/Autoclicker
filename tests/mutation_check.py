@@ -91,7 +91,8 @@ CASES = {
         "test_bleibt_es_sichtbar_gilt_es_nicht_als_versteckt"),
     "import-rollback": (
         "autoclicker.import_export", "_ImportTransaction.rollback",
-        "from .config import apply_config", "return\n    from .config import apply_config",
+        "    for target, staged, previous, identity in reversed(self.moves):",
+        "    for target, staged, previous, identity in ():",
         "test_import_export_security.ImportExportSecurityTest.test_failed_import_rolls_back_files"),
     "loader-scans": (
         "autoclicker.editors.sequence_editor.loader", "run_sequence_loader",
@@ -179,7 +180,7 @@ CASES = {
         "test_linux_stopp_in_der_bewegungspause_verhindert_den_klick"),
     "import-config-save-failure": (
         "autoclicker.import_export", "_import_bundle_config",
-        "    if not save_config(state.config):", "    if False:",
+        "    if not save_config(merged):", "    if False:",
         "test_import_export_security.ImportExportSecurityTest."
         "test_gescheitertes_speichern_der_einstellungen_ist_ein_gescheiterter_import"),
     "calibration-counts-written": (

@@ -171,6 +171,42 @@ class ImportExportSecurityTest(unittest.TestCase):
         flat.update({k: v for k, v in disk.items() if not isinstance(v, dict)})
         self.assertEqual(0.01, flat["click_move_delay"])
 
+    def test_rollt_nur_importierte_ordner_zurueck_wenn_config_gesperrt_ist(self):
+        original = _write_sequence("farm")
+        template = original / "alt.png"
+        template.write_bytes(b"altes Bild")
+        unrelated = _write_sequence("anderer") / "sequence.json"
+        config = Path("config.json")
+        config.write_text("{}", encoding="utf-8")
+        manifest = dict(_manifest_data(), layout="sequence-folders")
+        with zipfile.ZipFile("bundle.zip", "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("sequences/a/sequence.json", json.dumps(_sequence_data("farm")))
+            zf.writestr("sequences/a/neu.png", b"neues Bild")
+            zf.writestr("config.json", '{"click_move_delay": 0.22}')
+        real_unlink = Path.unlink
+
+        def refuse_config_delete(path, *args, **kwargs):
+            if path.resolve() == config.resolve():
+                raise PermissionError("Config ist geöffnet")
+            return real_unlink(path, *args, **kwargs)
+
+        def refuse_config_save(_):
+            self.assertEqual((original / "neu.png").read_bytes(), b"neues Bild")
+            unrelated.write_text(json.dumps(_sequence_data("Parallel geändert")), encoding="utf-8")
+            return False
+
+        with patch.object(Path, "unlink", new=refuse_config_delete), \
+                patch("autoclicker.config.save_config", side_effect=refuse_config_save):
+            ok, message = import_bundle(AutoClickerState(), "bundle.zip", merge=False)
+
+        self.assertFalse(ok)
+        self.assertIn("Einstellungen", message)
+        self.assertEqual(config.read_text(encoding="utf-8"), "{}")
+        self.assertEqual(template.read_bytes(), b"altes Bild")
+        self.assertFalse((original / "neu.png").exists())
+        self.assertEqual(json.loads(unrelated.read_text(encoding="utf-8"))["name"], "Parallel geändert")
+
     def test_windows_archivpfade_werden_vor_dem_schreiben_abgelehnt(self):
         from autoclicker.import_export import _safe_bundle_path
         for name in ("sequences/farm/..\\..\\fremd.txt",
