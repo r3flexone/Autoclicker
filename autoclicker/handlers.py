@@ -608,12 +608,9 @@ def handle_toggle(state: AutoClickerState, from_studio: bool | None = False) -> 
                 print(f"\n{col('[TOGGLE]', 'yellow')} Countdown abgebrochen.")
                 return
 
-        # Prüfe ob bereits läuft → stoppen
-        with state.lock:
-            if state.is_running:
-                state.stop_event.set()
-                print(f"\n{col('[TOGGLE]', 'yellow')} Stoppe Sequenz...")
-                return
+        if _request_stop(state):
+            print(f"\n{col('[TOGGLE]', 'yellow')} Stoppe Sequenz...")
+            return
 
         # Was das Studio während des letzten Laufs gespeichert hat, muss vor
         # diesem Start im Speicher stehen.
@@ -644,6 +641,7 @@ def handle_toggle(state: AutoClickerState, from_studio: bool | None = False) -> 
             if from_studio is not None:
                 state.run_from_studio = bool(from_studio)
             state.gate_waiting = False
+            state.stop_requested.clear()
             state.stop_event.clear()
             state.pause_event.clear()
             state.skip_event.clear()
@@ -734,6 +732,17 @@ def command_start_manual(state: AutoClickerState, arguments: dict) -> None:
             state.step_via_studio = False
 
 
+def _request_stop(state: AutoClickerState) -> bool:
+    """Stoppt einen Lauf, einen Countdown oder eine vorgemerkte Folgesequenz."""
+    with state.lock:
+        if not (state.is_running or state.countdown_active or state.next_start):
+            return False
+        state.next_start = None
+        state.stop_requested.set()
+        state.stop_event.set()
+        return True
+
+
 def command_stop(state: AutoClickerState, arguments: dict) -> None:
     """Stoppt einen laufenden Durchgang — Befehl aus dem Sequenz-Studio.
 
@@ -741,11 +750,7 @@ def command_stop(state: AutoClickerState, arguments: dict) -> None:
     wenn gerade nichts läuft. Ein Stopp-Knopf, der etwas anfängt, wäre die
     schlimmste Sorte Überraschung.
     """
-    with state.lock:
-        running = state.is_running or state.countdown_active
-        if running:
-            state.stop_event.set()
-    if running:
+    if _request_stop(state):
         print(f"\n{col('[STUDIO]', 'cyan')} Stoppe Sequenz...")
     else:
         print(f"\n{info('Es läuft nichts — nichts zu stoppen.')}")
@@ -1035,11 +1040,7 @@ def remote_stop(state: AutoClickerState, arguments: dict) -> tuple:
     settings, refusal = _remote_permission(arguments)
     if settings is None:
         return False, refusal, ""
-    with state.lock:
-        running = state.is_running or state.countdown_active
-        if running:
-            state.stop_event.set()
-    if not running:
+    if not _request_stop(state):
         return False, "💤 hier lief nichts", ""
     print(f"\n{col('[DISCORD]', 'magenta')} {arguments.get('sender') or '?'} stoppt die Sequenz.")
     return True, "⏹️ gestoppt", ""

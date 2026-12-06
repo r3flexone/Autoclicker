@@ -220,7 +220,9 @@ Vier Regeln:
   endlosen Zyklen ist F der einzige Weg zum Ende. Stopp, Notbremse, Fehler,
   Programmende nein, und das **Zeitlimit** auch nicht: `session_max_hours` ist
   eine Obergrenze der Sitzung, eine Folgesequenz danach hebelte sie aus. Entfällt
-  sie, sagt die Konsole es.
+  sie, sagt die Konsole es. Der harte Stopp hat Vorrang vor dem sanften Ende.
+  `stop_requested` erfasst Stopp-Befehle auch während der Bereinigung, in der
+  der Worker `stop_event` bereits zum Beenden der Hintergrundarbeit setzt.
 - **Was dazwischenkommt, gewinnt.** Läuft beim Abholen schon etwas oder steht ein
   Countdown, fällt die Folge weg; in der Pause bricht CTRL+ALT+S ab wie jeden
   Countdown.
@@ -371,7 +373,8 @@ so eine an). `_run_loop_phases` sagt jetzt, wie viele Phasen liefen; bei null
 zählt der Zyklus nicht, und `_wait_for_schedule` schläft in Sekundenschritten
 bis zum nächsten Termin (mit `waiting_for` für die Live-Ansicht, Stopp/Pause/
 sanftes Ende greifen weiter) — oder beendet den Lauf mit Ansage, wenn es gar
-keinen Zeitplan gibt.
+keinen Zeitplan gibt. Eine Phase ohne Blöcke liefert keinen Termin und wird
+vom Timer auch zur eingetragenen Uhrzeit nicht vorgemerkt.
 
 **`else` ist ein *stattdessen*, kein *zusätzlich*.** Greift die else-Aktion, entfällt die
 eigene Aktion des Schritts — so steht es in der Editor-Hilfe (`else skip` = „nur DIESEN

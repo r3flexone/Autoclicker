@@ -957,6 +957,9 @@ class AutoClickerState:
 
     # Thread-sichere Events
     stop_event: threading.Event = field(default_factory=threading.Event)
+    # Ein Stopp-Befehl zählt auch während der Bereinigung, wenn stop_event
+    # bereits gesetzt ist, um Hintergrundarbeit dieses Laufs zu beenden.
+    stop_requested: threading.Event = field(default_factory=threading.Event)
     quit_event: threading.Event = field(default_factory=threading.Event)
     pause_event: threading.Event = field(default_factory=threading.Event)
     skip_event: threading.Event = field(default_factory=threading.Event)

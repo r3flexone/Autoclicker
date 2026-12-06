@@ -19,6 +19,7 @@ import os as _os
 import shutil as _sh
 import tempfile as _tmp
 import time as _time
+from unittest.mock import patch
 
 from autoclicker.models import (
     AutoClickerState as _ST,
@@ -95,7 +96,9 @@ try:
         return _quiet(lambda: _W._follow_up(st, _a))
 
     check("alle Zyklen durch → B ist dran", _ended() == ("B", 45.0, "A"))
-    check("CTRL+ALT+F → B ist dran", _ended(set=("finish_event", "stop_event")) is not None)
+    check("CTRL+ALT+F → B ist dran", _ended(set=("finish_event",)) is not None)
+    check("harter Stopp nach CTRL+ALT+F → keine Folge",
+          _ended(set=("finish_event", "stop_event")) is None)
     check("Stopp von Hand → nichts", _ended(set=("stop_event",)) is None)
     check("Zeitlimit → nichts (es ist eine Obergrenze der Sitzung)", _ended(limit=True) is None)
     check("Notbremse → nichts", _ended(brake=True) is None)
@@ -114,6 +117,17 @@ try:
     check("der Worker legt die Folgesequenz ab", _st.next_start == ("B", 45.0, "A"))
     check("und hinterlässt stop_event gesetzt — die Falle für den Countdown",
           _st.stop_event.is_set())
+
+    _stopped = _ST(active_sequence=_a, is_running=True)
+    with patch.object(_run_status, "start_heartbeat",
+                      return_value=lambda: _hnd.command_stop(_stopped, {})):
+        _quiet(lambda: _W.sequence_worker(_stopped))
+    check("Stopp während der Bereinigung verhindert ebenfalls die Folge",
+          _stopped.next_start is None)
+
+    _pending = _ST(next_start=("B", 45.0, "A"))
+    _quiet(lambda: _hnd.command_stop(_pending, {}))
+    check("Stopp nimmt eine noch nicht abgeholte Folge zurück", _pending.next_start is None)
 
     # =====================================================================
     section("Folgesequenz: der Main-Thread lädt B und stellt den Countdown")
