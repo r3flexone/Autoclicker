@@ -55,7 +55,8 @@ TICK = 0.5
 # Wie oft der Zustand für das Studio geschrieben wird, wenn sich nichts ändert —
 # der Stempel sagt dem Reiter, dass der Thread lebt.
 STATUS_INTERVAL = 5.0
-# Ein `!stop`/`!status`, das älter ist, wird nicht mehr beantwortet.
+# Ein Befehl, der älter ist, wird nicht mehr beantwortet. So alt wird er nur,
+# wenn der Bot ihn nach einer Pause nachliest.
 MAX_AGE = 60.0
 # So viel muss bis zum Start noch bleiben, sonst ist es „zu spät“.
 MIN_REMAINING = 1.0
@@ -251,6 +252,7 @@ class RemoteBot:
         now = self._clock()
         if not self.settings.ready():
             self._disconnect()
+            self._connection = None
             self.track = None
             # Was der Hauptprozess inzwischen beantwortet hat, ginge an einen
             # Kanal, den es nicht mehr gibt — und später nachgereicht wäre es
@@ -311,6 +313,7 @@ class RemoteBot:
         # („Token wird nicht angenommen“) gilt nicht mehr.
         if (self.settings.token, self.settings.channel_id) != self._connection:
             self._disconnect()
+            self._connection = None
             self.track = None
             self.retry_at = 0.0
             self.error = ""
@@ -321,26 +324,28 @@ class RemoteBot:
         client = self._client_factory(self.settings.token)
         me = client.me()
         channel = client.channel(self.settings.channel_id)
-        recent = client.messages(self.settings.channel_id, limit=50)
         self.me_id = str(me.get("id") or "")
         self.me_name = str(me.get("username") or "")
         self.channel_name = str(channel.get("name") or "")
-        # **Was schon im Kanal steht, ist gelesen.** Nur die Absender merken —
-        # damit das Studio sie zum Freigeben anbieten kann —, nichts ausführen.
+        connection = (self.settings.token, self.settings.channel_id)
+        if connection != self._connection:
+            self._prime_channel(client)
+        self.client = client
+        self._connection = connection
+        self.next_poll = 0.0
+
+    def _prime_channel(self, client) -> None:
+        """Beim ersten Verbinden nur Absender merken, keine alten Aufträge ausführen."""
+        recent = client.messages(self.settings.channel_id, limit=50)
         ids = [str(m.get("id")) for m in recent if str(m.get("id") or "").isdigit()]
         self.after = max(ids, key=int) if ids else None
         for message in reversed(recent):
             self._remember((message.get("author") or {}), message.get("id"))
-        self.client = client
-        self._connection = (self.settings.token, self.settings.channel_id)
-        self.next_poll = 0.0
 
     def _disconnect(self) -> None:
-        # Ein angenommener Start bleibt verfolgt: eine kurze Netzstörung
-        # ändert nichts daran, dass der Lauf läuft und seine Zeile fertig
-        # werden soll. Weg ist er erst, wenn sich die Verbindung selbst ändert.
+        # Bei einem Netzfehler bleiben der Lesestand und der verfolgte Lauf
+        # erhalten. So fragt der Bot auch die Nachrichten aus der Pause ab.
         self.client = None
-        self._connection = None
 
     # ------------------------------------------------------------ Lesen
 
@@ -382,6 +387,12 @@ class RemoteBot:
         self.orders.put(Order(command, arguments, message_id=str(message_id), sender=name))
 
     def _on_start(self, message: dict, author: dict, raw_word: str) -> None:
+        if self._age(message) > MAX_AGE:
+            # Nach einem Netzausfall liest der Bot die Pause nach, damit ein
+            # frischer `!stop` nicht verloren geht. Auf einen Start von vor
+            # Stunden antwortet er nicht: eine Nacht ohne Netz stellte sonst
+            # für jeden verpassten Start eine Zeile in den gemeinsamen Kanal.
+            return
         name = _author_name(author)
         word = clean_word(raw_word)
         if not word:

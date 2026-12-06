@@ -469,12 +469,18 @@ Die Entscheidungen, und warum:
   nicht in der `sequence.json`. Die Datei ist `.gitignore`d; eine unlesbare
   wird gemeldet und **nicht** überschrieben (darin steht ein Token). Den Token
   bekommt die Seite des Studios nie zurück, nur `token_set`.
-- **Nie nachfeuern.** Beim Verbinden gilt die neueste Nachricht als gelesen;
-  ein `!start`, dessen Startzeit vorbei ist (weniger als `MIN_REMAINING`
-  übrig), startet nicht und sagt das; ein `!stop`/`!status` über eine Minute
-  alt wird nicht beantwortet. Wird der Fernstart ausgeschaltet, verfallen
-  Antworten, die der Hauptprozess noch geschickt hat — später nachgereicht
-  wären sie Antworten auf eine Frage von gestern.
+- **Nie nachfeuern.** Beim ersten Verbinden gilt die neueste Nachricht als gelesen.
+  Nach einem Netzausfall im selben Kanal behält der Bot seinen Lesestand,
+  damit ein frischer `!stop` aus der Pause nicht verloren geht. Ein `!start`,
+  dessen Startzeit vorbei ist (weniger als `MIN_REMAINING` übrig), startet
+  nicht und sagt das. Ein Befehl, der älter als eine Minute ist (`MAX_AGE`),
+  bekommt gar keine Antwort, auch ein `!start` nicht: so alt wird er nur, wenn
+  der Bot ihn nach einer Pause nachliest. Für den Start fehlte die Grenze
+  zuerst, und nach einer Nacht ohne Netz stand für jeden verpassten Start ein
+  „zu spät“ im gemeinsamen Kanal, bis zu fünfzig auf einmal. Wird der
+  Fernstart ausgeschaltet, verfallen Antworten, die der Hauptprozess noch
+  geschickt hat — später nachgereicht wären sie Antworten auf eine Frage von
+  gestern.
 - **Fremde bekommen keine Antwort.** Es zählt die Discord-ID, nie der Name.
   Ein nicht freigegebener Absender erfährt nichts, steht aber im Studio unter
   „Zuletzt im Kanal“ mit einem „erlauben“-Knopf: die ID muss niemand im
