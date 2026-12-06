@@ -246,7 +246,16 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .seq-chip-new{padding:6px 10px;border-left:1px solid var(--line);color:var(--muted);
   font-size:12.5px;flex:none}
 .seq-chip-new:hover{background:var(--sub);color:var(--text)}
+/* In Reitern, die für alle Sequenzen gelten (Bericht, Markt, Fernstart,
+   Einstellungen), wird die Auswahl blass statt unsichtbar — dieselbe Regel
+   wie bei abhängigen Feldern: sie wirkt hier nicht, ist aber da. */
+.seq-chip.global{opacity:.5}
+.seq-chip.global:hover,.seq-chip.global:focus-within{opacity:1}
 .header .actions{flex:none;margin-left:auto}
+/* Läuft eine andere Sequenz als die offene, trägt Stoppen ihren Namen. Ein
+   langer Name kürzt sich, statt den Kopf in eine zweite Zeile zu schieben;
+   ganz steht er im Tooltip. */
+#btn-run .btn-text{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* In Reitern, die andere Dateien bearbeiten, ist die Gruppe unsichtbar, aber
    nicht weg: sie haelt ihren Platz, damit der Kopf in jedem Reiter dieselbe
    Gestalt hat (s. `setView`). `visibility` nimmt sie zugleich aus der

@@ -755,6 +755,10 @@ function adopt(next) {
 
 let view = "editor";
 
+/* Reiter, die nicht an der offenen Sequenz hängen: sie lesen config.json, die
+ * Session-Logs, die Marktanalyse bzw. remote.json. */
+const GLOBAL_VIEWS = ["report", "market", "remote", "settings"];
+
 /** Schaltet zwischen Editor, Übersicht und Live-Run um.
  *
  * Reiner Oberflächenzustand: die Brücke erfährt davon nichts, und in der
@@ -796,6 +800,13 @@ function setView(next, navigated) {
   for (const n of document.querySelectorAll("[data-sequence]"))
     n.classList.toggle("off-view", ["settings", "scans", "share", "tools",
                                     "report", "market", "remote"].includes(next));
+  // Die Auswahl bleibt in jedem Reiter stehen (sonst springt der Kopf), aber in
+  // denen, die für ALLE Sequenzen gelten, wird sie blass und sagt es: dort
+  // ändert ein Wechsel nichts an dem, was man sieht.
+  const global = GLOBAL_VIEWS.includes(next);
+  document.querySelector(".seq-chip").classList.toggle("global", global);
+  document.querySelector(".seq-chip").title = global
+    ? "Dieser Reiter gilt für alle Sequenzen — die Auswahl wirkt hier nicht." : "";
   // Versteckt hat das Board keine Masse — die Leiste rechnet erst, wenn es da ist.
   if (next === "editor") requestAnimationFrame(updateBoardEdges);
   if (next === "scans") renderScans(!SC);
@@ -947,6 +958,9 @@ function renderHeader() {
     if (name === S.name) o.selected = true;
     s.appendChild(o);
   }
+  // Der Knopf nennt, was er speichert: im Live-Run läuft womöglich eine
+  // andere Sequenz als die offene, und „Speichern“ meint immer die offene.
+  $("btn-save").title = "„" + (S.name || "Sequenz") + "“ speichern";
 }
 
 function renderSequence() {
@@ -1839,19 +1853,38 @@ function setRunPolling(on) {
   runPolling = setInterval(renderRun, 500);
 }
 
-/** Springt beim Start eines Laufs von selbst in die Live-Ansicht.
+/** Springt beim Start eines Laufs von selbst in die Live-Ansicht — aber nur,
+ * wenn DIESES Fenster ihn gestartet hat (`z.own`, entschieden in der Brücke).
  *
  * Nur auf der Flanke (nichts → laeuft), nicht solange etwas laeuft: sonst kaeme
- * man waehrend eines Durchgangs nicht mehr in den Editor zurueck. */
-function runEdge(active) {
-  if (active && !runWasRunning && view !== "run") setView("run");
+ * man waehrend eines Durchgangs nicht mehr in den Editor zurueck. Ein Lauf aus
+ * einem Zeitplan, dem Fernstart oder per Hotkey riss einen vorher mitten aus
+ * der Eingabe; er zeigt sich jetzt an der Lampe, am Tooltip des Reiters und
+ * einmal in der Statuszeile. */
+function runEdge(z) {
+  const active = !!(z && z.active);
+  if (active && !runWasRunning && view !== "run") {
+    if (z.own) setView("run");
+    else setStatus({kind: "info", text: "„" + (z.sequence || "?") + "“ läuft — "
+                                         + "zu sehen im Reiter Live-Run."});
+  }
   runWasRunning = active;
+  const tab = document.querySelector('.tab[data-view="run"]');
+  if (tab) tab.title = active ? "Live-Run — läuft: " + (z.sequence || "?") : "Live-Run";
   const button = $("btn-run");
   // Die Beschriftung steht in einem eigenen Element: bei kleinem Fenster
   // bleibt nur das Symbol (`.btn-text`), und der Tooltip sagt den Rest.
+  // Speichern meint die OFFENE Sequenz, Stoppen den LAUFENDEN Durchgang —
+  // läuft eine andere als die offene, trägt der Knopf deren Namen, damit vor
+  // dem Klick klar ist, was angehalten wird.
+  const open = (S && S.name) || "";
+  const running = active ? (z.sequence || "") : "";
+  const label = !active ? "Starten"
+    : running && running !== open ? "„" + running + "“ stoppen" : "Stoppen";
   button.replaceChildren(icon(active ? "stop" : "play"),
-                         el("span", {class: "btn-text"}, active ? "Stoppen" : "Starten"));
-  button.title = active ? "Lauf stoppen" : "Sequenz starten";
+                         el("span", {class: "btn-text"}, label));
+  button.title = active ? "Lauf von „" + (running || "?") + "“ stoppen"
+                        : "„" + (open || "Sequenz") + "“ starten";
   button.classList.toggle("danger", active);
   // Die Lampe am Reiter: dass etwas laeuft, sieht man auch aus dem Editor.
   $("tab-run-lamp").classList.toggle("on", active);
@@ -1896,15 +1929,14 @@ function mailboxFollowUp() {
  */
 function runFollowUp() {
   for (const ms of [400, 900, 1600]) {
-    setTimeout(async () => runEdge(!!((await ask("run_status")) || {}).active), ms);
+    setTimeout(async () => runEdge(await ask("run_status")), ms);
   }
 }
 
 function edgePulse() {
   setInterval(async () => {
     if (view === "run") return;      // dort fragt schon der schnelle Takt
-    const z = await ask("run_status");
-    runEdge(!!(z && z.active));
+    runEdge(await ask("run_status"));
   }, 2000);
 }
 
@@ -2084,7 +2116,7 @@ function phaseStrip(z, finished) {
 
 async function renderRun() {
   const z = await ask("run_status");
-  runEdge(!!(z && z.active));   // auch hier mitfuehren, sonst kippt die Flanke
+  runEdge(z);   // auch hier mitfuehren, sonst kippt die Flanke
   if (view !== "run") return;
   const target = $("view-run");
   target.replaceChildren();
@@ -6521,14 +6553,65 @@ function shareRenderImport() {
 
   bodyEl.appendChild(toggle("Vorhandenes behalten und ergänzen", shareMerge,
     (v) => { shareMerge = v; renderShare(); }));
+  // Hier stand „Gleiche Namen werden übersprungen“ — der Import legt aber
+  // eine zweite Sequenz mit Nummer an. Was genau passiert, sagt die Liste
+  // darunter; die Brücke rechnet sie mit derselben Regel wie der Import.
   bodyEl.appendChild(el("p", {class: "hint"}, shareMerge
-    ? "Gleiche Namen werden übersprungen."
-    : "Achtung: gleiche Namen werden überschrieben."));
+    ? "Nichts wird überschrieben: ist ein Name schon vergeben, bekommt die neue Sequenz eine Nummer."
+    : "Achtung: Sequenzen mit gleichem Namen werden ersetzt."));
+  shareImportPlan(bodyEl, i);
   bodyEl.appendChild(el("button", {class: "btn primary",
     onclick: () => callShare("import_start",
       {parts: shareImport, mode: shareMode, merge: shareMerge})},
     "Jetzt importieren"));
   target.appendChild(bodyEl);
+}
+
+/* Was „Jetzt importieren“ tut, Zeile für Zeile — bevor man es tut. Je
+ * Sequenz eine Zeile mit Marke, darunter die Einstellungen. */
+const SHARE_PLAN = {
+  new: ["neu", "summary-ok"],
+  renamed: ["mit Nummer", "summary-warn"],
+  replace: ["ersetzt", "summary-err"],
+  unreadable: ["nicht lesbar", "summary-err"],
+};
+
+function shareImportPlan(target, i) {
+  target.appendChild(heading("WAS PASSIERT",
+    "Gerechnet mit derselben Regel wie der Import, gegen die Sequenzen, die "
+    + "jetzt auf diesem PC liegen.", "import-plan"));
+  const listEl = el("div", {class: "share-list"});
+  const plan = (i.plan || {})[shareMerge ? "merge" : "replace"] || [];
+  if (shareImport.sequences) {
+    for (const p of plan) {
+      const [badge, kind] = SHARE_PLAN[p.action] || ["?", ""];
+      const name = p.action === "renamed" ? p.name + " → " + p.target : p.name;
+      listEl.appendChild(el("div", {class: "share-row", title: shareImportPlanTitle(p)},
+        el("span", {}, name), el("span", {class: "num " + kind}, badge)));
+    }
+    if (!plan.length) listEl.appendChild(el("p", {class: "hint"}, "Keine Sequenz im Bündel."));
+  } else if (plan.length) {
+    listEl.appendChild(el("p", {class: "hint"}, "Sequenzen werden nicht eingelesen."));
+  }
+  const settings = !i.content.config ? ["nicht im Bündel", ""]
+    : shareImport.config ? ["werden übernommen", "summary-warn"] : ["bleiben", ""];
+  listEl.appendChild(el("div", {class: "share-row"},
+    el("span", {}, "Einstellungen (programmweit)"),
+    el("span", {class: "num " + settings[1]}, settings[0])));
+  target.appendChild(listEl);
+  if (i.content.config && shareImport.config && (i.kept_settings || []).length)
+    target.appendChild(el("p", {class: "hint"},
+      "Bleiben wie auf diesem PC: " + i.kept_settings.join(", ") + "."));
+  if (shareImport.sequences && plan.some((p) => p.action === "unreadable"))
+    target.appendChild(el("p", {class: "hint"},
+      "Eine Sequenz ohne lesbare sequence.json bricht den Import ab — es wird dann nichts eingelesen."));
+}
+
+function shareImportPlanTitle(p) {
+  if (p.action === "renamed") return "„" + p.name + "“ gibt es schon — die neue heisst „" + p.target + "“.";
+  if (p.action === "replace") return "Die vorhandene „" + p.name + "“ wird ersetzt.";
+  if (p.action === "unreadable") return "Im Ordner " + p.name + " fehlt eine lesbare sequence.json.";
+  return "Kommt neu dazu.";
 }
 
 /* ------------------------------------------------------------ Ansicht: Bericht
@@ -6677,7 +6760,7 @@ function emptyState(title, text, ...actions) {
     buttons.length ? el("div", {class: "row empty-state-actions"}, ...buttons) : null);
 }
 
-/** Schaltet das Session-Log ein — derselbe Weg wie „In config.json schreiben"
+/** Schaltet das Session-Log ein — derselbe Weg wie „Einstellungen speichern"
  * in den Einstellungen, nur für genau diesen einen Wert. */
 async function enableSessionLog() {
   const answer = await ask("config_write", {values: {session_log_enabled: true}});
@@ -9390,8 +9473,11 @@ function renderCfgRight() {
     el("div", {class: "row"},
       el("span", {class: "heading grow"}, "ÄNDERUNGEN"),
       keys.length ? el("span", {class: "num"}, keys.length) : null),
-    el("button", {class: "btn primary", disabled: !keys.length, onclick: cfgSave},
-       "In config.json schreiben"),
+    // Der Knopf sagt, was er TUT; wohin, steht im Tooltip. „In config.json
+    // schreiben" nannte die Datei statt des Zwecks.
+    el("button", {class: "btn primary", disabled: !keys.length, onclick: cfgSave,
+                  title: "Schreibt die Änderungen nach config.json — sie gelten für alle Sequenzen"},
+       "Einstellungen speichern"),
     keys.length ? el("button", {class: "btn", onclick: () => {
       cfgChanged = {}; cfgCorrections = []; renderSettings();
     }}, "Änderungen verwerfen") : null);

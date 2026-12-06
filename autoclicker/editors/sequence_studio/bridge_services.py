@@ -356,7 +356,32 @@ class BridgeServicesMixin:
             state_value["block_color"] = hex_color(BLOCK_COLORS[type_value])
             state_value["block_ink"] = ink_color(BLOCK_COLORS[type_value])
             state_value["block_badge"] = BLOCK_LABELS[type_value]
+        state_value["own"] = self._own_run(state_value.get("start"))
         return state_value
+
+    # Wann dieses Fenster zuletzt einen Start abgeschickt hat (time.time()).
+    _start_sent: Optional[float] = None
+
+    def _own_run(self, start) -> bool:
+        """Hat DIESES Fenster den Lauf gestartet?
+
+        Danach richtet sich, ob die Seite in den Live-Run springt. Nach
+        „Starten“ im Studio ist der Wechsel die passende Rückmeldung; ein Lauf
+        aus einem Zeitplan, dem Fernstart oder per Hotkey riss einen dagegen
+        mitten aus der Eingabe. Eigen heisst: der Lauf begann, nachdem der
+        Befehl abging, und solange der Briefkasten ihn noch ausführt
+        (`MAX_AGE`) — ein älterer Befehl wird drüben verworfen, ein späterer
+        Lauf kann also nicht von ihm stammen.
+        """
+        from ...mailbox import MAX_AGE
+        if self._start_sent is None:
+            return False
+        try:
+            begun = float(start)
+        except (TypeError, ValueError):
+            return False
+        # Eine Sekunde Spiel für die Uhr: beide Seiten lesen time.time().
+        return self._start_sent - 1.0 <= begun <= self._start_sent + MAX_AGE
 
     # Vorlagenbilder des letzten Scans: Pfad → (mtime, data:-URL). Der Laufstatus
     # wird zweimal pro Sekunde gelesen; ohne das hiesse jede Abfrage, alle
@@ -492,7 +517,30 @@ class BridgeServicesMixin:
         command = (data or {}).get("command") or ""
         if command not in self.RUN_COMMANDS:
             return self._report(f"Unbekannter Lauf-Befehl '{command}'.", "err")
+        arguments, refusal = self._run_arguments(command, data or {})
+        if refusal is not None:
+            return refusal
 
+        if not send_command(command, **arguments):
+            return self._report("Befehl konnte nicht abgelegt werden.", "err")
+        if command in ("start", "start_manual"):
+            # Ein Zeitplan zählt nicht: er startet Stunden später, und dann
+            # gilt dasselbe wie für jeden Start, den man nicht gerade gedrückt hat.
+            self._start_sent = time.time()
+        text = {"start": f"'{self.board.name}' gestartet.",
+                "start_manual": f"'{self.board.name}' im Schrittmodus gestartet.",
+                "stop": "Stopp geschickt.",
+                "pause": "Pause umgeschaltet.",
+                "skip": "Aktuelle Wartezeit wird übersprungen.",
+                "skip_step": "Aktueller Block wird vollständig übersprungen.",
+                "finish": "Zyklus wird sauber abgeschlossen.",
+                "manual": "Manueller Modus umgeschaltet.",
+                "manual_action": "Entscheidung geschickt.",
+                "schedule": f"Start für '{self.board.name}' geplant."}[command]
+        return self._report(text)
+
+    def _run_arguments(self, command: str, data: dict) -> tuple[dict, Optional[dict]]:
+        """Was ein Lauf-Befehl mitbekommt — oder die Antwort, warum er nicht geht."""
         arguments: dict = {}
         if command in ("start", "start_manual", "schedule"):
             if self._dirty:
@@ -506,38 +554,26 @@ class BridgeServicesMixin:
                 # Massstab ist deshalb `_dirty`: solange es gesetzt ist, wurde
                 # nicht geschrieben, und die Antwort traegt Fehler oder Frage.
                 if self._dirty:
-                    return state_value
+                    return arguments, state_value
             if not self.filepath.exists():
-                return self._report("Erst speichern — die Datei gibt es noch nicht.", "warn")
+                return arguments, self._report(
+                    "Erst speichern — die Datei gibt es noch nicht.", "warn")
             arguments = {"file": str(self.filepath), "sequence": self.board.name}
         if command == "schedule":
-            time_value = str((data or {}).get("time") or "").strip()
+            time_value = str(data.get("time") or "").strip()
             if not time_value:
-                return self._report("Bitte eine Startzeit eingeben.", "warn")
+                return arguments, self._report("Bitte eine Startzeit eingeben.", "warn")
             arguments["time"] = time_value
         if command == "manual_action":
-            action = str((data or {}).get("action") or "")
+            action = str(data.get("action") or "")
             # Gegen die EINE Liste, nicht gegen eine getippte Kopie: hier
             # standen vier der fuenf Entscheidungen, und „ab hier schrittweise"
             # (`step`) kam als „Unbekannte manuelle Aktion" zurueck — die Tafel
             # im Live-Run hatte eine Kachel, die nichts tat.
             if action not in GATE_COMMANDS:
-                return self._report("Unbekannte manuelle Aktion.", "err")
+                return arguments, self._report("Unbekannte manuelle Aktion.", "err")
             arguments["action"] = action
-
-        if not send_command(command, **arguments):
-            return self._report("Befehl konnte nicht abgelegt werden.", "err")
-        text = {"start": f"'{self.board.name}' gestartet.",
-                "start_manual": f"'{self.board.name}' im Schrittmodus gestartet.",
-                "stop": "Stopp geschickt.",
-                "pause": "Pause umgeschaltet.",
-                "skip": "Aktuelle Wartezeit wird übersprungen.",
-                "skip_step": "Aktueller Block wird vollständig übersprungen.",
-                "finish": "Zyklus wird sauber abgeschlossen.",
-                "manual": "Manueller Modus umgeschaltet.",
-                "manual_action": "Entscheidung geschickt.",
-                "schedule": f"Start für '{self.board.name}' geplant."}[command]
-        return self._report(text)
+        return arguments, None
 
     def point_show(self, data: Optional[dict] = None) -> dict:
         """Setzt die Maus im Hauptprozess auf die Stelle des gewählten Blocks.
@@ -617,6 +653,7 @@ class BridgeServicesMixin:
         from ...mailbox import send_command
         if not send_command("start_from", sequence=self.board.name, **position):
             return self._report("Start konnte nicht gesendet werden.", "err")
+        self._start_sent = time.time()
         lane, row, _step = self._single()
         return self._report(f"'{self.board.name}' gestartet ab {lane.name} · Block {row + 1} "
                             f"— alles davor wird übersprungen.")

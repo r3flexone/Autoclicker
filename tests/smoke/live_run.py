@@ -86,6 +86,50 @@ def run():
     expect = make_expect(error)
 
     with Window(b) as f:
+        # **Ein fremder Lauf holt den Reiter nicht nach vorn.** Der gestellte
+        # Lauf begann vor fünf Minuten, also nicht auf einen Knopf dieses
+        # Fensters hin. Die Lampe geht an (der Puls der Seite hat ihn gesehen),
+        # die Ansicht bleibt, und die Statuszeile sagt, was läuft.
+        # Frisch geschrieben, weil ein Stand über 5 s als verwaist gilt — und
+        # der aus `setup()` ist so alt, wie der Browser zum Starten brauchte.
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(True)), encoding="utf-8")
+        lamp = "document.querySelector('#tab-run-lamp').classList.contains('on')"
+        f.page.wait_for_function(lamp, timeout=5000)
+        f.settle()
+        expect(f.page.is_hidden("#view-run"), "ein fremder Lauf hat den Reiter umgeschaltet")
+        expect("zu sehen im Reiter Live-Run" in f.status(),
+               f"die Statuszeile sagt nicht, was läuft: {f.status()!r}")
+        # Speichern meint die offene, Stoppen die laufende Sequenz — ist es
+        # eine andere, trägt Stoppen ihren Namen.
+        other = _status(True)
+        other["sequence"] = "Raid"
+        Path(RUN_STATUS_FILE).write_text(json.dumps(other), encoding="utf-8")
+        f.page.wait_for_function(
+            "document.querySelector('#btn-run').textContent.includes('Raid')", timeout=5000)
+        expect("„Farm“ speichern" == f.page.get_attribute("#btn-save", "title"),
+               "Speichern nennt die offene Sequenz nicht")
+        # Reiter für alle Sequenzen machen die Auswahl blass, die übrigen nicht.
+        f.tab("settings")
+        expect(f.count(".seq-chip.global") == 1, "in den Einstellungen ist die Auswahl nicht blass")
+        expect(f.text("#cfg-right").count("Einstellungen speichern") == 1,
+               "der Speichern-Knopf der Einstellungen sagt seinen Zweck nicht")
+        f.tab("editor")
+        expect(f.count(".seq-chip.global") == 0, "im Editor ist die Auswahl blass")
+
+        # **Der eigene Start holt ihn nach vorn.** Lauf vorbei, „Starten“
+        # gedrückt, und der Lauf, der danach beginnt, ist der eigene.
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(False)), encoding="utf-8")
+        f.page.wait_for_function("!" + lamp, timeout=5000)
+        f.click("#btn-run")
+        own = _status(True)
+        own["start"] = time.time()
+        Path(RUN_STATUS_FILE).write_text(json.dumps(own), encoding="utf-8")
+        f.page.wait_for_function("!document.querySelector('#view-run').hidden", timeout=5000)
+        f.settle()
+        expect(f.page.get_attribute("#btn-run", "title") == "Lauf von „Farm“ stoppen",
+               "Stoppen nennt den laufenden Durchgang nicht")
+        Path(RUN_STATUS_FILE).write_text(json.dumps(_status(True)), encoding="utf-8")
+
         f.tab("run")
         f.page.wait_for_selector(".last-scan", timeout=5000)
         text = f.text("#view-run")

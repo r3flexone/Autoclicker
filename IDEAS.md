@@ -18,7 +18,12 @@ im Sequenz-Studio, aus `_CONFIG_SECTIONS` + `config_meta.py` generiert),
 Ende am Zyklus-Rand über `finish_event`), *Live-Ausgabe der Einfüge-Aufnahme*
 (im Block-Inspektor, dieselbe Zeichenfunktion wie im Werkzeuge-Reiter),
 *Warteschlange mehrerer Sequenzen* (als Folgesequenz: „Danach starten“ an der
-Sequenz, eine Ebene über dem Worker im Main-Thread — `start_next_if_pending`).
+Sequenz, eine Ebene über dem Worker im Main-Thread — `start_next_if_pending`),
+die drei ersten Punkte der Bedienanalyse vom 06.12.2026: *Importfolgen vor dem
+Bestätigen* (`import_plan()`, dieselbe Namensregel wie der Import), *offene und
+laufende Sequenz auseinanderhalten* (Knopf-Beschriftungen, blasse Auswahl in
+den programmweiten Reitern, „Einstellungen speichern“) und *Live-Run nur beim
+eigenen Start* (`own` in `run_status()`).
 
 **Was Oberfläche anfasst, wird symmetrisch gebaut.** Für die Einträge unten ist das keine
 Geschmacksfrage, sondern eine Abnahmebedingung: gleiche Spalten statt Textbreite
@@ -29,6 +34,56 @@ Ein neuer Reiter reiht sich in die vorhandene `.tabs`-Leiste ein, statt sich ein
 danebenzustellen.
 
 ## Bedienung
+
+### Sequenz-Studio nach Bedienabläufen schärfen
+
+*Bedienanalyse vom 06.12.2026. Grundlage sind Screenshots aus dem Chromium-Rauchtest
+bei verschiedenen Fenstergrössen und die zugehörigen Bedienpfade.*
+
+Auswahl links, Arbeitsfläche in der Mitte und Details rechts geben Editor und
+Scans eine gute Orientierung. Die Vorschläge betreffen vor allem die Wechsel
+zwischen Aufgaben und die Frage, worauf eine Aktion wirkt.
+
+Die drei dringendsten Punkte sind gebaut (s. o.); offen ist, was bei Bedarf
+kommt.
+
+- **Externe Starts auf Wunsch sofort zeigen · klein.** Den Live-Run holt nur
+  noch ein Start aus diesem Fenster nach vorn. Ein Zeitplan, der Fernstart oder
+  ein Hotkey zeigt sich an der Lampe, am Tooltip des Reiters und einmal in der
+  Statuszeile. Wer solche Läufe trotzdem sofort beobachten will, bräuchte einen
+  Schalter dafür. **Nutzen** Wer den Fernstart von einem zweiten PC aus
+  auslöst, sieht den Lauf ohne Klick. **Tradeoff** Ein weiterer Schalter für
+  einen Fall, den Lampe und Statuszeile schon melden — erst bauen, wenn es
+  jemand vermisst.
+
+- **Startbereitschaft an der Startaktion zeigen · mittel.** Der Editor hat
+  „Braucht Aufmerksamkeit“, die Werkzeuge haben bereits Befunde mit
+  Sprungmarken. Vor dem Start nur Befunde zur offenen Sequenz direkt bei der
+  Aktion zeigen, etwa „Ein Block wird übersprungen: Item-Scan fehlt“ mit Sprung
+  zum Block. Ungenutzte Punkte bleiben ein Hinweis im Überblick. Auch „Speichern
+  & starten“ wäre bei offenen Änderungen eine klare Beschriftung.
+  **Nutzen** Man sieht die erwartete Folge und kann gezielt korrigieren.
+  **Tradeoff** Der Hinweis muss dieselben Regeln wie der Lauf verwenden.
+
+- **Vom Einrichten zum Testen im Scan führen · mittel.** Bei einem
+  eingerichteten Item-Scan können links noch die Schritte zum Anlegen von
+  Slots offen sein, während rechts Scan, Slots und Items zur Pflege angeboten
+  werden. Bei einem neuen Scan den nächsten offenen Einrichtungsschritt
+  betonen. Beim Wiederöffnen eines eingerichteten Scans Test und Ergebnis
+  in den Vordergrund stellen. Ein fehlgeschlagener Test könnte direkt zur
+  passenden Stelle führen, etwa zur fehlenden Boss-Vorlage.
+  **Nutzen** Für beide Aufgaben ist der nächste Handgriff sichtbar.
+  **Tradeoff** Die letzte manuelle Auswahl beim Kontrollieren einzelner Slots
+  oder Profile sollte Vorrang vor der Vorgabe behalten.
+
+- **Zeitraum im Markt-Reiter an der richtigen Stelle kenntlich machen · klein.**
+  „24 h“ wechselt die Balken, während Spitzenkacheln, Reihenfolge und Verlauf
+  ihre Stundenbasis behalten. Den Schalter als Vergleich für das Diagramm
+  beschriften, die Stundenbasis an Rang und Verlauf kenntlich machen und bei
+  leeren Balken „Keine 24-h-Messung“ anzeigen. **Nutzen** Ein leerer Balken
+  wird als fehlender Wert lesbar und die Spitzenzahl lässt sich der richtigen
+  Basis zuordnen. **Tradeoff** Für die zusätzlichen Bezeichnungen ist bei
+  960 px wenig Platz. Kurze Titel und die vorhandene Detailhilfe genügen.
 
 ### Sequenz-Studio: Screenshot-Vorschau in der Punkte-Palette
 Die Punkte als Marker auf einem Bildschirmfoto, statt nur als Koordinatenpaare.

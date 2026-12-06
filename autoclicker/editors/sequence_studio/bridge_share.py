@@ -281,13 +281,18 @@ class BridgeShareMixin:
         return self.import_check({"path": path})
 
     def import_check(self, data: Optional[dict] = None) -> dict:
-        """Liest das Manifest und sagt, was drinsteht und wie umgerechnet wird."""
+        """Liest das Manifest und sagt, was drinsteht, wie umgerechnet wird
+        und was der Import mit jeder Sequenz täte."""
         path = str((data or {}).get("path") or "").strip().strip('"')
         if not path:
             self._share_import = None
             return self.share_data()
-        from ...import_export import read_manifest
+        from ...import_export import import_kept_settings, import_plan, read_manifest
         success, result = read_manifest(path)
+        if success:
+            planned, plan = import_plan(path)
+            if not planned:
+                success, result = False, plan
         if not success:
             self._share_import = None
             return self._share_report(str(result), "err")
@@ -305,8 +310,22 @@ class BridgeShareMixin:
             "target_window": list(target) if target else None,
             # Automatisch geht nur, wenn beide Seiten ihr Fenster kennen.
             "auto": bool(source and target),
+            # Was aus jeder Sequenz wird — je Modus, damit der Schalter
+            # „Vorhandenes behalten“ die Vorschau ohne Rückfrage umstellt.
+            "plan": plan,
+            # Was die Einstellungen des Bündels hier NICHT überschreiben.
+            "kept_settings": import_kept_settings(),
         }
         return self._share_report(f"{Path(path).name} gelesen.")
+
+    def _plan_refresh(self) -> None:
+        """Nach einem Import stimmt die Vorschau nicht mehr: die Ordner sind jetzt da."""
+        from ...import_export import import_plan
+        if not self._share_import:
+            return
+        planned, plan = import_plan(self._share_import["path"])
+        if planned:
+            self._share_import["plan"] = plan
 
     @staticmethod
     def _created_text(raw) -> str:
@@ -356,6 +375,7 @@ class BridgeShareMixin:
 
         # Der Import hat auf Platte geschrieben — beide Seiten müssen nachlesen.
         self._after_import()
+        self._plan_refresh()
         return self._share_report(str(result))
 
     def _after_import(self) -> None:

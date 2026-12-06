@@ -335,7 +335,21 @@ es die Marker-Farben.
   **Punkt-IDs sind sequenzlokal**, und damit ist die ganze ID-Zuordnung
   entfallen: zwei Sequenzen dürfen beide einen Punkt #7 haben, das ist kein
   Konflikt, sondern sind zwei Punkte. Kollidieren können nur noch die
-  Ordner*namen*, und dort weicht `merge=True` auf `<name>_2` aus.
+  Ordner*namen*, und dort bekommt bei `merge=True` der **Anzeigename** die
+  Nummer („Raid 2“), der Ordner folgt ihm (`raid_2`) — dieselbe Form wie beim
+  Duplizieren im Studio. Bis zum 06.12.2026 wich nur der Ordner aus, und der
+  Anzeigename wurde zum Ordnernamen: in der Liste stand `raid_2`, die
+  Sanitize-Regel verkehrt herum (s. `editors/sequence_studio/CLAUDE.md`).
+
+  **Was ein Import tun wird, sagt `import_plan()` vorher — mit derselben Regel.**
+  Beide fragen `_sequence_target()`, und die Vorschau zählt dabei mit, was
+  derselbe Durchgang schon belegt hätte: zwei Kopien in einem Bündel ergeben
+  „Raid 2“ und „Raid 3“, nicht zweimal „Raid 2“. Eine zweite Rechnung „nur für
+  die Vorschau“ wäre eine Vorschau, die etwas anderes zeigt, als dann passiert.
+  Eine Sequenz, deren `sequence.json` im Bündel nicht lesbar ist, steht als
+  „nicht lesbar“ da — der Import bricht an ihr ab, und das soll man vorher
+  wissen. Welche Einstellungen nie mitreisen, sagt `import_kept_settings()`
+  aus `_SENSITIVE_CONFIG_KEYS`, beschriftet über `config_meta.py`.
 
   **Ein gescheitertes Speichern der Einstellungen ist ein gescheiterter Import.**
   `_import_bundle_config` las die Antwort von `save_config()` nicht: gemeldet

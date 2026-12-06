@@ -228,6 +228,10 @@ Zwei Dinge hängen daran, und ohne sie wäre es ein Rückschritt:
 Speichern und Starten bleiben dagegen bei der Sequenz: sie meinen die Sequenz,
 nicht den Reiter.
 
+Nur in den Reitern, die für alle Sequenzen gelten (Bericht, Markt, Fernstart,
+Einstellungen), steht die Auswahl blass — sie bleibt bedienbar, wirkt dort aber
+nicht (s. „Aus der Bedienanalyse vom 06.12.2026").
+
 **Zwei Kanäle zur Brücke, und die Unterscheidung ist keine Kosmetik.** `call()`
 befiehlt und **ersetzt** mit der Antwort die Momentaufnahme `S`; `ask()` fragt nur
 und lässt `S` in Ruhe. Übersicht, Laufstatus und die Einstellungen geben keine
@@ -1956,6 +1960,58 @@ Rauchtest `usability`.
 
 Nicht nachgestellt hat sich, dass Schritt 2 des Scan-Assistenten nach der ersten
 Aufnahme bei 960×510 ausser Sicht liegt — er stand im Bild.
+
+## Aus der Bedienanalyse vom 06.12.2026
+
+Drei Punkte, alle zur Frage „worauf wirkt, was ich gleich anklicke?". Gemessen
+in `tests/contract/studio_share.py` (Import-Vorschau),
+`tests/contract/usability.py` (eigener Start, Kopfleiste) und im Rauchtest
+`live_run`.
+
+- **Die Import-Vorschau sagt je Sequenz, was passiert** (`plan` in
+  `_share_import`, gezeichnet von `shareImportPlan()`): neu, mit Nummer (samt
+  Zielnamen), ersetzt, nicht lesbar — dazu eine Zeile für die programmweiten
+  Einstellungen (nicht im Bündel / werden übernommen / bleiben). Hier stand
+  „Gleiche Namen werden übersprungen.", während der Import einen weiteren
+  Ordner anlegte — und dessen Namen als Anzeigenamen nahm (`raid_2`).
+  Gerechnet wird mit `import_plan()`, also mit derselben Regel wie der Import
+  (s. `autoclicker/CLAUDE.md`). **Beide Modi stehen in der Antwort**, der
+  Schalter wählt nur, welcher gezeichnet wird: Umschalten ist kein
+  Brücken-Aufruf, und nach einem Import zieht `_plan_refresh()` beide nach —
+  ein zweiter Import desselben Bündels zeigt sofort „Raid 3". Welche
+  Einstellungen nie mitreisen, steht beim Übernehmen dabei
+  (`kept_settings`); ohne die Liste liest man „werden übernommen" als „alle".
+- **Den Live-Run holt nur der eigene Start nach vorn** (`own` in
+  `run_status()`, entschieden in `_own_run()`). Vorher sprang der Reiter bei
+  jedem neu erkannten Lauf um — ein Zeitplan, der Fernstart oder ein Hotkey
+  riss einen mitten aus der Eingabe. Entschieden wird in der Brücke, nicht in
+  der Seite: sie merkt sich, wann „Starten", „Schrittmodus" oder „Ab hier
+  starten" abgeschickt wurde (`_start_sent`), und ein Lauf ist der eigene,
+  wenn seine Startzeit zwischen einer Sekunde davor und `mailbox.MAX_AGE`
+  danach liegt — später holt der Hauptprozess den Befehl nicht mehr ab. **Ein
+  Zeitplan zählt bewusst nicht**: er beginnt Stunden später, und dann sitzt man
+  womöglich mitten in etwas anderem. Ein fremder Lauf meldet sich an der
+  Lampe, am Tooltip des Reiters und einmal in der Statuszeile; wer solche
+  Läufe sofort sehen will, findet die Idee in `IDEAS.md`.
+- **Speichern meint die offene Sequenz, Stoppen den laufenden Durchgang — und
+  beide sagen es.** Der Tooltip von Speichern nennt die offene; Stoppen trägt
+  den Namen der laufenden, sobald es eine andere ist („„Raid" stoppen"). Die
+  Beschriftung ist auf 170 px gedeckelt (`#btn-run .btn-text`), sonst schöbe ein
+  langer Name den Kopf in eine zweite Zeile; der Tooltip trägt den ganzen Namen.
+- **In den programmweiten Reitern ist die Sequenz-Auswahl blass**
+  (`GLOBAL_VIEWS`: Bericht, Markt, Fernstart, Einstellungen; `.seq-chip.global`).
+  Sie bleibt stehen — der Kopf behält seine Gestalt, und gewechselt wird auch
+  von dort —, aber sie wirkt dort nicht, und das soll man sehen, bevor man
+  etwas für „diese Sequenz" einstellt. Beim Zeigen wird sie wieder voll. Aus
+  demselben Grund heisst der Knopf der Einstellungen „Einstellungen
+  speichern" statt „In config.json schreiben": der Zweck steht auf dem Knopf,
+  die Datei im Tooltip.
+
+Im Rauchtest steht dazu eine Falle, die man kennen muss: **ein Laufstatus über
+5 s gilt als verwaist** (`run_status()`), und ein in `setup()` geschriebener
+ist so alt, wie der Browser zum Starten brauchte. `live_run` schreibt ihn
+deshalb nach dem Öffnen des Fensters neu; vorher blieb die Lampe ab und zu
+aus, und der Test war rot, ohne dass an der Seite etwas falsch war.
 
 ## Stellen anfahren; Regeln beim Erweitern der Oberfläche
 

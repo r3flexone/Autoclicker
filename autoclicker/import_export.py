@@ -820,11 +820,127 @@ def _unpack_bundle(zf: zipfile.ZipFile, names: list[str], temp_root: Path) -> No
         target.write_bytes(zf.read(name))
 
 
+def _sequence_target(name: str, merge: bool, taken) -> tuple[str, str]:
+    """Wohin eine importierte Sequenz kommt: (Ordner, Anzeigename).
+
+    **Die EINE Regel für Import und Vorschau** — der Teilen-Reiter zeigt vor
+    dem Import, was aus jeder Sequenz wird, und eine zweite Rechnung dort
+    wäre eine Vorschau, die etwas anderes verspricht als das, was passiert.
+    `taken(ordner)` sagt, ob ein Ordner schon belegt ist.
+
+    Ohne `merge` ersetzt die Sequenz einen gleichnamigen Ordner. Mit `merge`
+    bekommt der **Anzeigename** einen Zähler („Raid“ → „Raid 2“), und der
+    Ordner folgt ihm (`raid_2`) — dieselbe Form wie beim Duplizieren im
+    Studio. Hier stand der bereinigte Ordnername als neuer Anzeigename: aus
+    „Raid“ wurde `raid_2`, also genau die Verwechslung, gegen die die Regel
+    „`sanitize_filename()` gehört an den Pfad, nie an den Anzeigenamen“ steht.
+    """
+    folder = sanitize_filename(name)
+    if not merge:
+        return folder, name
+    shown, number = name, 2
+    while taken(folder):
+        shown = f"{name} {number}"
+        folder = sanitize_filename(shown)
+        number += 1
+    return folder, shown
+
+
+def _bundle_sequences(names: list[str]) -> list[tuple[str, Optional[str]]]:
+    """Die Sequenzordner eines Bündels: (Ordner, Archivname ihrer sequence.json).
+
+    Sortiert wie der Import sie einliest (`sorted()` über die entpackten
+    Ordner, also nach `Path`) — die Reihenfolge entscheidet, welche von zwei
+    gleichnamigen Sequenzen den Zähler bekommt.
+    """
+    found: dict[str, Optional[str]] = {}
+    for name in names:
+        archive = _safe_bundle_path(name)
+        if archive is None or name.endswith("/"):
+            continue
+        main = name if archive.parts[2:] == ("sequence.json",) else None
+        found[archive.parts[1]] = found.get(archive.parts[1]) or main
+    return sorted(found.items(), key=lambda entry: Path(entry[0]))
+
+
+def _bundle_sequence_name(zf: zipfile.ZipFile, folder: str,
+                          main: Optional[str]) -> Optional[str]:
+    """Der Name, unter dem der Import die Sequenz anlegt — None, wenn unlesbar."""
+    if main is None:
+        return None
+    try:
+        data = json.loads(zf.read(main).decode("utf-8"))
+    except (KeyError, ValueError, UnicodeDecodeError):
+        return None
+    return str(data.get("name") or folder) if isinstance(data, dict) else None
+
+
+def _plan_targets(entries: list, merge: bool, root: Path) -> list[dict]:
+    """Was der Import mit jeder Sequenz täte, ohne etwas zu schreiben."""
+    planned: set[str] = set()
+    plan = []
+    for folder, name in entries:
+        if name is None:
+            # Der Import bricht an dieser Sequenz ab („sequence.json fehlt").
+            plan.append({"name": folder, "target": None, "action": "unreadable"})
+            continue
+        target, shown = _sequence_target(
+            name, merge, lambda f: (root / f).exists() or f in planned)
+        occupied = (root / target).exists() or target in planned
+        planned.add(target)
+        action = "renamed" if shown != name else ("replace" if occupied else "new")
+        plan.append({"name": name, "target": shown, "action": action})
+    return plan
+
+
+def import_plan(filepath: str) -> tuple[bool, dict | str]:
+    """Was ein Import mit den Sequenzen eines Bündels täte — für beide Modi.
+
+    Liest nur das Bündel und schaut nach, welche Ordner es gibt; geschrieben
+    wird nichts. Eine Sequenz ist `new` (kommt dazu), `renamed` (bekommt einen
+    Zähler, `target` ist der neue Name), `replace` (ersetzt die vorhandene)
+    oder `unreadable` (der Import bräche an ihr ab).
+
+    Returns:
+        (True, {"merge": [...], "replace": [...]}) oder (False, Meldung)
+    """
+    from .config import SEQUENCES_DIR
+    try:
+        with zipfile.ZipFile(filepath, "r") as zf:
+            names = zf.namelist()
+            _check_bundle_sizes(zf, names)
+            entries = [(folder, _bundle_sequence_name(zf, folder, main))
+                       for folder, main in _bundle_sequences(names)]
+    except zipfile.BadZipFile:
+        return False, "Datei ist kein gültiges ZIP-Archiv"
+    except (OSError, ValueError) as e:
+        return False, str(e)
+    root = Path(SEQUENCES_DIR)
+    return True, {"merge": _plan_targets(entries, True, root),
+                  "replace": _plan_targets(entries, False, root)}
+
+
+def import_kept_settings() -> list[str]:
+    """Welche Einstellungen ein Import nie überschreibt — als Beschriftungen.
+
+    Abhängige Felder (Fail-Safe X/Y, Log-Ordner) gehen in ihrem Schalter auf;
+    die Liste nennt, was man in den Einstellungen als Zeile sucht.
+    """
+    from .config_meta import META
+    labels = []
+    for key in sorted(_SENSITIVE_CONFIG_KEYS):
+        meta = META.get(key)
+        if meta is not None and meta.dep not in _SENSITIVE_CONFIG_KEYS:
+            labels.append(meta.label)
+    return labels
+
+
 def _import_sequence_folder(source: Path, transform: dict, merge: bool) -> str:
     """Einen entpackten Sequenzordner umrechnen und an seinen Platz bringen.
 
-    Mit `merge` weicht ein vergebener Ordnername auf `<name>_2` aus, sonst
-    wird der vorhandene ersetzt. Gibt den Namen der importierten Sequenz zurück.
+    Wohin, sagt `_sequence_target()`: mit `merge` bekommt ein vergebener Name
+    einen Zähler, sonst wird der vorhandene Ordner ersetzt. Gibt den Namen der
+    importierten Sequenz zurück.
     """
     from .persistence import ensure_sequences_dir, load_sequence_file
     main_file = source / "sequence.json"
@@ -835,17 +951,14 @@ def _import_sequence_folder(source: Path, transform: dict, merge: bool) -> str:
     if not isinstance(data, dict):
         raise ValueError(f"{source.name}/sequence.json ist ungültig")
 
-    base_name = sanitize_filename(str(data.get("name") or source.name))
-    target = ensure_sequences_dir() / base_name
-    if merge:
-        number = 2
-        while target.exists():
-            target = ensure_sequences_dir() / f"{base_name}_{number}"
-            number += 1
-        if target.name != base_name:
-            data["name"] = target.name
-            atomic_write(main_file, compact_json(data))
-    elif target.exists():
+    name = str(data.get("name") or source.name)
+    root = ensure_sequences_dir()
+    folder, shown = _sequence_target(name, merge, lambda f: (root / f).exists())
+    target = root / folder
+    if shown != name:
+        data["name"] = shown
+        atomic_write(main_file, compact_json(data))
+    if not merge and target.exists():
         shutil.rmtree(target)
     shutil.copytree(source, target)
     seq = load_sequence_file(target / "sequence.json")

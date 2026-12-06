@@ -10,7 +10,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from ._harness import check, section, studio_web_source
+from ._harness import REPO, check, section, studio_web_source
 from autoclicker.models import (
     AutoClickerState as _ST,
     ClickPoint as _CP,
@@ -292,6 +292,97 @@ try:
     _missing = [k for k in _used if k in _named and _named[k] not in _table]
     check(f"jedes Kuerzel aus keyboard() steht in der Tafel ({_missing or 'alle'})",
           not _missing)
+finally:
+    _os.chdir(_cwd)
+    import shutil as _sh
+    _sh.rmtree(_sandbox, ignore_errors=True)
+
+
+# ----------------------------------------------------------------------
+section("Live-Run: nur der eigene Start holt den Reiter nach vorn")
+
+# **Der Reiter sprang bei jedem neu erkannten Lauf um** — auch bei einem
+# Zeitplan, dem Fernstart oder einem Start per Hotkey, und riss einen dabei
+# mitten aus der Eingabe. Ob ein Lauf aus DIESEM Fenster kam, entscheidet die
+# Brücke (`own` im Laufstatus): er begann, nachdem sie den Start abschickte,
+# und solange der Briefkasten den Befehl noch ausführt.
+import json as _json
+import time as _time
+from autoclicker.config import RUN_STATUS_FILE as _RUN_FILE
+from autoclicker.mailbox import MAX_AGE as _MAX_AGE, fetch_command as _fetch
+
+REPO_WEB = REPO / "autoclicker" / "editors" / "sequence_studio" / "web"
+
+_sandbox = Path(tempfile.mkdtemp(prefix="bedien_lauf_"))
+_os.chdir(_sandbox)
+try:
+    Path("sequences").mkdir()
+    from autoclicker.persistence import list_available_sequences, save_sequence_file, sequence_file
+    _farm = _SEQ(name="Farm", loop_phases=[_PHASE(name="A", steps=[_STEP(point_id=1)])],
+                 points=[_CP(id=1, x=5, y=5)])
+    save_sequence_file(_farm, sequence_file(_farm.name))
+    _path = dict(list_available_sequences())["Farm"]
+
+    def _running(start):
+        Path(_RUN_FILE).write_text(_json.dumps(
+            {"active": True, "sequence": "Farm", "start": start, "stamp": _time.time()}),
+            encoding="utf-8")
+
+    _b = _SB(_farm, _path, "sequences")
+    _running(_time.time())
+    check("ohne eigenen Start ist kein Lauf der eigene", _b.run_status()["own"] is False)
+
+    _b.run_command({"command": "start"})
+    _sent = _b._start_sent
+    _fetch()
+    _running(_sent + 0.3)
+    check("nach „Starten“ ist der Lauf, der danach beginnt, der eigene",
+          _b.run_status()["own"] is True)
+    _running(_sent - 30)
+    check("ein Lauf, der schon vorher lief, bleibt fremd", _b.run_status()["own"] is False)
+    _running(_sent + _MAX_AGE + 5)
+    check("ein Lauf nach der Frist des Briefkastens kann nicht vom Knopf stammen",
+          _b.run_status()["own"] is False)
+    _running("kaputt")
+    check("eine unlesbare Startzeit ist kein eigener Lauf", _b.run_status()["own"] is False)
+
+    _b = _SB(_farm, _path, "sequences")
+    _b.run_command({"command": "schedule", "time": "23:59"})
+    _fetch()
+    _running(_time.time())
+    check("ein Zeitplan zählt nicht als eigener Start — er beginnt später",
+          _b.run_status()["own"] is False)
+
+    _b = _SB(_farm, _path, "sequences")
+    _b.select({"phase": next(i for i, ln in enumerate(_b.board.lanes) if ln.kind == "loop"),
+               "row": 0})
+    _b.block_start()
+    _fetch()
+    _running(_time.time())
+    check("„Ab hier starten“ ist ein eigener Start", _b.run_status()["own"] is True)
+
+    _edge = _web[_web.index("function runEdge(z)"):_web.index("function sendRun(")]
+    check("die Seite springt nur bei einem eigenen Start",
+          "if (z.own) setView(\"run\");" in _edge)
+    check("bei einem fremden sagt sie in der Statuszeile, was läuft",
+          "zu sehen im Reiter Live-Run" in _edge)
+    check("und alle drei Beobachter reichen den ganzen Status durch",
+          _web.count("runEdge(await ask(\"run_status\"))") == 2 and "runEdge(z);" in _web)
+
+    # ------------------------------------------------------------------
+    section("Kopfleiste: offene und laufende Sequenz auseinanderhalten")
+
+    check("Speichern nennt die offene Sequenz",
+          '$("btn-save").title = "„" + (S.name || "Sequenz") + "“ speichern";' in _web)
+    check("Stoppen nennt die laufende, wenn sie eine andere ist",
+          'running && running !== open ? "„" + running + "“ stoppen"' in _edge)
+    check("ein langer Name kürzt sich, statt den Kopf umzubrechen",
+          "#btn-run .btn-text{max-width:" in (REPO_WEB / "styles.css").read_text("utf-8"))
+    check("Reiter für alle Sequenzen machen die Auswahl blass",
+          'const GLOBAL_VIEWS = ["report", "market", "remote", "settings"];' in _web
+          and '.classList.toggle("global", global)' in _web)
+    check("der Einstellungen-Knopf sagt seinen Zweck, nicht die Datei",
+          '"Einstellungen speichern"' in _web and '"In config.json schreiben"' not in _web)
 finally:
     _os.chdir(_cwd)
     import shutil as _sh
