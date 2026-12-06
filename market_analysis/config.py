@@ -408,17 +408,14 @@ NPC_MARKER_COLOR = "#d03b3b"          # reserviert: "NPC-Verkauf gleich gut oder
 # im Player Shop, statt zu unterstellen, dass alles zum besten Gebot weggeht.
 SHOW_REASON_ANALYSIS = True
 
-# Wie viele Items durchs Orderbuch gerechnet werden: die besten N der nach
-# Papier-Gold/h vorsortierten Liste (1 Request je Item, parallel, s. u.). 0 heisst
-# alle, die auf dem Papier Gold bringen - unnoetig fuer die Rangfolge, denn ein
-# Papier-Wert ist eine Obergrenze und Platz 80 wird durch ein Orderbuch nicht zu
-# Platz 5. Was nicht gemessen wird, steht trotzdem im Blatt: mit seinem
-# Papier-Wert, in `Gold/h Quelle` als "Papier" gekennzeichnet und grau gesetzt.
+# 0 misst alle auf dem Papier rentablen Kandidaten. Wenn die Spitzengebote
+# wenig Volumen haben, kann ein zunächst niedriger platziertes Item die beste
+# Farm werden. Ein positives Limit beschränkt die Abrufe auf die ersten N.
 #
 # Hier stand einmal ein REASON_TOP_N = 10 daneben, das die Begruendung kuerzte -
 # und weil die Empfehlung ihre Zahl aus der gekuerzten Liste zog, standen von 30
 # Messungen zehn im Blatt und 184 Zellen blieben leer. Jede Messung bleibt jetzt.
-REASON_CANDIDATES = 30
+REASON_CANDIDATES = 0
 
 # So viele Orderbuch-Requests laufen gleichzeitig. Ein Request ist ~0,4 s reine
 # Wartezeit aufs Netz; nacheinander waren 164 davon eine Minute, in der nichts zu
@@ -427,8 +424,8 @@ REASON_CANDIDATES = 30
 ORDERBOOK_PARALLEL = 8
 
 # Die API laesst 50 Abrufe je Minute zu (Header X-Rate-Limit-*) und antwortet
-# danach mit HTTP 429. Ein Lauf braucht gut 30; zwei Laeufe kurz hintereinander
-# (oder apicheck davor) reissen die Grenze. Dann wird bis zum naechsten Fenster
+# danach mit HTTP 429. Der vollständige Vergleich braucht mehrere Minutenfenster.
+# Bei Drosselung wird bis zum naechsten Fenster
 # gewartet, so oft wie hier steht - ein fehlendes Buch hiesse sonst eine Luecke.
 ORDERBOOK_QUOTA_RETRIES = 3
 
@@ -516,10 +513,8 @@ HISTORY_ORDERBOOK_DAYS = 30
 HISTORY_DAILY_DAYS = 365
 HISTORY_RUN_LIMIT = 100
 
-# Blaetter "Zusammenfassung" und "Verlauf": die besten N selbst farmbaren Items je
-# Lauf (Standard ohne Ausruestung, mit Ausruestung, mit Trank), und der Verlauf ueber
-# die letzten Laeufe aus der Historie. Was dort steht, wird nicht neu gerechnet -
-# es ist, was der Lauf damals gemessen hat.
+# Anzahl Stundenplätze für Studio, Verlauf, Konsole und das Excel-Diagramm.
+# Die beiden filterbaren Excel-Ranglisten enthalten alle selbst farmbaren Kandidaten.
 SUMMARY_TOP_N = 15
 SUMMARY_HISTORY_RUNS = 30
 

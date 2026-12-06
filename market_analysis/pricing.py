@@ -340,7 +340,7 @@ class Chain(NamedTuple):
     """Ergebnis einer rekursiven Kettenaufloesung."""
     time_ms: float
     costs: float
-    steps_list: list
+    steps_list: list        # Zutaten stehen vor ihrer Verarbeitung.
     liquidity: float
     self_sufficient: bool
     side_yield: float       # z.B. der rohe Fischrest beim Auto-Cook
@@ -404,7 +404,7 @@ def attach_coal_drops(recipes: list, chance: float = GUARDIAN_LAMP_COAL_CHANCE) 
     return recipes
 
 
-def _bonus_drops(recipe: dict, actions_needed: float, market_map: dict,
+def bonus_drops(recipe: dict, actions_needed: float, market_map: dict,
                  item_info_map: dict) -> tuple[float, tuple]:
     """Was ein Rezept je Aktion zusaetzlich abwirft (`bonus_drops`), verkauft wie
     jedes Nebenprodukt: ``(Erloes, ((Item, Stueck, NPC-Preis), ...))``. Die
@@ -474,14 +474,14 @@ def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_coo
     visited = visited | {item_id}
     actions_needed = qty_needed / recipe["item_amount"]
     time_ms = actions_needed * recipe["base_time_ms"]
-    steps_list = [(recipe["name"], recipe["skill"], qty_needed, time_ms)]
+    step = (recipe["name"], recipe["skill"], qty_needed, time_ms)
     gold = gathering_gold(recipe["skill"], item_id, qty_needed, item_info_map)
     # Guardian's mallet: die Planke, die beim Holzfaellen mit abfaellt.
-    side_yield, side_items = _bonus_drops(recipe, actions_needed, market_map, item_info_map)
+    side_yield, side_items = bonus_drops(recipe, actions_needed, market_map, item_info_map)
 
     return _subchains(recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited, depth, max_depth,
-                        time_ms, steps_list, side_yield, side_items, gold)
+                        time_ms, step, side_yield, side_items, gold)
 
 
 def _bought(item_id, market_map: dict, item_info_map: dict, qty_needed: float) -> Chain:
@@ -518,8 +518,7 @@ def _fishing_with_auto_cook(item_id, fish_source_id, cooked_id, market_map, reci
 
     actions_needed = qty_needed / (per_action * share)
     time_ms = actions_needed * fish_recipe["base_time_ms"]
-    steps_list = [(fish_recipe["name"] + " (mit Auto-Cook)", fish_recipe["skill"],
-                 qty_needed, time_ms)]
+    step = (fish_recipe["name"] + " (mit Auto-Cook)", fish_recipe["skill"], qty_needed, time_ms)
 
     other_amount = actions_needed * per_action * (1.0 - share)
     side_yield, side_items = 0.0, ()
@@ -539,11 +538,11 @@ def _fishing_with_auto_cook(item_id, fish_source_id, cooked_id, market_map, reci
 
     return _subchains(fish_recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited | {fish_source_id, cooked_id},
-                        depth, max_depth, time_ms, steps_list, side_yield, side_items, gold)
+                        depth, max_depth, time_ms, step, side_yield, side_items, gold)
 
 
 def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cooked,
-                 item_info_map, visited, depth, max_depth, time_ms, steps_list,
+                 item_info_map, visited, depth, max_depth, time_ms, step,
                  side_yield, side_items, gold=0.0) -> Chain:
     """Die Zutaten einer Stufe aufloesen und alles zu einer Kette zusammenfuehren.
 
@@ -554,6 +553,7 @@ def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cook
     self_sufficient = True
     costs_known = True
     missing_ones: list = []
+    steps_list: list = []
 
     for c in costs:
         qty = (c.get("Amount", 0) or 0.0) * actions_needed
@@ -571,6 +571,7 @@ def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cook
         for item, qty, npc in part.side_items:
             sides.setdefault(item, [0.0, npc])[0] += qty
 
+    steps_list.append(step)
     return Chain(time_ms, total, steps_list, max_ratio, self_sufficient, side_yield,
                  costs_known, tuple(dict.fromkeys(missing_ones)),
                  tuple((item, qty, npc) for item, (qty, npc) in sides.items()), gold)

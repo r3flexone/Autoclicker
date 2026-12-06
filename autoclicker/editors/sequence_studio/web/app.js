@@ -7066,12 +7066,11 @@ function marketRenderLeft() {
   const head = el("div", {class: "section sticky"},
     heading("ANALYSE",
       "Die Marktanalyse holt Preise und Rezepte aus der Spiel-API und rechnet "
-      + "Gold/h je Item. Sie läuft als eigener Prozess, schreibt die Excel-Datei, "
-      + "die Historie und die Datei, die dieser Reiter zeigt — ein bis zwei "
-      + "Minuten.", "market-run"));
+      + "Gold/h je Item. Der vollständige Vergleich kann mehrere Minuten dauern. "
+      + "Das Ergebnis erscheint hier und in der Excel-Datei.", "market-run"));
   head.appendChild(el("button", {
     class: "btn primary wide", disabled: !!run.running, onclick: marketStart,
-    title: "Startet python -m market_analysis.analysis"},
+    title: "Startet die Marktanalyse mit den konfigurierten Spielboni"},
     icon("play"), run.running ? "Läuft … " + repDuration(run.seconds) : "Analyse starten"));
   target.replaceChildren(head);
 
@@ -7103,14 +7102,15 @@ function marketRenderLeft() {
     bodyEl.appendChild(el("p", {class: "hint"}, "Noch kein Lauf — die Analyse ist noch nie gelaufen."));
   }
   for (const r of runs) {
-    const on = (M.selected_run || "") === r.date;
+    const on = (M.selected_run || "") === r.id;
     bodyEl.appendChild(el("button", {
       class: "rep-session" + (on ? " on" : ""),
-      onclick: () => renderMarket({run: r.date})},
+      onclick: () => renderMarket({run: r.id})},
       el("span", {class: "rep-session-title"},
-        (r.date ? "" : "Letzter Lauf · ") + repBegin(r.stamp)),
+        (r.id ? "" : "Letzter Lauf · ") + repBegin(r.stamp)),
       el("span", {class: "rep-session-bottom"},
-        r.best ? "1. " + mktName(r.best) + " · " + mktGold(r.gear) : countText(r.items, "Item", "Items"))));
+        r.best ? "1. " + mktName(r.best) + " · " + mktGold(r.rank_gold) + mktSource(r)
+               : countText(r.items, "Item", "Items"))));
   }
   target.appendChild(bodyEl);
 }
@@ -7120,10 +7120,10 @@ function marketRenderLeft() {
  * Legende fuer alle Zeilen, statt die Bedeutung in jeder Zeile zu wiederholen. */
 const MKT_PARTS = [
   ["standard", "Standard", "Ohne Ausrüstung: dieselbe Kette ohne Ausrüstung, die Zeit spart"],
-  ["gear", "Ausrüstung", "Mit deiner Ausrüstung — die Zahl des Rangs, durchs Orderbuch gemessen"],
+  ["gear", "Ausrüstung", "Mit deiner Ausrüstung, ohne Trank"],
   ["tools", "Werkzeuge", "Guardian-Werkzeuge (Mallet, Lamp, Spoon) — fest ausgerüstet, im Rang"],
   ["storage", "Lager", "Seed und Material Storage — fest gebaut, im Rang"],
-  ["potion", "Trank", "Potion of Trickery — verbraucht, NICHT im Rang"],
+  ["potion", "Trank", "Zusätzliches Gold je Stunde mit Potion of Trickery"],
 ];
 
 /* Die Legende schaltet Zuschläge weg (gewünscht am 03.12.2026): Ausrüstung,
@@ -7168,6 +7168,10 @@ function mktLegend() {
  *  weiter mit dem Rezeptnamen, an ihm hängt der Verlauf. */
 function mktName(item) {
   return (M.names && M.names[item]) || item;
+}
+
+function mktSource(z) {
+  return z.source === "Papier" ? " · Schätzung" : "";
 }
 
 /** Eine Kachel: was, wie viel, welches Item. */
@@ -7246,13 +7250,14 @@ function mktPrice(z) {
 }
 
 function mktBasisSwitch(top) {
-  const any = top.some((z) => (z.avg_month !== null && z.avg_month !== undefined)
-                              || (z.gold_24h !== null && z.gold_24h !== undefined));
-  if (!any) return null;     // ein Lauf von vor den Schnitten: nichts umzuschalten
+  const available = MKT_BASES.filter(([key, , field]) =>
+    key === "now" || top.some((z) => z[field] != null));
+  if (!available.some(([key]) => key === marketBasis)) marketBasis = "now";
+  if (available.length === 1) return null;
   return el("div", {},
     el("div", {class: "mkt-basis"},
       el("span", {class: "hint"}, "Preis:"),
-      segment(MKT_BASES.map(([key, label]) => ({value: key, text: label})), marketBasis,
+      segment(available.map(([key, label]) => ({value: key, text: label})), marketBasis,
               (key) => { marketBasis = key; marketRenderMiddle(); })),
     marketBasis === "now" ? null : el("p", {class: "hint mkt-which",
       title: marketBasis === "day24"
@@ -7284,6 +7289,9 @@ function mktDayMark(z) {
 }
 
 function mktBadge(z) {
+  if (z.source === "Papier")
+    return el("span", {class: "mkt-badge", title: "Papierwert aus dem besten Preis. "
+      + "Der Verkauf einer ganzen Stunde wurde nicht durchs Orderbuch gemessen."}, "Schätzung");
   const day = mktDayMark(z);
   if (z.vs_month === null || z.vs_month === undefined) return el("span", {class: "mkt-badge"}, day);
   const pct = Math.round(z.vs_month * 100);
@@ -7318,7 +7326,7 @@ function mktRow(z, scale) {
     : Math.max(0, Math.min(mktPart(z, "tools"), gear - plain - storage));
   return el("button", {
     class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
-    title: mktName(z.item) + "\nohne Ausrüstung: " + mktGold(z.standard)
+    title: mktName(z.item) + mktSource(z) + "\nohne Ausrüstung: " + mktGold(z.standard)
       + "\nmit Ausrüstung (" + mktBasis()[1] + "): " + mktGold(value)
       + "\ndavon Lager: " + mktPlus(storage)
       + "\ndavon Guardian-Werkzeuge: " + mktPlus(tools)
@@ -7383,20 +7391,20 @@ function marketRenderMiddle() {
         bonus = most("potion");
   target.appendChild(el("div", {class: "mkt-tiles"},
     mktTile("Standard (bestes)", mktGold(plain.standard), mktName(plain.item)),
-    mktTile("Mit Ausrüstung", mktGold(best.gear), mktName(best.item)),
+    mktTile("Gold/h auf Platz 1", mktGold(best.rank_gold ?? best.gear),
+            mktName(best.item) + mktSource(best)),
     mktTile("Mit Trank (bestes)", mktGold(potion.with_potion),
             mktName(potion.item) + (potion.potion === null || potion.potion === undefined ? "" : " " + mktPlus(potion.potion))),
     mktTile("Grösster Trank-Bonus", mktPlus(bonus.potion), mktName(bonus.item))));
 
   const card = el("div", {class: "share-card mkt-card"},
     heading("BESTE ITEMS — GOLD PRO STUNDE",
-      "Die besten selbst farmbaren Items des letzten Laufs, sortiert nach der "
-      + "Zahl des Rangs (mit Ausrüstung, durchs Orderbuch gemessen). Ketten mit "
+      "Die besten selbst farmbaren Items dieses Laufs mit deinen Spielboni. "
+      + "Schätzungen stehen mit ihrer Preisquelle dabei. Ketten mit "
       + "Zukauf fehlen. Ein Klick auf eine Zeile zeigt rechts ihren Verlauf.", "market-top"),
     // Welcher Lauf hier steht — sonst sieht ein alter aus wie der heutige.
     el("p", {class: "hint mkt-which"},
-      (M.selected_run ? "Lauf vom " + repBegin(M.selected_run)
-                      : "Letzter Lauf vom " + repBegin((top[0] && top[0].date) || M.created))
+      (M.selected_run ? "Lauf vom " : "Letzter Lauf vom ") + repBegin(top[0].date || M.created)
       + (top.some((z) => z.standard !== null && z.standard !== undefined) ? "."
          : " — damals ohne Standard und Trank erfasst.")),
     mktBasisSwitch(top), mktLegend(), mktChart(top));
@@ -7431,12 +7439,13 @@ function marketRenderRight() {
     target.appendChild(bodyEl);
     return;
   }
-  const highest = series.reduce((m, z) => Math.max(m, z.gear || 0), 0) || 1;
+  const highest = series.reduce((m, z) => Math.max(m, z.rank_gold ?? z.gear ?? 0), 0) || 1;
   const card = el("div", {class: "share-card"});
   for (const z of series) {
-    card.appendChild(repRank(repBegin(z.date), mktGold(z.gear), (z.gear || 0) / highest,
+    const gold = z.rank_gold ?? z.gear;
+    card.appendChild(repRank(repBegin(z.date), mktGold(gold), (gold || 0) / highest,
       // Kurz: Platz und Standard. Die Boni stehen im Diagramm des gewählten Laufs.
-      "Platz " + z.place + " · Standard " + mktGold(z.standard)));
+      "Platz " + z.place + mktSource(z) + " · Standard " + mktGold(z.standard)));
   }
   bodyEl.appendChild(card);
   target.appendChild(bodyEl);

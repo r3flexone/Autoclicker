@@ -6,6 +6,7 @@ was der Reiter aus der Datei macht, dass eine fehlende Datei kein Fehler ist,
 dass ein Start nicht doppelt läuft und dass ein fehlendes Paket gesagt wird.
 """
 from ._harness import check, section
+from io import StringIO
 import json
 import os as _os
 import tempfile
@@ -25,13 +26,18 @@ from market_analysis.config import SUMMARY_JSON_PATH as _SJP     # noqa: E402
 _repo = Path(_bm.__file__).resolve().parents[3]
 check("der Reiter liest die Datei, die die Analyse schreibt",
       (_repo / _bm.MARKET_SUMMARY_FILE).resolve() == Path(_SJP).resolve())
-check("und relativ zum Arbeitsverzeichnis",
+check("die Dateinamen gelten relativ zum Repository",
       not Path(_bm.MARKET_SUMMARY_FILE).is_absolute()
       and not Path(_bm.MARKET_LOG_FILE).is_absolute())
 
 _cwd = _os.getcwd()
-_sandbox = tempfile.mkdtemp(prefix="markt_")
-_os.chdir(_sandbox)
+_sandbox = Path(tempfile.mkdtemp(prefix="markt_"))
+_workspace = _sandbox / "daten"
+_workspace.mkdir()
+_analysis_root = _sandbox / "analyse"
+_old_repo_root = _bm._repo_root
+_bm._repo_root = lambda: _analysis_root
+_os.chdir(_workspace)
 try:
     _seq = _SEQ(name="Farm", loop_phases=[_PHASE(name="A", steps=[_STEP(point_id=1)])],
                 points=[_CP(id=1, x=10, y=20, name="A")])
@@ -42,7 +48,7 @@ try:
           _z["available"] is False and _z["error"] == "" and _z["top"] == [])
     check("und kein Lauf gestartet", _z["run"]["started"] is False)
 
-    _file = Path(_bm.MARKET_SUMMARY_FILE)
+    _file = _analysis_root / _bm.MARKET_SUMMARY_FILE
     _file.parent.mkdir(parents=True, exist_ok=True)
     _row = lambda d, p, item, gear, std=None, pot=None: {     # noqa: E731
         "date": d, "place": p, "item": item, "gear": gear, "standard": std,
@@ -80,7 +86,7 @@ try:
     # ------------------------------------------------------------ Läufe wählen
     _runs = _b.market_data({"run": ""})["runs_list"]
     check("die Läufe: der letzte zuerst, dann die älteren, keiner doppelt",
-          [(r["date"], r["stamp"]) for r in _runs]
+          [(r["id"], r["stamp"]) for r in _runs]
           == [("", "2026-12-02 20:25"), ("2026-10-04 02:07", "2026-10-04 02:07"),
               ("2026-09-13 10:43", "2026-09-13 10:43")])
     check("und jeder nennt sein bestes Item",
@@ -93,6 +99,15 @@ try:
     check("ein Lauf, den es nicht gibt, fällt auf den letzten zurück",
           _b.market_data({"run": "1999-01-01 00:00"})["selected_run"] == "")
 
+    _same_minute = [dict(_row("2026-12-02 20:25", 1, "oak", n), run_id=key)
+                    for n, key in ((300, "neu"), (200, "mitte"), (100, "früh"))]
+    _file.write_text(json.dumps({"top": _same_minute[:1], "history": _same_minute}),
+                     encoding="utf-8")
+    _z = _b.market_data({"run": "mitte"})
+    check("drei Läufe in derselben Minute lassen sich einzeln wählen",
+          [r["id"] for r in _z["runs_list"]] == ["", "mitte", "früh"]
+          and _z["runs"] == 3 and [r["gear"] for r in _z["top"]] == [200])
+
     _file.write_text("{halb", encoding="utf-8")
     _z = _b.market_data()
     check("eine kaputte Datei wird gemeldet, nicht als leer verschwiegen",
@@ -100,10 +115,14 @@ try:
 
     # ------------------------------------------------------------ Start
     class _Proc:
-        def __init__(self, code=None):
+        def __init__(self, code=None, reply="STARTED"):
             self.code = code
+            self.stdout = StringIO(reply + "\n")
 
         def poll(self):
+            return self.code
+
+        def wait(self):
             return self.code
 
     _calls = []
@@ -118,9 +137,9 @@ try:
     try:
         _z = _b.market_run()
         check("die Analyse startet als eigener Prozess, nicht als Import",
-              len(_calls) == 1 and _calls[0][0][1:] == ["-m", "market_analysis.analysis"])
+              len(_calls) == 1 and _calls[0][0][1:] == ["-m", "market_analysis.run", "--studio"])
         check("im Repo, wo market_analysis liegt",
-              (Path(_calls[0][1]["cwd"]) / "market_analysis").is_dir())
+              Path(_calls[0][1]["cwd"]) == _analysis_root)
         check("und der Reiter weiss, dass sie läuft",
               _z["run"]["running"] and _z["message"] == "Analyse gestartet.")
         _z = _b.market_run()
@@ -128,10 +147,15 @@ try:
               and "läuft schon" in _z["message"])
 
         _proc.code = 1
-        Path(_bm.MARKET_LOG_FILE).write_text(
+        _file.write_text(json.dumps({"top": _same_minute[:1], "history": _same_minute}),
+                         encoding="utf-8")
+        (_analysis_root / _bm.MARKET_LOG_FILE).write_text(
             "Traceback (most recent call last):\n"
             "ModuleNotFoundError: No module named 'pandas'\n", encoding="utf-8")
-        _run = _b.market_data()["run"]
+        _z = _b.market_data({"run": "mitte"})
+        _run = _z["run"]
+        check("bei einem Abbruch bleibt der gewählte ältere Lauf stehen",
+              _z["selected_run"] == "mitte")
         check("ein Abbruch wird als Abbruch gemeldet",
               _run["running"] is False and _run["ok"] is False)
         check("mit den letzten Zeilen der Ausgabe",
@@ -139,9 +163,14 @@ try:
         check("und ein fehlendes Paket nennt den Befehl, der es installiert",
               "market_analysis/requirements.txt" in _run["hint"])
 
+        _proc = _Proc(75, "BUSY")
+        _z = _b.market_run()
+        check("ein Lauf in einem anderen Fenster meldet den belegten Start",
+              "läuft schon" in _z["message"] and _z["selected_run"] == "mitte")
+
         _proc = _Proc()
         _z = _b.market_run()
-        check("nach dem Ende geht ein neuer Start", len(_calls) == 2 and _z["run"]["running"])
+        check("nach dem Ende geht ein neuer Start", len(_calls) == 3 and _z["run"]["running"])
         # Wer gerade einen alten Lauf ansieht, bekommt nach dem Ende den neuen —
         # sonst stünde nach „Analyse starten“ das Alte da.
         _file.write_text(json.dumps({"created": "2026-12-03 08:00",
@@ -157,7 +186,23 @@ try:
         check("ein sauberes Ende ist ok und ohne Hinweis", _run["ok"] is True and _run["hint"] == "")
         check("und die Mitte springt auf den neuen Lauf",
               _z["selected_run"] == "" and _z["top"][0]["gear"] == 250000)
+
+        # stderr läuft in dieselbe Leitung: eine Warnung des Interpreters steht
+        # vor der Antwort. Gelesen wurde nur die erste Zeile — das Fenster meldete
+        # „Nicht gestartet“ und wartete auf das Ende der Analyse, die längst lief.
+        _proc = _Proc(None, "<frozen site>:1: Warning: veraltet\nSTARTED")
+        _z = _b.market_run()
+        check("eine Zeile vor der Antwort hält den Start nicht auf",
+              len(_calls) == 4 and _z["run"]["running"] and _z["message"] == "Analyse gestartet.")
+        _proc.code = 0
+        _proc = _Proc(1, "Traceback (most recent call last):\n"
+                         "ModuleNotFoundError: No module named 'market_analysis'")
+        _z = _b.market_run()
+        check("ohne Antwort steht im Fehler, was der Prozess gesagt hat",
+              not _z["run"]["running"] and "ModuleNotFoundError" in _z["message"]
+              and _z["message"].startswith("Nicht gestartet"))
     finally:
         _bm.subprocess.Popen = _old_popen
 finally:
+    _bm._repo_root = _old_repo_root
     _os.chdir(_cwd)

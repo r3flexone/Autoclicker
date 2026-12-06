@@ -1596,10 +1596,18 @@ ihre Blätter „Zusammenfassung" und „Verlauf"), der Reiter liest die Datei �
 dieselbe Regel wie bei `marktwert.json`, und dieselben zwei Tests halten den
 Import-Baum getrennt. Vier Regeln:
 
-- **Gestartet wird ein Prozess, kein Import** (`python -m market_analysis.analysis`,
-  im Repo, Ausgabe nach `analyse.log`). Sie braucht pandas und ein bis zwei
-  Minuten; das Fenster fragt alle zwei Sekunden nach, solange sie läuft, und
-  zeigt die letzten Zeilen. Ein zweiter Klick startet keine zweite.
+- **Den Start übernimmt ein eigener Prozess** (`python -m market_analysis.run --studio`).
+  Er reserviert den Ausgabeordner per SQLite-Schreibsperre, öffnet danach
+  `analyse.log` und meldet dem Fenster den Start vor dem ersten API-Abruf.
+  Der CLI-Einstieg verwendet dieselbe Sperre. Sie endet mit dem rechnenden
+  Prozess, auch wenn das Studio geschlossen wird oder der Lauf abstürzt.
+  Das Fenster zeigt alle zwei Sekunden die letzten Zeilen. Ein fehlgeschlagener
+  Lauf lässt den ausgewählten historischen Lauf stehen.
+  **Die Antwort (`STARTED`/`BUSY`) wird gesucht, nicht als erste Zeile
+  erwartet** (`_market_reply`). stderr läuft in dieselbe Leitung, und eine
+  Warnung des Interpreters steht vor der Antwort. Mit nur einer gelesenen Zeile
+  meldete das Fenster „Nicht gestartet“, während die Analyse lief, und wartete
+  dann auf deren Ende.
 - **Ein fehlendes Paket wird mit dem Befehl gemeldet**, der es installiert: die
   Pakete der Analyse stehen bewusst nicht in der `requirements.txt` des
   Autoclickers, und ohne den Hinweis stünde dort nur ein Traceback.
@@ -1619,7 +1627,11 @@ was mit dem Durchschnitt“): ein Umschalter über dem Diagramm wählt die Preis
 Gebot (die Zahl des Rangs) oder Ø Tag / Woche / Monat (Was-wäre-wenn aus der Analyse,
 `gold_at_averages`) —, und je Zeile steht der Abstand des Gebots zum Monatsschnitt mit
 Trendpfeil. Die Wahl ist reiner Ansichtszustand (`marketBasis`), gerechnet wird in der
-Analyse. Zeilen ohne Schnitt (nicht gemessen, NPC) werden blass statt mit 0 gezeichnet.
+Analyse. Zeilen ohne Schnitt (nicht gemessen, NPC) werden blass gezeichnet.
+Jeder Lauf bietet seine vorhandenen Preisbasen an. Fehlt die zuletzt gewählte
+Basis bei einem älteren Lauf, zeigt er „Jetzt“. Neue Dateien führen die Lauf-ID
+und die Preisquelle je Zeile. Das Datum beschriftet die Laufwahl, die ID unterscheidet
+auch Läufe in derselben Minute. Empfehlungen auf Papierwert sind als „Schätzung“ markiert.
 
 **Das Rot steht bei jeder Basis** (gewünscht am 03.12.2026). Gerechnet ist der Standard
 nur zum Gebot; die Seite überträgt ihn im Verhältnis Standard / mit Ausrüstung. Das
@@ -1643,15 +1655,12 @@ alte Läufe tragen es so, und ein Umbenennen risse den Verlauf entzwei.
 
 **Werkzeuge und Lager folgen dem Preisknopf, nur der Trank nicht** (gewünscht am
 03.12.2026: „die sollten ja auch auf den preis gerechnet werden“). Vorher standen sie
-bei jedem Knopf zum heutigen Gebot, und die Planke (Mallet) zählte auch im Gold/h zum
-Schnitt zum Gebot. Jetzt rechnet die Analyse die Drops der Werkzeuge zu **ihrem**
-Schnitt (`_side_at_averages`; nur die Drops — ein roher Rest, den das Buch nicht nimmt,
-bliebe sonst zum Schnitt voll stehen) und schreibt `tools_day` … `storage_24h`
-(`_bonus_cells`): der Papier-Wert der Drops folgt ihrem Preis, der Rest dem des
-Produkts — in der Übersicht
-stehen nur Ketten, die alles selbst farmen, und dort heisst gespartes Material mehr
-Stück. Die Seite liest sie über `mktPart()`; ein Lauf von davor fällt auf den Wert zum
-Gebot zurück. Der Trank bringt Gold, keinen Gegenstand — er hat keinen Preis.
+bei jedem Knopf zum heutigen Gebot. Die Analyse berechnet den Ertrag der gesamten
+Produktion jeweils mit und ohne Werkzeug oder Lager. Beide Varianten verwenden dieselben
+Gebote und ihre jeweiligen Produktionsmengen, Materialkosten und Nebenprodukte.
+Die Differenz für den gewählten Zeitraum ergibt den Bonus (`_bonus_cells`).
+Die Seite liest `tools_day` bis `storage_24h` über `mktPart()`. Bei älteren Läufen
+ohne diese Felder verwendet sie den Wert zum aktuellen Gebot. Der Trank bringt direkt Gold.
 
 **Die Legende schaltet** (gewünscht am 03.12.2026, `mktToggle()`): ein Klick blendet
 ein Stück in allen Balken aus, ein zweiter holt es zurück; aus heisst ausgegraut

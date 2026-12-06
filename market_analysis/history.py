@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS runs (
     code_version  TEXT NOT NULL,
     config_hash   TEXT NOT NULL,
     items         INTEGER NOT NULL DEFAULT 0,
-    notiz         TEXT NOT NULL DEFAULT ''
+    notiz         TEXT NOT NULL DEFAULT '',
+    uebersicht    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS items (
@@ -116,6 +117,7 @@ ITEM_COLUMNS = ("item", "item_id", "skill", "bid", "ask", "avg", "bid_vol", "ask
 # in einer vorhandenen Datei nicht an, `open_db` haengt sie an (s. `_add_missing`).
 # Alte Zeilen tragen dort NULL - "damals nicht erfasst", keine 0.
 ADDED_COLUMNS = {
+    "runs": (("uebersicht", "TEXT"),),
     "items": (("trank_h", "REAL"), ("gold_h_standard", "REAL"), ("lager_h", "REAL"),
               ("werkzeug_h", "REAL")),
     "daily": (("trank_h", "REAL"), ("gold_h_standard", "REAL"), ("lager_h", "REAL"),
@@ -214,7 +216,8 @@ def _add_missing(conn: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def run_ctx(conn: sqlite3.Connection, timestamp: datetime | None = None):
+def run_ctx(conn: sqlite3.Connection, timestamp: datetime | None = None, *,
+            summary: list | None = None):
     """Ein Lauf als Transaktion: committet erst, wenn der Block sauber durchlaeuft.
 
     Genau das ist "nur erfolgreiche Laeufe uebernehmen" - keine Statusspalte, die
@@ -223,9 +226,10 @@ def run_ctx(conn: sqlite3.Connection, timestamp: datetime | None = None):
     """
     now = timestamp or datetime.now()
     cur = conn.execute(
-        "INSERT INTO runs (ts, tag, code_version, config_hash) VALUES (?,?,?,?)",
+        "INSERT INTO runs (ts, tag, code_version, config_hash, uebersicht) VALUES (?,?,?,?,?)",
         (now.isoformat(timespec="seconds"), now.strftime("%Y-%m-%d"),
-         code_version(), config_hash()),
+         code_version(), config_hash(),
+         json.dumps(summary, ensure_ascii=False, allow_nan=False) if summary is not None else None),
     )
     run_id = cur.lastrowid
     try:
@@ -380,31 +384,58 @@ def trend_rows(conn: sqlite3.Connection, item: str, limit: int = 30) -> list:
 
 
 def summary_rows(conn: sqlite3.Connection, runs: int, top: int) -> list:
-    """Die besten `top` selbst farmbaren Items je Lauf, fuer die letzten `runs` Laeufe.
+    """Die exportierten Plätze und Werte je Lauf, jüngster zuerst.
 
-    Juengster Lauf zuerst, innerhalb eines Laufs nach Rang. "Selbst farmbar" heisst:
-    ohne `PURCHASE_WARNING` - eine Kette mit Zukauf steht in der Empfehlung, gehoert
-    aber nicht in eine Uebersicht, die "was farme ich" beantwortet (otherworldly_bar
-    mit 0,03 Stueck je Stunde stuende sonst bei jedem Lauf ganz oben). Gezaehlt wird
-    der Platz unter den selbst farmbaren, nicht der Rang der Empfehlung.
-    Nur Laeufe mit Detailzeilen: was schon zu Tageswerten verdichtet ist, hat
-    keinen Rang mehr.
+    Neue Läufe speichern ihren vollständigen Stand zusammen mit den Detailzeilen.
+    Frühere Laufdatenbanken kennen nur einen Teil davon. Bei ihnen kommen Rang
+    und Gebot aus den damals gespeicherten Daten, fehlende Messungen bleiben leer.
     """
-    run_ids = [z["id"] for z in conn.execute(
-        "SELECT id FROM runs WHERE id IN (SELECT DISTINCT run_id FROM items) "
-        "ORDER BY id DESC LIMIT ?", (max(1, runs),))]
+    if runs <= 0 or top <= 0:
+        return []
+    saved = conn.execute(
+        "SELECT id, ts, uebersicht FROM runs "
+        "WHERE id IN (SELECT DISTINCT run_id FROM items) ORDER BY id DESC LIMIT ?", (runs,))
     lines = []
-    for run_id in run_ids:
-        rows = conn.execute("""
-            SELECT r.ts, i.item, i.skill, i.gold_h_standard, i.gold_h_real, i.gold_h,
-                   i.trank_h, i.lager_h, i.werkzeug_h, i.verkaufsweg
-            FROM items i JOIN runs r ON r.id = i.run_id
-            WHERE i.run_id = ? AND i.rang IS NOT NULL
-              AND instr(COALESCE(i.warnungen, ''), ?) = 0
-            ORDER BY i.rang LIMIT ?
-        """, (run_id, PURCHASE_WARNING, max(1, top))).fetchall()
-        lines.extend(dict(z, platz=n) for n, z in enumerate(rows, 1))
+    for run in saved:
+        if run["uebersicht"] is not None:
+            lines.extend(json.loads(run["uebersicht"])[:top])
+        else:
+            lines.extend(_legacy_summary(conn, run, top))
     return lines
+
+
+def _legacy_summary(conn: sqlite3.Connection, run, top: int) -> list:
+    """Die Zahlen eines Laufs ohne gespeicherte Übersicht, aus seinen Detailzeilen.
+
+    Gold/h enthält dort keinen Trank: `TRICKERY_GOLD_IN_GOLD_H` stand in keinem
+    dieser Läufe auf an, also steht der Trank-Bonus daneben und der Standard
+    gilt, wie er gespeichert ist. Hier wurde einmal aus dem Fingerabdruck
+    (`config_hash`) auf den Schalter geschlossen. Der Abdruck umfasst alle
+    Annahmen in CONFIG_HASH_KEYS, und nach jeder Änderung an einer davon
+    glich er keinem der beiden Schalterwerte mehr: an der echten Historie
+    standen bei 35 von 45 Läufen Standard und Trank leer, obwohl beide
+    gespeichert waren.
+    """
+    rows = conn.execute("""
+        SELECT item, bid, gold_h_standard, gold_h_real, gold_h,
+               trank_h, lager_h, werkzeug_h, verkaufsweg
+        FROM items WHERE run_id = ? AND rang IS NOT NULL
+          AND instr(COALESCE(warnungen, ''), ?) = 0
+        ORDER BY rang LIMIT ?
+    """, (run["id"], PURCHASE_WARNING, top))
+    result = []
+    for place, row in enumerate(rows, 1):
+        measured = row["gold_h_real"] is not None
+        gold = row["gold_h_real"] if measured else row["gold_h"]
+        potion = row["trank_h"]
+        both = gold + potion if gold is not None and potion is not None else None
+        result.append({"run_id": f"sqlite-{run['id']}", "date": run["ts"].replace("T", " ")[:16],
+                       "place": place, "item": row["item"], "rank_gold": gold,
+                       "gear": gold, "with_potion": both, "potion": potion,
+                       "source": "Orderbuch" if measured else "Papier",
+                       "standard": row["gold_h_standard"], "sold_to": row["verkaufsweg"],
+                       "storage": row["lager_h"], "tools": row["werkzeug_h"], "bid": row["bid"] or None})
+    return result
 
 
 def last_runs(conn: sqlite3.Connection, count: int = 5) -> list:

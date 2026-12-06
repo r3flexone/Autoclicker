@@ -234,12 +234,12 @@ CASES = {
         "            if name not in present:", "            if False:",
         "test_market_analysis.HistoryTest.test_alte_datenbank_bekommt_die_neuen_spalten"),
     "summary-skips-purchase": (
-        "market_analysis.history", "summary_rows",
-        "AND instr(COALESCE(i.warnungen, ''), ?) = 0", "AND instr(COALESCE(i.warnungen, ''), ?) >= 0",
+        "market_analysis.history", "_legacy_summary",
+        "AND instr(COALESCE(warnungen, ''), ?) = 0", "AND instr(COALESCE(warnungen, ''), ?) >= 0",
         "test_market_analysis.HistoryTest.test_verlauf_zeigt_die_selbst_farmbaren_je_lauf"),
     "gold-at-average-side-yield": (
         "market_analysis.orderbook", "gold_at_averages",
-        "+ side_per_hour - cost_per_hour)", "- cost_per_hour)",
+        "+ side - cost_per_hour)", "- cost_per_hour)",
         "test_market_analysis.OrderbookTest.test_gold_zum_schnitt_rechnet_wie_das_gebot"),
     "material-storage-logs": (
         "market_analysis.recipes", "cost_factor",
@@ -251,7 +251,7 @@ CASES = {
         "test_market_analysis.RecipeTest.test_ohne_lager_faellt_nur_das_lager_weg"),
     "mallet-plank-drop": (
         "market_analysis.pricing", "resolve_chain",
-        "side_yield, side_items = _bonus_drops(recipe, actions_needed, market_map, item_info_map)",
+        "side_yield, side_items = bonus_drops(recipe, actions_needed, market_map, item_info_map)",
         "side_yield, side_items = 0.0, ()",
         "test_market_analysis.ChainTest.test_mallet_gibt_je_aktion_eine_planke_dazu"),
     "lamp-only-above-coal": (

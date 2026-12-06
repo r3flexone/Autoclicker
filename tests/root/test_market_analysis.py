@@ -1,15 +1,15 @@
 """Feste Referenzwerte für die reine Marktberechnung.
 
 Fast alles hier läuft **ohne pandas** – das ist kein Zufall, sondern der Grund,
-warum `pricing.py` und `history.py` überhaupt eigene Module sind. Die CI
-installiert pandas nicht, und solange die rechnende Logik zwischen DataFrames
-und Excel-Formatierung in `analysis.py` lag, lief sie in keinem einzigen Test.
-Die eine Ausnahme ist `MeasurementRankingTest` am Ende: sie braucht
-`analysis.py` und wird ohne pandas übersprungen und gesagt.
+warum `pricing.py` und `history.py` eigene Module sind. Die volle CI-Variante
+installiert zusätzlich die Analysepakete und prüft Messung und Excel-Export.
 """
 
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 import warnings
@@ -66,6 +66,36 @@ def _recipe(name, skill, item_id, base_time, amount=1, costs=None, xp=0.0):
         "ItemAmount": amount, "ExpReward": xp, "Costs": costs or [],
         "TaskId": item_id, "LevelRequirement": 1,
     })
+
+
+class MarketStartTest(unittest.TestCase):
+    def test_zweiter_prozess_erhaelt_das_protokoll_und_absturz_gibt_sperre_frei(self):
+        from market_analysis.run import run_locked
+        repo = Path(__file__).resolve().parents[2]
+        command = ("import os\nfrom market_analysis.run import run_locked\n"
+                   "def analyze():\n"
+                   "    print('bereit', flush=True)\n"
+                   "    input()\n"
+                   "    os._exit(19)\n"
+                   "raise SystemExit(run_locked(analyze, folder='.'))")
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "analyse.log"
+            log.write_text("erster Lauf", encoding="utf-8")
+            with subprocess.Popen([sys.executable, "-c", command], cwd=folder,
+                                  env=dict(os.environ, PYTHONPATH=str(repo)),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+                try:
+                    self.assertEqual(owner.stdout.readline().strip(), "bereit")
+                    rejected = run_locked(lambda: self.fail("zweiter Lauf gestartet"),
+                                          studio=True, folder=folder)
+                    self.assertEqual(rejected, 75)
+                    self.assertEqual(log.read_text(encoding="utf-8"), "erster Lauf")
+                finally:
+                    # Der Besitzer der Sperre beendet sich ohne close()/finally.
+                    # Unter Windows ist das Popen-Handle allein nur der venv-Starter.
+                    owner.communicate("\n", timeout=10)
+                self.assertEqual(owner.returncode, 19)
+            self.assertEqual(run_locked(lambda: 17, folder=folder), 17)
 
 
 class RecipeTest(unittest.TestCase):
@@ -1060,6 +1090,7 @@ class HistoryTest(unittest.TestCase):
         old_schema = old_schema.replace(
             "    trank_h   REAL,\n    gold_h_standard REAL,\n    lager_h   REAL,\n"
             "    werkzeug_h REAL,\n", "")
+        old_schema = old_schema.replace(",\n    uebersicht    TEXT", "")
         for added in ("trank_h", "lager_h", "werkzeug_h"):
             self.assertNotIn(added, old_schema)
         import sqlite3
@@ -1068,6 +1099,7 @@ class HistoryTest(unittest.TestCase):
         raw.close()
         conn = history.open_db(path)
         try:
+            self.assertIn("uebersicht", {z[1] for z in conn.execute("PRAGMA table_info(runs)")})
             for table in ("items", "daily"):
                 columns = {z[1] for z in conn.execute(f"PRAGMA table_info({table})")}
                 self.assertLessEqual({"trank_h", "gold_h_standard", "lager_h", "werkzeug_h"},
@@ -1101,9 +1133,9 @@ class HistoryTest(unittest.TestCase):
                 self._row("pine", rang=4),
                 self._row("ungemessen", rang=None)])
         rows = history.summary_rows(self.conn, runs=5, top=2)
-        self.assertEqual([(z["item"], z["platz"]) for z in rows],
+        self.assertEqual([(z["item"], z["place"]) for z in rows],
                          [("anglerfish", 1), ("oak", 2), ("oak", 1)])
-        self.assertEqual(rows[2]["gold_h_real"], 200)
+        self.assertEqual(rows[2]["gear"], 200)
         self.assertEqual(len(history.summary_rows(self.conn, runs=1, top=10)), 3)
 
     def test_verlauf_kappt_bei_limit_zeilen(self):
@@ -1112,6 +1144,33 @@ class HistoryTest(unittest.TestCase):
                 history.write_items(self.conn, run_id, [self._row()])
         self.assertEqual(len(history.trend_rows(self.conn, "oak")), 4)
         self.assertEqual(len(history.trend_rows(self.conn, "oak", limit=2)), 2)
+
+    def test_alte_laeufe_in_derselben_minute_behalten_getrennte_ids(self):
+        for second in (10, 45):
+            with history.run_ctx(self.conn, datetime(2026, 12, 1, 9, 30, second)) as run_id:
+                history.write_items(self.conn, run_id, [self._row()])
+        first, second = history.summary_rows(self.conn, 2, 1)
+        self.assertEqual(first["date"], second["date"])
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertEqual(first["bid"], 76)
+
+    def test_alter_lauf_behaelt_standard_und_trank_nach_einer_configaenderung(self):
+        """Ein Lauf ohne gespeicherte Übersicht zeigt seine Zahlen auch dann, wenn
+        sich danach eine Annahme in CONFIG_HASH_KEYS geändert hat.
+
+        Der Verlauf schloss aus dem Fingerabdruck auf den Trankschalter und liess
+        Standard und Trank leer, sobald der Abdruck keinem der beiden Werte von
+        heute glich — an der echten Historie traf das 35 von 45 Läufen. Der
+        Schalter stand in keinem Lauf ohne Übersicht auf an; Gold/h enthält
+        dort also nie einen Trank.
+        """
+        with patch.object(cfg, "FARMING_TRICKERY_SAVE", cfg.FARMING_TRICKERY_SAVE + 0.1):
+            with history.run_ctx(self.conn) as run_id:
+                history.write_items(self.conn, run_id, [self._row(gold_h_real=120, trank_h=20,
+                                                                   gold_h_standard=70)])
+        saved = history.summary_rows(self.conn, 1, 1)[0]
+        self.assertEqual((saved["rank_gold"], saved["gear"], saved["potion"], saved["with_potion"],
+                          saved["standard"]), (120, 120, 20, 140, 70))
 
     def test_leere_werte_bleiben_leer(self):
         """Ein fehlendes Gold/h ist nicht 0 – auch nicht in der Datenbank."""
@@ -1177,7 +1236,7 @@ class ExtendedJsonTest(unittest.TestCase):
             extended_json.load('{"a": NumberLong(1), "b": }')
 
 
-try:                                    # braucht pandas/requests/openpyxl - lokal ja, in CI nicht
+try:                                    # Die schlanken Umgebungen laufen ohne Analysepakete.
     from market_analysis import analysis as _analysis
     import pandas as _pd
 except ImportError:                     # pragma: no cover - wird gesagt, nicht verschwiegen
@@ -1223,6 +1282,70 @@ class MeasurementRankingTest(unittest.TestCase):
         df = _pd.DataFrame([dict(zip(columns, z)) for z in lines])
         df["Gold/h gewichtet"] = df["Gold/h"] * df["Verlässlichkeit"]
         return df
+
+    @staticmethod
+    def _wood_game():
+        log = {"Name": "oak", "BaseTime": 6000, "ItemReward": 100, "ItemAmount": 1,
+               "TaskId": 1, "LevelRequirement": 1, "Costs": []}
+        plank = dict(log, Name="oak_plank", ItemReward=201, TaskId=2,
+                     Costs=[{"Item": 100, "Amount": 1}])
+        return {"Items": {"Items": [{"ItemId": 100, "Name": "oak_log", "BaseValue": 20},
+                                    {"ItemId": 201, "Name": "oak_plank", "BaseValue": 55}]},
+                "Tasks": {"Woodcutting": [{"Items": [log]}],
+                          "Carpentry": [{"CustomId": "planks", "Items": [plank]}]}}
+
+    def test_einzelpruefung_zeigt_den_gemessenen_erlös_mit_werkzeugdrops(self):
+        from market_analysis import verify
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from sys import argv
+
+        market = {i: MARKET[i].copy() for i in (100, 201)}
+        game = self._wood_game()
+        book = {"highestBuyPricesWithVolume": [{"key": 150, "value": 1_000_000}]}
+        with (patch.object(_analysis, "load_market_map", return_value=market),
+              patch.object(_analysis, "load_game_data", return_value=game),
+              patch.object(_analysis, "fetch_orderbook_depth", return_value=book),
+              patch.object(cfg, "SHOW_REASON_ANALYSIS", True),
+              patch.object(verify.sys, "argv", [argv[0], "oak"]), redirect_stdout(StringIO()) as out):
+            self.assertEqual(verify.main(), 0)
+        recipe = normalize_recipe("Woodcutting", game["Tasks"]["Woodcutting"][0]["Items"][0])
+        actions = 3_600_000 / recipe["base_time_ms"]
+        units = actions * (recipe["item_amount"] + cfg.GUARDIAN_MALLET_PLANK_CHANCE)
+        expected = units * 150 * (1 - cfg.PLAYER_MARKET_TAX)
+        self.assertIn(f"Gold/h aktuell    {expected:,.0f}", out.getvalue())
+
+    def test_fehlgeschlagener_abruf_und_fehlgeschlagener_studioexport_liefern_fehlerstatus(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        with (tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()),
+              patch.object(_analysis, "OUTPUT_DIR", folder),
+              patch.object(_analysis, "load_last_run_stats", return_value=None),
+              patch.object(_analysis, "load_market_map", side_effect=RuntimeError("offline"))):
+            self.assertNotEqual(_analysis.main(), 0)
+        with (tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()),
+              patch.object(_analysis, "OUTPUT_DIR", folder),
+              patch.object(_analysis, "EXPORT_PATH", os.path.join(folder, "test.xlsx")),
+              patch.object(_analysis, "MARKET_VALUE_PATH", os.path.join(folder, "markt.json")),
+              patch.object(_analysis, "load_last_run_stats", return_value=None),
+              patch.object(_analysis, "save_run_stats") as save_stats,
+              patch.object(_analysis, "load_market_map", return_value=MARKET.copy()),
+              patch.object(_analysis, "load_game_data", return_value=self._wood_game()),
+              patch.object(_analysis, "fetch_orderbook_depth", return_value=OAK_BOOK),
+              patch.object(_analysis, "SHOW_PRICE_SENSITIVITY_CHART", False),
+              patch.object(_analysis, "HISTORY_ENABLED", True),
+              patch.object(_analysis, "build_history_df", side_effect=lambda current, **kw: current),
+              patch.object(_analysis, "write_history") as save_history,
+              patch.object(_analysis, "export_summary_json", side_effect=PermissionError("gesperrt"))):
+            self.assertNotEqual(_analysis.main(), 0)
+            self.assertTrue(os.path.isfile(_analysis.EXPORT_PATH))
+            # Eine gesperrte Studio-Datei kostet nur diese Datei: der Lauf ist
+            # durchgerechnet, und Historie, Laufkennzahlen und die Marktwerte des
+            # Item-Scans haben mit ihr nichts zu tun. Vorher brach `main()` hier ab.
+            save_history.assert_called_once()
+            save_stats.assert_called_once()
+            self.assertTrue(os.path.isfile(_analysis.MARKET_VALUE_PATH))
 
     def test_kandidaten_sind_alle_mit_gold_und_der_deckel_gilt(self):
         df = self._recommendation([
@@ -1673,6 +1796,101 @@ class MeasurementRankingTest(unittest.TestCase):
                           oak["Trank-Bonus/h"], oak["Mit Trank"]), (93_227, 239_043, 11_053, 250_096))
         self.assertEqual(oak["Datum"], "2026-12-02 20:00")
 
+    def test_farmrang_nimmt_das_meiste_gemessene_gold_vor_der_schaetzung(self):
+        rec = self._overview_rec()
+        # Der höchstgewichtete Fisch hat hier nur einen geschätzten Ertrag.
+        rec["Gold/h Quelle"] = ["Orderbuch", "Papier", "Orderbuch"]
+        first = _analysis.build_summary_df(rec, top=1).iloc[0]
+        self.assertEqual((first["Item"], first["Gold/h Quelle"], first["Gold/h aktuell"]),
+                         ("oak", "Orderbuch", 239_043))
+        # Sobald alle als gemessen gelten, zählt das Netto-Gold auch bei einer
+        # abweichenden Reihenfolge der nach Verlässlichkeit sortierten Liste.
+        rec["Gold/h Quelle"] = "Orderbuch"
+        first = _analysis.build_summary_df(rec.iloc[::-1], top=1).iloc[0]
+        self.assertEqual(first["Item"], "anglerfish")
+
+    def test_ein_aktiver_trank_steckt_einmal_im_rang_und_je_preisbasis(self):
+        rec = self._overview_rec().query("Item == 'oak'").copy()
+        rec["Gold/h realistisch"], rec["Trank-Bonus/h"] = 120, 20
+        reason = _pd.DataFrame([{"Item": "oak", "Gold/h zum Ø 1 Tag": 160, "Gold/h über 24 h": 90}])
+        with patch.object(_analysis, "TRICKERY_GOLD_IN_GOLD_H", True):
+            row = _analysis.build_summary_df(rec, df_reason=reason).iloc[0]
+            variant = _pd.DataFrame([{"ItemID": 1, "Gold/h (Eigenherstellung)": 70, "Trank-Bonus/h": 10}])
+            plain = _analysis.merge_chain_variant(variant, variant).iloc[0][_analysis.PLAIN_COLUMN]
+        self.assertEqual((row["Mit Ausrüstung"], row["Trank-Bonus/h"], row["Mit Trank"],
+                          row["Gold/h aktuell"], row["Gold/h Ø Tag"], row["Gold/h 24 h"], plain),
+                         (100, 20, 120, 120, 140, 70, 60))
+
+    def test_excel_tagesrang_prueft_auch_aktivitaeten_hinter_der_stunden_topliste(self):
+        names = [f"farm_{i}" for i in range(20)]
+        rec = _pd.DataFrame({
+            "Item": names, "Alles selbst farmbar": [False] + [True] * 19,
+            "Gold/h realistisch": list(range(100, 80, -1)), "Trank-Bonus/h": 10,
+            "Warnung": [None] * 18 + ["Top-Gebot dünn", None],
+        })
+        # Die ersten beiden Kandidaten hätten über 24 h Verlust bzw. keine
+        # Messung. Eine Null muss beide Fälle vom positiven Ertrag unterscheiden.
+        reason = _pd.DataFrame({"Item": names[:2] + names[3:],
+                                "Gold/h über 24 h": [999, -1] + [0] * 15 + [78, 81]})
+        chain = _pd.DataFrame({"Item": names, "Farmaktivität": names, "Farm-Schritte": [1] * 19 + [3]})
+        with patch.object(_analysis, "TRICKERY_GOLD_IN_GOLD_H", True):
+            farms = _analysis.build_summary_df(rec, top=None, df_reason=reason)
+            hour, day = _analysis.build_excel_rankings(farms, chain, rec, reason)
+        self.assertEqual(len(hour), 19)
+        self.assertNotIn(names[-1], list(hour.head(15)["Item"]))
+        self.assertNotIn(names[0], list(day["Item"]))
+        self.assertEqual(day.iloc[0][["Item", "Platz", "Gold/h 24 h", "Farm-Schritte"]].tolist(),
+                         [names[-1], 1, 81, 3])
+        self.assertEqual(day.iloc[1]["Absatzwarnung"], "Top-Gebot dünn")
+        self.assertEqual(hour.set_index("Item").loc[names[-1], "Gold/h 24 h"], 81)
+        self.assertEqual(farms.set_index("Item").loc[names[-1], "Gold/h 24 h"], 71)
+        self.assertEqual(day.iloc[-3]["Gold/h 24 h"], 0)
+        self.assertEqual(day.iloc[-2]["Gold/h 24 h"], -1)
+        self.assertTrue(_pd.isna(day.iloc[-1]["Platz"]))
+        self.assertTrue(_pd.isna(day.iloc[-1]["Gold/h 24 h"]))
+
+    def test_excel_ohne_orderbuch_laesst_den_tagesrang_leer(self):
+        rec = self._overview_rec()
+        farms = _analysis.build_summary_df(rec, top=None)
+        empty = _pd.DataFrame()
+        hour, day = _analysis.build_excel_rankings(farms, empty, rec, empty)
+        self.assertEqual(list(hour["Gold/h Quelle"]), ["Papier", "Papier"])
+        self.assertEqual(list(hour["Platz"]), [1, 2])
+        self.assertTrue(day[["Platz", "Gold/h 24 h"]].isna().all().all())
+
+    def test_archiv_haelt_genau_die_ausgabe_einschliesslich_papierplaetzen(self):
+        path = os.path.join(tempfile.mkdtemp(), "verlauf.sqlite")
+        now = datetime.now()
+        rec = self._overview_rec()
+        rec["Gold/h Quelle"] = ["Orderbuch", "Papier", "Orderbuch"]
+        reason = _pd.DataFrame([{"Item": "oak", "Gold/h realistisch": 239_043, "Ø 1 Tag": 99,
+                                 "Gold/h zum Ø 1 Tag": 333_313, "Werkzeuge zum Ø 1 Tag": 25000,
+                                 "Gold/h über 24 h": 180000, "Tiefster Preis über 24 h": 42}])
+        first = _analysis.build_summary_df(rec, when=now, df_reason=reason, products={"oak": "oak_log"})
+        chain = _pd.DataFrame([{"Item": name, "FullySelfSufficient": True} for name in rec["Item"]])
+        _analysis.write_history(chain, reason, [], rec, first, path=path, when=now)
+        # Gleiche Anzeigeminute, ein neuer Lauf ohne Orderbuchmessung.
+        paper = rec.assign(**{"Gold/h Quelle": "Papier"})
+        second = _analysis.build_summary_df(paper, when=now)
+        _analysis.write_history(chain, _pd.DataFrame(), [], paper, second, path=path, when=now)
+        live = _analysis.build_summary_df(paper, when=now)
+        restored = _analysis.build_history_df(live, path)
+        out = os.path.join(os.path.dirname(path), "studio.json")
+        _analysis.export_summary_json(live, restored, out)
+        saved = json.loads(Path(out).read_text(encoding="utf-8"))
+        self.assertEqual(len({r["run_id"] for r in saved["history"]}), 3)
+        self.assertEqual(saved["history"][2:4], _analysis._summary_records(second))
+        self.assertEqual(saved["history"][4:], _analysis._summary_records(first))
+        oak = saved["history"][4]
+        self.assertEqual((oak["product"], oak["avg_day"], oak["tools_day"], oak["gold_day"],
+                          oak["gold_24h"], oak["price_24h_low"], oak["source"]),
+                         ("oak_log", 99, 25000, 333_313, 180000, 42, "Orderbuch"))
+        conn = history.open_db(path)
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM items WHERE rang IS NULL").fetchone()[0], 0)
+        finally:
+            conn.close()
+
     def test_verlauf_haengt_die_gespeicherten_laeufe_unter_den_aktuellen(self):
         """Gelesen wird vor dem Schreiben der Historie: der aktuelle Lauf kommt aus
         der Zusammenfassung, die alten aus der Datenbank - keiner doppelt, und ein
@@ -1764,31 +1982,77 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertAlmostEqual(plank["24h"], (net_player_price(15_000, 1.0) + 140 * 20) / 24)
 
     def test_werkzeuge_und_lager_folgen_dem_preis(self):
-        """Gebot 72 g, Ø Tag 99 g: das Lager waechst mit dem Preis des Produkts,
-        der Werkzeug-Bonus mit dem seiner Drops - der Rest (Spoon) wie das Produkt."""
-        values = {30: {"now": 15_000.0, "Avg1D": 18_000.0, "Avg7D": 15_000.0,
-                       "Avg30D": 12_000.0, "24h": 9_000.0}}
-        prices = {"Avg1D": 99, "Avg7D": 96, "Avg30D": None, "24h": 61.5}
-        # Papier: 16.000 der 20.000 sind Planken; das Buch gibt jetzt 15.000 dafuer.
-        # Papier wird gegen Papier gerechnet - der Rest ist 4.000, nicht 5.000.
-        cells = _analysis._bonus_cells(20_000.0, 10_000.0, frozenset({30}), 16_000.0,
-                                       values, 72, prices)
-        self.assertEqual(cells["Werkzeuge zum Ø 1 Tag"],
-                         round(4_000 * 99 / 72 + 16_000 * 18_000 / 15_000))
-        self.assertEqual(cells["Werkzeuge zum Ø 7 Tage"], round(4_000 * 96 / 72 + 16_000))
-        self.assertEqual(cells["Lager zum Ø 1 Tag"], round(10_000 * 99 / 72))
-        self.assertEqual(cells["Werkzeuge über 24 h"],
-                         round(4_000 * 61.5 / 72 + 16_000 * 9_000 / 15_000))
-        self.assertIsNone(cells["Werkzeuge zum Ø 30 Tage"])     # kein Schnitt, keine Zahl
-        self.assertEqual(set(cells), set(_analysis.BONUS_REASON_COLUMNS))
-        # Zum Gebot kommt der Papier-Wert unveraendert heraus.
-        same = _analysis._bonus_cells(20_000.0, 10_000.0, frozenset({30}), 16_000.0,
-                                      {30: dict.fromkeys(values[30], 15_000.0)}, 72,
-                                      dict.fromkeys(prices, 72))
-        self.assertEqual(same["Werkzeuge zum Ø 1 Tag"], 20_000)
-        # Ohne Drops (Spoon) folgt alles dem Produkt.
-        spoon = _analysis._bonus_cells(20_000.0, 0.0, frozenset(), 0.0, values, 72, prices)
-        self.assertEqual(spoon["Werkzeuge zum Ø 7 Tage"], round(20_000 * 96 / 72))
+        """Zwei Werkzeugplanken am Gebot, der Rest an den NPC. Lager bringt
+        mehr Hauptprodukt, aber das begrenzte Gebot reicht nur fuer 100 Stueck."""
+        rec = self._recommendation([(1, "holz", "Woodcutting", 21_000, "Spieler",
+                                     10, 100, 99, 100, 1, None)])
+        full = self._chain_frame({"Item": ["holz"], "ItemID": [1], "Stück/h": [105.0],
+                                  "RawMaterialCost/h": [0.0], "Nebenertrag/h": [9_900.0],
+                                  "Gold/h (Eigenherstellung)": [20_295.0],
+                                  "_side_items": [((2, 10, 10.0),)]})
+        without = full.copy()
+        without["_side_items"] = [()]
+        without["Nebenertrag/h"] = 0.0
+        without["Gold/h (Eigenherstellung)"] -= 9_900
+        plain = full.copy()
+        plain["Stück/h"] = 100.0
+        plain["Gold/h (Eigenherstellung)"] -= 495
+        chain = _analysis.add_tools_bonus(_analysis.add_storage_bonus(full, plain), without)
+        books = {1: {"highestBuyPricesWithVolume": [{"key": 100, "value": 100}],
+                     COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 100},
+                 2: {"highestBuyPricesWithVolume": [{"key": 1000, "value": 2}],
+                     COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 1100}}
+        out, reason = self._ranked("instant", rec.assign(**{_analysis.TOOLS_COLUMN: 9900,
+                                                          _analysis.STORAGE_COLUMN: 495}),
+                                   chain, books.get)
+        row = reason.iloc[0]
+        self.assertEqual(row["Gold/h realistisch"], 9900 + 50 + 1980 + 80)
+        self.assertEqual(out.iloc[0][_analysis.TOOLS_COLUMN], 2060)
+        self.assertEqual(out.iloc[0][_analysis.STORAGE_COLUMN], 50)
+        self.assertEqual(row["Werkzeuge zum Ø 1 Tag"], 10890)
+        self.assertEqual(row["Lager zum Ø 1 Tag"], 495)
+        self.assertEqual(row["Werkzeuge über 24 h"], round((1980 + 2380) / 24))
+        self.assertEqual(row["Lager über 24 h"], 50)
+        self.assertTrue(_pd.isna(row["Werkzeuge zum Ø 7 Tage"]))
+
+    def test_hauptplanken_und_bonusplanken_teilen_sich_das_orderbuch(self):
+        rec = self._recommendation([(1, "oak_plank", "Carpentry", 16_335, "Spieler", 10,
+                                     100, 148.5, 150, 1.0, None)])
+        before = self._chain_frame({"Item": ["oak_plank"], "ItemID": [1], "Stück/h": [100.0],
+                                    "RawMaterialCost/h": [0.0], "Nebenertrag/h": [0.0],
+                                    "Gold/h (Eigenherstellung)": [14_850.0]})
+        full = before.copy()
+        full["_side_items"] = [((1, 10.0, 10.0),)]
+        full["Nebenertrag/h"] = 1_485
+        full["Gold/h (Eigenherstellung)"] += 1_485
+        books = {1: {"highestBuyPricesWithVolume": [{"key": 150, "value": 100}],
+                     "lowestSellPricesWithVolume": [{"key": 201, "value": 300}],
+                     COMPREHENSIVE_AVG_FIELDS["Avg1D"]: 200, cfg.COMPREHENSIVE_VOLUME_FIELD: 440}}
+        row = self._measure(rec, _analysis.add_tools_bonus(full, before), books.get).iloc[0]
+        self.assertEqual(row["Gold/h realistisch"], 14_950)
+        self.assertEqual(row["Gold/h über 24 h"], round((14_850 + 2540 * 10) / 24))
+        self.assertEqual(row["24 h vom Tageshandel"], 6)
+        self.assertEqual(row["Gold/h mit Geduld"], 110 * 198)
+        self.assertEqual(row["Gold/h zum Ø 1 Tag"], 110 * 198)
+        self.assertEqual(row[_analysis.TOOLS_COLUMN], 100)
+        self.assertEqual(row["Werkzeuge über 24 h"], 100)
+        self.assertEqual(row["Werkzeuge zum Ø 1 Tag"], 1980)
+
+    def test_besseres_detailgebot_gilt_nur_fuer_handelbare_produkte(self):
+        rec = self._recommendation([(1, "frei", "Mining", 1_000, "NPC-Vendor", 100,
+                                     10, 100, 50, 1, None),
+                                    (2, "gebunden", "Mining", 1_000, "NPC-Vendor", 100,
+                                     10, 100, None, 1, None)])
+        chain = self._chain_frame({"Item": ["frei", "gebunden"], "ItemID": [1, 2],
+                                   "Stück/h": [10, 10], "RawMaterialCost/h": [0, 0],
+                                   "Nebenertrag/h": [0, 0], "SpielerVerkaufMoeglich": [True, False]})
+        book = {"highestBuyPricesWithVolume": [{"key": 150, "value": 20}]}
+        out, _ = self._ranked("instant", rec, chain, lambda _: book)
+        self.assertEqual(list(out["Gold/h realistisch"]), [1485, 1000])
+        self.assertEqual(list(out["Verkauf an"]), ["Spieler", "NPC-Vendor"])
+        self.assertEqual(list(out["Erlös pro Stück"]), [148.5, 100])
+        self.assertEqual(out.iloc[0]["Spieler-Gebot (brutto)"], 150)
+        self.assertTrue(_pd.isna(out.iloc[1]["Spieler-Gebot (brutto)"]))
 
     def test_zum_schnitt_nur_die_werkzeug_drops(self):
         """Der rohe Rest bleibt beim Schnitt, was das Buch jetzt dafuer gibt -
@@ -1801,7 +2065,9 @@ class MeasurementRankingTest(unittest.TestCase):
     def test_24h_spanne_ohne_npc_preis_endet_beim_tiefsten_gebot(self):
         # 300 Stueck, 100 passen ins Buch; ohne NPC bleibt der Rest unverkauft.
         price = _analysis._day_price([(150, 60), (120, 40)], 300.0, 0.0)
-        self.assertEqual((price["low"], price["high"]), (120, 150))
+        self.assertEqual((price["low"], price["high"], price["avg"]), (120, 150, 138))
+        self.assertEqual(_analysis._day_price([(150, 100)], 300, 0)["avg"], 150)
+        self.assertIsNone(_analysis._day_price([], 300, 0))
         with_npc = _analysis._day_price([(150, 60), (120, 40)], 300.0, 20.0)
         self.assertEqual(with_npc["low"], 20.0)
 
@@ -1815,8 +2081,8 @@ class MeasurementRankingTest(unittest.TestCase):
         out = _analysis.add_tools_bonus(with_tools, without)
         self.assertEqual(list(out["_tool_drops"]), [frozenset({30}), frozenset()])
         self.assertEqual(list(out[_analysis.TOOLS_COLUMN]), [10.0, 0.0])
-        # Der Papier-Wert der Drops: Nebenertrag mit gegen ohne Werkzeuge.
-        self.assertEqual(list(out["_tool_drop_value"]), [7.0, 0.0])
+        self.assertEqual(out.iloc[0]["_without_tools"]["_side_items"],
+                         ((40, 1.0, 2.0),))
 
     def test_produktname_nur_wo_er_vom_rezept_abweicht(self):
         chain = _pd.DataFrame({"Item": ["oak", "anglerfish", "fremd"],
@@ -1834,6 +2100,50 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertEqual(book.sheetnames[:2], ["Zusammenfassung", "Verlauf"])
         self.assertEqual(len(book["Zusammenfassung"]._charts), 1)
         self.assertTrue(book["Verlauf"].auto_filter.ref)
+
+    def test_excel_verknuepft_die_filterbaren_horizonte_und_buendelt_die_details(self):
+        from openpyxl import load_workbook
+        from openpyxl.utils import get_column_letter
+        summary = _analysis.build_summary_df(self._overview_rec(), products={"oak": "oak_log"})
+        hour = summary.assign(**{"Farmaktivität": ["Anglerfisch angeln", "Eiche fällen"],
+                                 "Farm-Schritte": [1, 1], "Gold/h 24 h": [None, 200_000],
+                                 "24 h machbar": [None, "knapp"], "Absatzwarnung": ["", "Absatz knapp"]})
+        day = hour.iloc[::-1].assign(Platz=[1, None])
+        df = _analysis.build_single_step_df([_recipe("yew_log", "Woodcutting", 100, 8000)], MARKET, INFO)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "horizonte.xlsx")
+            _analysis.export_excel(df, _pd.DataFrame(), path, df_summary=summary.head(1),
+                                   df_history=summary, df_rank_hour=hour, df_rank_day=day)
+            book = load_workbook(path)
+            self.assertEqual(book.sheetnames[:3], ["Zusammenfassung", "Farmen 24 h", "Verlauf"])
+            for sheet, target in (("Zusammenfassung", "Farmen 24 h"), ("Farmen 24 h", "Zusammenfassung")):
+                ws = book[sheet]
+                headers = {cell.value: cell.column_letter for cell in ws[2]}
+                self.assertEqual(ws["C1"].hyperlink.location, f"'{target}'!A1")
+                self.assertEqual(ws.freeze_panes, "C3")
+                self.assertEqual(ws.auto_filter.ref, f"A2:{get_column_letter(ws.max_column)}4")
+                self.assertEqual(headers["Farm-Schritte"], "C")
+                self.assertEqual(headers["Netto-Gold/h (1 h)"], "D")
+                self.assertEqual(headers["Ø Netto-Gold/h (24 h)"], "E")
+                self.assertEqual(headers["Absatz über 24 h"], "H")
+                self.assertEqual(headers["Absatzwarnung"], "I")
+                self.assertEqual(ws["C3"].value, 1)
+                self.assertFalse(ws.sheet_properties.outlinePr.summaryRight)
+                for heading in ("Gebot", "Werkzeug-Bonus/h", "Lauf-ID"):
+                    dim = ws.column_dimensions[headers[heading]]
+                    self.assertTrue(dim.hidden)
+                    self.assertEqual(dim.outlineLevel, 1)
+                for heading in ("Absatzwarnung", "Mit Trank", "Produkt"):
+                    self.assertTrue(ws.column_dimensions[headers[heading]].collapsed)
+            self.assertEqual(book["Zusammenfassung"]["B3"].value, "Anglerfisch angeln")
+            ws = book["Farmen 24 h"]
+            self.assertEqual((ws["A3"].value, ws["B3"].value, ws["E3"].value,
+                              ws["H3"].value), (1, "Eiche fällen", 200_000, "knapp"))
+            self.assertEqual((ws["A4"].value, ws["B4"].value, ws["E4"].value),
+                             (None, "Anglerfisch angeln", None))
+            self.assertFalse(book["Zusammenfassung"]._charts[0].visible_cells_only)
+            self.assertEqual(book["Verlauf"].max_row, len(summary) + 1)
+            book.close()
 
     def test_lager_bonus_ist_mit_gegen_ohne_lager(self):
         """Eine Kette, die Erz schmilzt: mit Lager braucht sie weniger Erz, also
@@ -1934,9 +2244,10 @@ class MeasurementRankingTest(unittest.TestCase):
         # Passt der Tag ins oberste Gebot, ist der Preis das Gebot - ohne Spanne.
         top = _analysis._day_price(levels, 1000, 500.0)
         self.assertEqual((top["avg"], top["low"], top["high"]), (3350, 3350, 3350))
-        day = _analysis._day_test(levels, 1000 / 24, 500.0, False, None, 0.0, 0.0, 0.0, None)
+        day = _analysis._measure_production({"Stück/h": 1000 / 24}, 1, None, levels, 500.0,
+                                            False, ())
         self.assertAlmostEqual(day["price"]["avg"], 3350)
-        npc = _analysis._day_test(levels, 10, 500.0, True, None, 0.0, 0.0, 0.0, None)
+        npc = _analysis._measure_production({"Stück/h": 10}, 1, None, [], 500.0, True, ())
         self.assertEqual(npc["price"]["low"], 500.0)
         self.assertEqual(_analysis._day_price_cells(None)["Tiefster Preis über 24 h"], None)
 
@@ -1962,7 +2273,7 @@ class MeasurementRankingTest(unittest.TestCase):
         conn = history.open_db(":memory:")
         try:
             with history.run_ctx(conn) as run_id:
-                history.write_items(conn, run_id, _analysis.history_rows(df, _pd.DataFrame()))
+                history.write_items(conn, run_id, _analysis.history_rows(df, _pd.DataFrame(), _pd.DataFrame()))
             stored = {z["item"]: z for z in
                       conn.execute("SELECT item, avg, ask_vol FROM items").fetchall()}
         finally:

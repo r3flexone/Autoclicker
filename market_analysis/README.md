@@ -4,6 +4,15 @@ Zieht Marktpreise und Rezepte aus der Idle-Clans-API, rechnet für jedes farmbar
 Gold/h unter Berücksichtigung der Account-Upgrades und exportiert das Ergebnis nach
 Excel. Läuft eigenständig – kein Import aus `autoclicker/`, kein Windows nötig.
 
+**Was soll ich jetzt farmen?** Im Studio unter „Markt“ und im ersten Excel-Blatt
+steht auf Platz 1 das selbst farmbare Produkt mit dem höchsten gemessenen
+Nettoertrag je Stunde. Die Rechnung berücksichtigt die Zeit aller Arbeitsschritte,
+die in `config.py` eingestellten Boni, Nebenprodukte, Marktsteuer und Materialkosten.
+Sie verkauft die Stundenproduktion in die aktuellen Gebote und nutzt bei Bedarf den NPC.
+Das zweite Excel-Blatt „Farmen 24 h“ ordnet die Aktivitäten nach dem mittleren
+Nettoertrag je Stunde, wenn du einen ganzen Tag farmst und in dieselben Gebote verkaufst.
+Fehlt die Messung, erscheint die Stundenschätzung als „Papier“. Der Tagesrang bleibt leer.
+
 ```bash
 pip install -r market_analysis/requirements.txt
 python market_analysis/analysis.py
@@ -17,8 +26,10 @@ python market_analysis/analysis.py
 | Datei | Zweck |
 |---|---|
 | `analysis.py` | Hauptlauf: API → Rechnung → Excel + Chart |
+| `run.py` | Startet den Lauf für das Studio und sperrt parallele Analysen aus Studio und Konsole |
 | `pricing.py` | Verkaufsweg, Zutatenpreise, Ketten, Verlässlichkeit – die rechnende Schicht – und die Marktwert-Datei für den Autoclicker (`export_market_values`) |
 | `recipes.py` | Reine, separat getestete Rezept-Normalisierung |
+| `activities.py` | Bezeichnungen und Anzahl der Tätigkeiten aus den aufgelösten Rezeptketten |
 | `orderbook.py` | Reine Orderbuch-, Geduld- und Trendberechnungen |
 | `history.py` | Laufhistorie in SQLite: was das Überschreiben der Excel-Datei verliert |
 | `verify.py` | Einzelne Items nachrechnen: jeder Zwischenschritt, dazu eine Ingame-Checkliste |
@@ -31,12 +42,12 @@ Dateien musst du normalerweise nicht anfassen.
 **Warum `pricing.py` und `history.py` eigene Module sind:** dort stehen die
 Entscheidungen, an denen der ganze Lauf hängt – an wen wird verkauft, was kostet eine
 Zutat, was kostet eine Kette. Solange sie in `analysis.py` zwischen DataFrames und
-Excel-Formatierung lagen, waren sie nur prüfbar, wenn pandas installiert ist; die CI
-installiert es nicht, also lief genau der rechnende Teil in keinem Test. Beide Module
+Excel-Formatierung lagen, waren sie nur mit pandas prüfbar. Beide Module
 kommen ohne pandas, Excel und Netz aus und stehen deshalb in `test_market_analysis.py`.
 Dasselbe gilt für das Schreiben von `marktwert.json`: `export_market_values` lag in
 `analysis.py`, brauchte pandas aber nie – und sein Test hing deshalb an pandas und lief
-in der CI nicht.
+in der schlanken Testumgebung nicht. Die volle CI-Variante installiert auch die
+Analysepakete und prüft die Stundenrechnung, die Rangfolge und den Export.
 
 ```bash
 python market_analysis/verify.py oak titanium_bar tuna   # beliebige Rezeptnamen
@@ -47,15 +58,24 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 
 | Sheet | Bedeutung |
 |---|---|
-| **Zusammenfassung** | **Das Wichtigste auf einen Blick:** die besten `SUMMARY_TOP_N` (15) selbst farmbaren Items dieses Laufs in drei Stufen – Standard ohne Ausrüstung, mit Ausrüstung (die Zahl des Rangs), mit Trank – samt Balkendiagramm |
-| **Verlauf** | Dieselbe Übersicht für die letzten `SUMMARY_HISTORY_RUNS` (30) Läufe untereinander, jüngster oben, mit Filter (s. „Historie") |
-| **Empfehlung** | **Die Antwort:** was bringt am meisten Gold pro Zeit, und geht es an Spieler oder NPC. Eine Zeile pro Item, nach `Gold/h realistisch` sortiert (s. „Wonach die Empfehlung sortiert ist") |
-| **Begruendung** | **Warum** ist ein Item gut oder nicht: eine Stunde Produktion durch die echten Kaufgebot-Stufen im Player Shop gerechnet – für die besten `REASON_CANDIDATES` (30) der Papier-Liste |
-| **Ketten** | Alles selbst gefarmt, nichts zugekauft. **Das ist die Zahl, die zählt.** |
+| **Zusammenfassung** | Alle selbst farmbaren Kandidaten nach Netto-Gold/h für eine Stunde. Messungen stehen vor Schätzungen. |
+| **Farmen 24 h** | Dieselben Kandidaten nach dem mittleren Netto-Gold/h über 24 Stunden. Aktivitäten mit fehlendem Tageswert stehen am Ende ohne Platz. |
+| **Verlauf** | Die besten `SUMMARY_TOP_N` (15) der Stundenrangliste je Lauf, für die letzten `SUMMARY_HISTORY_RUNS` (30) Läufe. Der neueste steht oben. |
+| **Empfehlung** | Vergleich aller Kandidaten mit Verkaufsweg, Zukauf und Verlässlichkeit. Die Sortierung berücksichtigt auch die eingestellte Verkaufsstrategie. |
+| **Begruendung** | Erlös beim Verkauf einer Stunde Produktion durch die echten Kaufgebote, dazu Preisvergleiche und 24-h-Rechnung |
+| **Ketten** | Zeit, Produktion, Nebenprodukte und nötiger Zukauf je Herstellungskette |
 | **Realistisch_Farmbar** | Nur Ketten mit `FullySelfSufficient` – keine Zutat muss gekauft werden |
 | **Nach_Skill_Level** | Verkaufbare Items sortiert nach Skill und Level |
 | **Rohdaten** | Jedes Rezept einzeln, Zutaten zum Ask-Preis gekauft. Ungefiltert |
 | **Preis_Sensitivitaet** | Gold/h über die 10 aktuellen Orderbook-Preispunkte je Item, plus NPC-Vergleichswert |
+
+Der Link oberhalb jeder Rangliste wechselt den Zeitraum. Für eine einzige
+Tätigkeit im Spielfenster wähle im Spaltenfilter **Farm-Schritte** den Wert
+**1**. Beim Angeln zählt Auto-Cook zum selben Schritt. Bei Titanbarren zeigt die
+Spalte **Farmaktivität** Titanerz abbauen → Kohle abbauen → Titanbarren schmelzen.
+Der Marktstand steht in der Titelzeile. Die **+**-Zeichen über den Spalten öffnen
+Preisvergleiche, Bonuswerte und technische Angaben. „Absatz über 24 h“ bewertet
+den Verkauf in die Gebote dieses Marktstands.
 
 ### Empfehlung lesen
 
@@ -117,9 +137,9 @@ mit etwas Zukauf ist so unplanbar wie das Schwächere von beiden. **Ein Verlust 
 gewichtet** – mit dem Faktor mal genommen stünde eine verlustreiche Kette mit Zukauf
 (Faktor 0) über jedem anderen Verlust.
 
-Der Lauf druckt dieselbe Top-Liste auch in die Konsole – für die schnelle Antwort
-braucht man die Excel gar nicht zu öffnen. Abgewertete Ketten zeigen dort beide Zahlen:
-`3.227.359 (6.454.719)`.
+Die Konsole druckt dieselbe Farmrangliste wie das erste Excel-Blatt und das Studio.
+Die Gewichtung für Verlässlichkeit und die konfigurierbare Geduldsstrategie stehen
+im separaten Blatt „Empfehlung“.
 
 ### Preis-Sensitivität und Chart
 
@@ -169,10 +189,12 @@ den NPC wie bei jedem leeren Buch.
 Weicht das Orderbuch stark vom Listenpreis ab, sagt die Bewertung das dazu: Bulk-Endpoint
 und Orderbuch sind zwei Momentaufnahmen.
 
-Gemessen werden die besten `REASON_CANDIDATES` (30) der nach Papier-Gold/h vorsortierten
-Liste – parallel (`ORDERBOOK_PARALLEL`), ein paar Sekunden. Alle Items zu messen (`0`) geht,
-bringt aber nichts: ein Papier-Wert ist eine Obergrenze, das Buch kann ihn nur drücken, und
-Platz 80 wird dadurch nicht zu Platz 5. Abschalten mit `SHOW_REASON_ANALYSIS = False`.
+Standardmäßig misst die Analyse alle auf dem Papier rentablen Kandidaten
+(`REASON_CANDIDATES = 0`). Ist das beste Gebot nach wenigen Stücken aufgebraucht,
+kann ein zunächst niedriger platziertes Farmziel gewinnen. Die parallelen Abrufe
+(`ORDERBOOK_PARALLEL`) brauchen bei gedrosselter API mehrere Minuten. Ein positiver
+Wert für `REASON_CANDIDATES` begrenzt die Anzahl. `SHOW_REASON_ANALYSIS = False`
+liefert eine ausdrücklich als Papier gekennzeichnete Rangliste.
 
 **`Gold/h realistisch` ist in der Empfehlung bei jeder Zeile gefüllt.** Bei den gemessenen
 steht die Messung (gelb), bei allen anderen der Papier-Wert (grau, kursiv), und die Spalte
@@ -477,7 +499,7 @@ Ordner beantworten keine einzige Frage, ohne dass man sie alle öffnet.
 
 | Tabelle | Inhalt |
 |---|---|
-| `runs` | ein Eintrag je Lauf: Zeitpunkt, Codeversion, Config-Hash, Anzahl Items |
+| `runs` | Zeitpunkt, Codeversion, Config-Hash, Anzahl Items und die ausgegebene Farmübersicht mit Lauf-ID und allen gemessenen Preisbasen |
 | `items` | je Item und Lauf: Gebot, Angebot, gehandelter Tagesschnitt (`avg`), Volumen an beiden Bestpreisen, NPC-Preis, Kosten, Gold/h, gemessenes Gold/h, Verkaufsweg, Rang, Warnungen, Trank-Bonus (`trank_h`) und Standard ohne Ausrüstung (`gold_h_standard`) |
 | `orderbook` | Gebots- und Angebotsstufen – nur für die `HISTORY_ORDERBOOK_TOP_N` besten Kandidaten |
 | `daily` | verdichtete Tageswerte, wenn die Detailzeilen zu alt geworden sind |
@@ -535,6 +557,14 @@ die Excel-Datei darf also weiter überschrieben werden.
 - **Ein alter Lauf zeigt die Zahl von damals.** Seine Werte sind mit dem Code und der
   Config jenes Tages entstanden (Codeversion und Config-Hash stehen in `runs`) – ein
   Sprung im Verlauf kann also auch eine geänderte Rechnung sein, nicht nur der Markt.
+- **Ein Lauf ohne gespeicherte Übersicht** (`runs.uebersicht` leer, also vor dieser
+  Spalte) wird aus seinen Detailzeilen gebaut: Gold/h als „mit Ausrüstung“, der
+  Trank-Bonus daneben, der Standard, wie er gespeichert ist. Aus dem Config-Hash
+  wird dabei nichts geschlossen. Bis zum 06.12.2026 stand dort ein Rückschluss auf
+  `TRICKERY_GOLD_IN_GOLD_H`, und nach jeder Änderung an einer anderen Annahme in
+  `CONFIG_HASH_KEYS` glich der Hash keinem der beiden Werte mehr. Bei 35 von 45
+  Läufen standen Standard und Trank dann leer. Der Schalter war in keinem dieser
+  Läufe an.
 
 Das Orderbuch kostet **keinen zusätzlichen Request**: gespeichert wird, was das Sheet
 „Begruendung" ohnehin schon abgerufen hat. Abschalten mit `HISTORY_ENABLED = False`;
@@ -549,8 +579,8 @@ history.last_runs(conn, 5)        # wann, mit welchem Code, welcher Config
 
 ## Zusammenfassung für das Sequenz-Studio
 
-Neben der Excel-Datei entsteht `output/zusammenfassung.json`: dieselben Zeilen wie die
-Blätter „Zusammenfassung" und „Verlauf", mit englischen Schlüsseln (`date`, `place`,
+Neben der Excel-Datei entsteht `output/zusammenfassung.json`. Sie enthält die
+Stunden-Topliste und den Verlauf mit englischen Schlüsseln (`date`, `place`,
 `item`, `standard`, `gear`, `potion`, `with_potion`, `sold_to`) – leer bleibt `null`.
 Seit dem 02.12.2026 trägt jede gemessene Zeile dazu **Gebot gegen Schnitt**: die drei
 gehandelten Schnitte (`avg_day`, `avg_week`, `avg_month`), wie weit das Gebot unter oder
@@ -565,10 +595,10 @@ Ein **Was-wäre-wenn**, nicht im Rang – zum Schnitt verkauft man nicht sofort;
 
 Dazu **Werkzeug- und Lager-Bonus zum selben Preis** (`tools_day`, `tools_week`,
 `tools_month`, `tools_24h`, ebenso `storage_…`; im Blatt „Begründung" `Werkzeuge zum Ø …`
-und `Lager zum Ø …`, `_bonus_cells`): der Papier-Wert der Drops folgt ihrem eigenen
-Preis, der Rest dem des Hauptprodukts – in der Zusammenfassung stehen nur Ketten, die
-alles selbst farmen, und dort heisst gespartes Material mehr Stück. Der Trank bleibt:
-er bringt Gold, keinen Gegenstand. Und `product`: der Name, unter dem das Item verkauft
+und `Lager zum Ø …`, `_bonus_cells`). Jede Gegenrechnung verkauft die Produktion
+ohne das betreffende Upgrade in dasselbe Orderbuch. Die Differenz zum Ertrag mit
+Upgrade ergibt den Bonus. Haben Haupt- und Nebenprodukt dieselbe Item-ID, teilen sie
+sich die verfügbaren Gebote. Der Trank bringt direkt Gold. `product` enthält den Namen, unter dem das Item verkauft
 wird, wo er vom Rezept abweicht (`oak` → `oak_log`, `product_names()`); Schlüssel bleibt
 das Rezept.
 
@@ -579,12 +609,18 @@ wird durchs Orderbuch verkauft, der Rest an den NPC, und je Stunde gemittelt. Bl
 davon ≥ 90 % des Stundenwerts, heisst das „ok", ab 70 % „knapp", darunter „nein"
 (`DAY_TEST_*`). Anlass war chestnut am 02.12.2026: eine Stunde ging zu 152 g weg, nach
 ~8 h war der eine Käufer bedient (238.111 statt 322.155 Gold/h über den Tag). Der Rang
-bleibt bei einer Stunde.
+bleibt bei einer Stunde. Der mittlere Stückpreis gilt für die verkauften Stücke.
+Ein Rest ohne Käufer bringt im Stundenertrag null Gold.
 
 Der Reiter **„Markt"** des Sequenz-Studios zeigt sie grafisch (Kacheln, Balken je Item,
 Verlauf eines Items) und startet die Analyse auf Knopfdruck als eigenen Prozess
-(`python -m market_analysis.analysis`, Ausgabe in `output/analyse.log`). Importiert wird
-auch hier in keine Richtung.
+(`python -m market_analysis.run --studio`, Ausgabe in `output/analyse.log`). CLI
+und Studio teilen eine Prozesssperre für die Ausgabedateien.
+
+Kann `zusammenfassung.json` nicht geschrieben werden (etwa weil die Datei gesperrt
+ist), endet der Lauf mit Status 1, und der Reiter meldet ihn als fehlgeschlagen.
+Historie, Laufkennzahlen und `marktwert.json` werden trotzdem geschrieben, denn
+der Lauf ist durchgerechnet und hängt nicht an dieser Datei.
 
 ## Marktwert-Tabelle für den Autoclicker
 

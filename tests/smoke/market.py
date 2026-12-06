@@ -10,6 +10,7 @@ Gestartet wird die Analyse hier nicht — das wäre ein echter Netzzugriff.
 import json
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from ._bridge import Window, main, make_expect, sandbox
 
@@ -31,7 +32,8 @@ def setup(with_file=True):
         SequenceStep(point_id=1)])], points=[ClickPoint(id=1, x=100, y=100, name="A")])
     if with_file:
         now = "2026-12-02 20:25"
-        top = [_row(now, 1, "cooked_anglerfish", 288872, 112660, 8502),
+        top = [dict(_row(now, 1, "cooked_anglerfish", 288872, 112660, 8502),
+                    source="Papier", rank_gold=297374),
                # Oak am 02.12.2026: Gebot 72 g, Schnitte 99 / 96 / 85 g, steigend.
                dict(_row(now, 2, "oak", 239043, 93227, 11053),
                     storage=17759, tools=20201,
@@ -49,6 +51,7 @@ def setup(with_file=True):
     return StudioBridge(seq, Path("sequences/farm/sequence.json"), "sequences")
 
 
+@patch("autoclicker.editors.sequence_studio.bridge_market._repo_root", new=Path.cwd)
 def run():
     error = []
     expect = make_expect(error)
@@ -59,8 +62,11 @@ def run():
         expect(f.count("#mkt-middle .mkt-tile") == 4,
                f"4 Kacheln erwartet, da: {f.count('#mkt-middle .mkt-tile')}")
         middle = f.text("#mkt-middle")
-        expect("288.872" in middle and "Grösster Trank-Bonus" in middle,
+        expect("297.374" in middle and "Grösster Trank-Bonus" in middle,
                f"die Kacheln nennen nicht das Beste: {middle[:200]!r}")
+        expect("Schätzung" in f.text(".mkt-row:nth-of-type(1) .mkt-badge")
+               and "Schätzung" in f.text(".mkt-tile:nth-of-type(2)"),
+               "der Papierwert muss in Rangzeile und Spitzenkachel erkennbar sein")
         expect(f.count(".mkt-row") == 3, f"3 Zeilen erwartet, da: {f.count('.mkt-row')}")
         # EIN Balken je Zeile, gestapelt: grau (ohne Ausruestung), blau, Trank.
         expect(f.count(".mkt-row .mkt-bar") == 3,
@@ -222,12 +228,16 @@ def run():
         # der letzte und zwei ältere (nur oak bzw. oak stand oben).
         expect(f.count("#mkt-left .rep-session") == 3,
                f"3 Läufe erwartet, da: {f.count('#mkt-left .rep-session')}")
+        f.click_text("#mkt-middle .segment button", "Ø Monat")
         f.click("#mkt-left .rep-session:nth-of-type(2)")
         middle = f.text("#mkt-middle")
         expect("Lauf vom 04.10.26 02:07" in middle and f.count(".mkt-row") == 1,
                f"der ältere Lauf steht nicht in der Mitte: {middle[:300]!r}")
         expect("ohne Standard und Trank" in middle,
                "ein Lauf von vor der Erfassung muss das sagen")
+        expect(f.count(".mkt-row.no-value") == 0 and f.count(".mkt-basis") == 0
+               and f.page.eval_on_selector(".mkt-row .mkt-gear", piece) > 0,
+               "ein älterer Lauf muss seine verfügbare Preisbasis zeigen")
         expect(f.count("#mkt-left .rep-session.on") == 1, "genau ein Lauf muss gewählt sein")
         f.image("markt_alter_lauf")
         f.click("#mkt-left .rep-session:nth-of-type(1)")
