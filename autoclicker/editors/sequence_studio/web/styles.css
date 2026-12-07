@@ -387,7 +387,7 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
   background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;
   scrollbar-width:thin}
 .phase-nav::-webkit-scrollbar{height:6px}
-.phase-nav-chip{display:inline-flex;align-items:center;gap:6px;flex:none;max-width:220px;
+.phase-nav-chip{display:inline-flex;align-items:center;gap:6px;flex:none;max-width:148px;
   padding:3px 9px 3px 7px;border-radius:5px;border:1px solid var(--line);
   background:var(--bg);color:var(--text);font-size:12px;cursor:pointer}
 .phase-nav-chip:hover{border-color:var(--dim)}
@@ -425,10 +425,26 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    Punkteliste belegen sonst dauerhaft 290 px, die bei einem kleinen Fenster
    genau die Phasen kosten, an denen man arbeitet. */
 .body.left-closed > .page.left{display:none}
-.phases{display:flex;gap:18px;padding:18px 20px 40px;min-width:min-content;align-items:flex-start}
-.phase{width:286px;flex:none;display:flex;flex-direction:column;gap:8px}
+/* **Vier Phasen passen ins Standardfenster** (1600 × 1000: 924 px Board
+   zwischen den Seitenspalten). Bei 286 px je Phase war die dritte
+   angeschnitten; mit 210 px und engerem Abstand stehen vier ganz da
+   (Design vom 06.12.2026, Vorschlag „Mehr Dichte“). Schmaler geht es, weil
+   der Kopf keine Felder mehr trägt und die Karte Ziel und Wartezeit in einer
+   Zeile zeigt.
+   **Im breiten Fenster wachsen sie mit** (4K, Ultrawide): gleiche Teile der
+   Boardbreite, mindestens 210, höchstens 480 px. Mit festen 210 px blieben
+   bei 3440 px zwei Drittel des Boards leer; ganz ohne Grenze würde eine
+   Karte bei vier Phasen 680 px breit, und Stelle und Wartezeit stünden als
+   kleine Schrift an zwei Enden eines leeren Balkens. Erst wenn mehr Phasen da
+   sind, als bei 210 px passen, wird gescrollt. Die Spalte „+ Phase“ wächst
+   nicht mit. */
+.phases{display:flex;gap:12px;padding:14px 14px 40px;min-width:min-content;align-items:flex-start}
+.phase{flex:1 1 0;min-width:210px;max-width:480px;display:flex;flex-direction:column;gap:6px}
+.phases-create{flex:none;width:210px;min-width:0}
+/* Der Kopf ist EINE Zeile und als Ganzes ein Knopf: Name, Zusammenfassung,
+   Blockzahl. Felder und Sammel-Aktionen stehen im Phasen-Menü rechts. */
 .phase-header{background:var(--panel);border:1px solid var(--line);border-radius:6px;
-  padding:9px 11px;display:flex;flex-direction:column;gap:7px}
+  padding:7px 10px;display:flex;align-items:center;gap:8px;min-width:0}
 /* Ringsum, nicht nur an der linken Kante: ein Streifen an einer Seite liest
    sich als Verzierung, ein Ring als Zustand — und im Board stehen die Phasen
    nebeneinander, wo ein linker Streifen an der falschen Spalte zu kleben
@@ -443,13 +459,17 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .phase-header.end.selected{box-shadow:0 0 0 1px var(--end),0 0 0 5px #F59E0B26}
 .phase-header{cursor:pointer}
 .phase-header.end{border-color:var(--end);box-shadow:0 0 0 1px var(--end)}
-.phase-name{font-weight:600;font-size:13px;background:none;border:1px solid transparent;
-  padding:1px 4px;border-radius:3px}
+.phase-name{flex:1;min-width:0;font-weight:600;font-size:13px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phase-summary{font-family:var(--mono);font-size:10.5px;color:var(--muted);
+  flex:none;white-space:nowrap}
+/* `margin-left:auto` wirkt nur im kompakten Board: dort steht die Zahl in der
+   zweiten Zeile und rückt nach rechts, wie in der Zeile darüber. */
+.phase-count{font-family:var(--mono);font-size:10.5px;color:var(--dim);flex:none;margin-left:auto}
+.phase-count-unit{display:none}
 .phase-header.init .phase-name{color:var(--init)}
 .phase-header.end .phase-name{color:var(--end)}
 .phase-header.loop .phase-name{color:var(--loop)}
-.phase-name:hover:not(:disabled){border-color:var(--line)}
-.phase-name:disabled{color:var(--text)}
 /* **Dasselbe Raster wie das `button-pair` darunter** — gleiche Spaltenbreite,
    gleiche Kanten, gleicher Umbruchpunkt. Vorher war das ein `flex` mit fest
    getippten 70 und 74 px: die Zeile hoerte bei rund 60 % auf, waehrend die
@@ -457,16 +477,16 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    *fast* gleich breit — nah genug, dass es wie ein Rundungsfehler aussieht. */
 .phase-tool{display:grid;gap:6px;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr))}
-.phase-tool input{padding:3px 5px;font-size:11.5px;width:100%;min-width:0}
-/* Enger als die Felder der Seitenspalte: der Phasenkopf steht im Board, wo
-   jede Zeile Hoehe kostet, die den Bloecken fehlt. */
-.phase-tool label.field{font-size:10.5px;gap:2px;min-width:0}
-.phase-tool .row{gap:4px}
-/* Die Sammel-Aktionen der Phase: frueher EIN Knopf, deshalb stand hier ein
-   `align-self`. Jetzt ein `button-pair` (gleiche Spalten, bricht um statt
-   abzuschneiden) — die Groesse bleibt die kleine des Phasenkopfs. */
-.phase-all > .btn{font-size:11px;padding:4px 7px}
+.phase-tool input{width:100%;min-width:0}
+.phase-tool label.field{min-width:0}
+/* Die Felder stehen im Phasen-Menü, nicht mehr im Kopf: dieselbe Grösse wie
+   jedes andere Feld dort. Die kleine Fassung war für den Kopf gedacht, wo
+   jede Zeile Höhe kostete, die den Blöcken fehlte. */
+.phase-props label.field input{width:100%}
 .phases-create{gap:8px}
+/* Mit den Phasen wächst auch der Platz für ihre Namen in der Leiste: bei
+   148 px stand „Kampf Erfahrun…“ über einer 480 px breiten Spalte. */
+@media (min-width:1900px){.phase-nav-chip{max-width:240px}}
 
 /* ------------------------------------------------------------------- Karten */
 .card{
@@ -488,6 +508,9 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    vier weiteren Typen unter 4,5:1 durch. Alles darin erbt `currentColor`;
    Abstufungen laufen ueber Deckkraft, nicht ueber eine zweite Farbe. */
 .card-header{display:flex;align-items:center;gap:7px;padding:7px 10px;border-bottom:none}
+/* Im Board ein schmaleres Band als im Live-Run: bei fünfzig Karten
+   untereinander zählt jede Zeile Höhe. */
+.card .card-header{padding:3px 9px}
 /* Der Typ ist eine MARKE, kein Wort im Fluss: umrandet, damit Typ und Titel
    nebeneinander nicht als ein Wortstrom gelesen werden. */
 .card-type{font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;font-weight:600;
@@ -499,18 +522,23 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    hat und damit das flex:1-Element fehlt, das sie sonst hinueberschiebt. Mit
    Titel ist die Regel wirkungslos — der nimmt den freien Platz schon weg. */
 .card-nr{font-family:var(--mono);font-size:10px;color:inherit;opacity:.7;margin-left:auto;flex:none}
-/* Zweispaltig: links das Etikett (STELLE, WARTE, ELSE), rechts der Wert. Bei
-   fuenfzig Karten untereinander findet das Auge das Etikett schneller als den
-   Wert; die Spalte kostet 40 px und keinen Umbruch. */
-.card-body{padding:9px 11px;display:grid;grid-template-columns:auto minmax(0,1fr);
-  gap:5px 10px;align-items:center}
-.card-label{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--dim)}
-.card-label.else{color:var(--accent)}
-.card-label.dead{color:var(--dim)}
+/* **Ziel und Wartezeit in EINER Zeile, ohne Etikettenspalte.** Hier stand ein
+   zweispaltiges Raster mit STELLE, WARTE, FARBE und ELSE als Etikett: eine
+   Karte war rund 90 px hoch. Was die Zeile ist, sagt der farbige Kopf bzw. der
+   Text selbst („wartet bis …“, „sonst: …“); die Wartezeit trägt die Uhr. Passt
+   beides nicht in eine Zeile (eine zufällige Spanne), rückt die Wartezeit
+   rechtsbündig in die nächste, statt die Stelle zu kürzen. */
+.card-body{padding:3px 9px 4px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.card-line{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0;
+  font-family:var(--mono);font-size:11px;color:var(--muted)}
+.card-main{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-wait{display:inline-flex;align-items:center;gap:3px;flex:none;margin-left:auto;
+  white-space:nowrap}
+.card-wait .icon{color:var(--dim)}
+/* Live-Run: der aktuelle Block unter seiner Kopfzeile. */
 .card-row{font-family:var(--mono);font-size:11.5px;color:var(--muted);min-width:0}
-.card-row.with-color{display:flex;align-items:center;gap:6px}
 .card-color{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
-.card-row .swatch,
+.card-line .swatch,
 .card-color .swatch{width:12px;height:12px;border-radius:3px;border:1px solid #0006;flex:none}
 .card-else{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:11px;min-width:0}
 .card-else.dead{color:var(--dim)}
@@ -1862,12 +1890,13 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
    - die Seitenspalten werden schmaler (240 / 300 px),
    - Speichern und Starten zeigen nur ihr Symbol (der Tooltip sagt den Rest),
    - Blöcke im Board zeigen nur ihre Kopfzeile, Phasen Name und
-     Zusammenfassung: man sieht, wie die Sequenz AUSSIEHT. Was wegfällt, steht
-     rechts, sobald man den Block oder die Phase anklickt (`.compact-only`).
+     Zusammenfassung in zwei Zeilen: man sieht, wie die Sequenz AUSSIEHT. Was
+     wegfällt, steht rechts, sobald man den Block anklickt; die Felder der
+     Phase stehen ohnehin immer in ihrem Menü.
    Gemessen wird am Fenster, nicht am Board — sonst änderte „Punkte
    ausblenden" nebenbei die Gestalt jeder Karte. */
-.compact-only,.phase-summary,.card-point{display:none}
-/* Dieselbe Kante wie das Quadrat in der STELLE-Zeile des Leibs; der Rand
+.card-point{display:none}
+/* Dieselbe Kante wie das Quadrat vor dem Ziel im Leib; der Rand
    dunkler, weil es auf der farbigen Kopfzeile sitzt, nicht auf Grau. */
 .card-point{width:12px;height:12px;border-radius:3px;border:1px solid #0009;flex:none}
 @media (max-width:1399px){
@@ -1879,14 +1908,15 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
      noch Farbe, Titel und Nummer, und dafür reichen 128 px — so stehen bei
      960 px drei Phasen nebeneinander statt anderthalb. */
   .phases{gap:10px;padding:14px 14px 40px}
-  .phase{width:128px;gap:6px}
-  .phase-header{padding:7px 8px}
-  /* Der Name bekommt die ganze Zeile, Blockzahl und Zusammenfassung die
-     zweite: nebeneinander blieben vom Namen sonst drei Buchstaben. */
-  .phase-header .row{flex-wrap:wrap;row-gap:2px}
-  .phase-header .phase-name{flex:1 1 100%;min-width:0}
+  .phase{flex:none;width:128px;min-width:0;max-width:none;gap:6px}
+  /* Der Name bekommt die ganze Zeile, Zusammenfassung und Blockzahl die
+     zweite: nebeneinander blieben vom Namen sonst drei Buchstaben. Dort ist
+     Platz für „Blöcke“ hinter der Zahl. */
+  .phase-header{padding:7px 8px;flex-wrap:wrap;row-gap:2px}
+  .phase-header .phase-name{flex:1 1 100%}
+  .phase-count-unit{display:inline}
   .phase .card-body{display:none}
-  .card-header{padding:6px 8px;gap:5px}
+  .card-header,.card .card-header{padding:6px 8px;gap:5px}
   /* Die Farbe des Punkts kommt aus dem weggefallenen Leib in den Kopf — man
      unterscheidet Karten an der Farbe des Knopfs, nicht am Namen. Die
      Typ-Marke weicht dem Titel; den Typ sagt die Kopffarbe (Legende rechts im
@@ -1911,30 +1941,24 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
   .tools-nav{padding:8px;gap:8px;grid-template-columns:30px 1fr 12px}
   .tools-nav-icon{width:30px;height:30px}
   .tools-nav-short{display:none}
-  .phase-header .phase-tool,.phase-header .phase-all{display:none}
-  .phase-summary{display:inline}
-  .compact-only{display:flex}
   /* Bei 240 px blieben vom Punktnamen drei Buchstaben; die Koordinaten
      stehen im Inspektor des Blocks, der den Punkt benutzt. */
   .point .xy{display:none}
 }
 /* **Dieselbe Gestalt auf Wunsch auch im grossen Fenster** (Knopf „Kompakt" in
-   der Phasenleiste, `setBoardCompact()`): nur das Board und das Phasen-Menü,
-   nicht die Seitenspalten — die werden im grossen Fenster nicht eng. Unter
-   1400 px gilt sie ohnehin, dort steht der Knopf deshalb nicht. */
+   der Phasenleiste, `setBoardCompact()`): nur das Board, nicht die
+   Seitenspalten — die werden im grossen Fenster nicht eng. Unter 1400 px
+   gilt sie ohnehin, dort steht der Knopf deshalb nicht. Kompakt wächst
+   nicht mit: die Wahl heisst „möglichst viele Phasen“. */
 #editor-body.board-compact .phases{gap:10px;padding:14px 14px 40px}
-#editor-body.board-compact .phase{width:128px;gap:6px}
-#editor-body.board-compact .phase-header{padding:7px 8px}
-#editor-body.board-compact .phase-header .row{flex-wrap:wrap;row-gap:2px}
-#editor-body.board-compact .phase-header .phase-name{flex:1 1 100%;min-width:0}
+#editor-body.board-compact .phase{flex:none;width:128px;min-width:0;max-width:none;gap:6px}
+#editor-body.board-compact .phase-header{padding:7px 8px;flex-wrap:wrap;row-gap:2px}
+#editor-body.board-compact .phase-header .phase-name{flex:1 1 100%}
+#editor-body.board-compact .phase-count-unit{display:inline}
 #editor-body.board-compact .phase .card-body{display:none}
 #editor-body.board-compact .card-header{padding:6px 8px;gap:5px}
 #editor-body.board-compact .card-point{display:block}
 #editor-body.board-compact .card-header.titled .card-type{display:none}
-#editor-body.board-compact .phase-header .phase-tool,
-#editor-body.board-compact .phase-header .phase-all{display:none}
-#editor-body.board-compact .phase-summary{display:inline}
-#editor-body.board-compact .compact-only{display:flex}
 @media (max-width:1399px){.density-toggle{display:none}}
 /* **Unter 1100 px rückt der Kopf zusammen, damit er in EINER Zeile bleibt.**
    Bei 960 px brach er um, und die zweite Zeile kostete 35 px von gut 500. */

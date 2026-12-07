@@ -327,9 +327,9 @@ check("ein Klick-Block traegt die Farbe seines Punkts",
       _cards[0]["point_color"] == "#20876F")
 check("und die Stelle steht in seiner ersten Zeile",
       _cards[0]["rows"][0]["text"].startswith("#1 "))
-# **Jede Zeile traegt ein Etikett.** Bei fuenfzig Karten untereinander findet
-# das Auge „WARTE" schneller als „1.5s" - und ohne Etikett musste man das
-# Vorzeichen als Wartezeit erkennen.
+# **Jede Zeile traegt ein Etikett** — auf der Karte nicht mehr als Spalte,
+# sondern als Tooltip; die Ansicht findet daran die Wartezeit, die eine Uhr
+# bekommt (Design vom 06.12.2026).
 check("jede Zeile hat ein Etikett und einen Wert",
       all(set(z) == {"label", "text"} and z["label"] for c in _cards for z in c["rows"]))
 check("die erste Zeile eines Klicks heisst STELLE, die Taste TASTE",
@@ -341,9 +341,9 @@ check("FARBE+KLICK traegt beides: Punktfarbe und Bedingung",
       and _cards[3]["color_text"].startswith("wartet bis"))
 _web_pf = _web_src()
 check("die Ansicht haengt das Feldchen an die erste Zeile",
-      "block.point_color" in _web_pf and "card-row with-color" in _web_pf)
+      "block.point_color" in _web_pf and 'el("div", {class: "card-line"})' in _web_pf)
 check("und zeichnet es wie das an der Bedingung",
-      ".card-row .swatch,\n.card-color .swatch{" in _web_pf)
+      ".card-line .swatch,\n.card-color .swatch{" in _web_pf)
 
 # ----------------------------------------------------------------------
 section("Die Schrift auf der Typfarbe ist lesbar")

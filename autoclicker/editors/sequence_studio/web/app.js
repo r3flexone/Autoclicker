@@ -1207,13 +1207,15 @@ function renderPhaseNav(visible) {
       el("span", {class: "p-label"}, label),
       el("span", {class: "p-count"}, String(phase.blocks.length))));
   }
+  // Nur das „+": mit „Phase" daneben lief die Leiste bei vier Phasen im
+  // Standardfenster über, und hinter den Phasen ist klar, was dazukommt.
   nav.appendChild(el("button", {class: "phase-nav-chip add",
-    title: "Neue Loop-Phase am Ende anlegen",
+    title: "Neue Loop-Phase am Ende anlegen", "aria-label": "Phase hinzufügen",
     onclick: async () => {
       await call("phase_append");
       const last = S.phases.filter((p) => p.kind === "loop").pop();
       if (last) scrollToPhase(last.index);
-    }}, icon("plus", 10), "Phase"));
+    }}, icon("plus", 10)));
   updateBoardEdges();
 }
 
@@ -1245,8 +1247,14 @@ function updateBoardEdges() {
     const chip = document.querySelector('.phase-nav-chip[data-phase="' + column.dataset.phase + '"]');
     if (chip) chip.classList.toggle("off", !seen);
   }
-  const moreLeft = board.scrollLeft > 4;
-  const moreRight = board.scrollLeft + board.clientWidth < board.scrollWidth - 4;
+  // **Die Kanten sagen „da liegen noch PHASEN“** — gefragt werden deshalb die
+  // Phasen, nicht die Bildlaufbreite. Hinter der letzten steht noch die
+  // Spalte „+ Phase“; seit vier Phasen ins Standardfenster passen, stand der
+  // Knopf ihretwegen auf der vierten und verdeckte deren Blockzahl, obwohl
+  // keine Phase fehlte. Anlegen geht auch über das „+“ in der Leiste.
+  const inner = board.clientWidth ? box.left + board.clientWidth : box.right;
+  const moreLeft = columns.some((c) => c.getBoundingClientRect().left < box.left - 2);
+  const moreRight = columns.some((c) => c.getBoundingClientRect().right > inner + 2);
   $("board-edge-left").hidden = !moreLeft;
   $("board-edge-right").hidden = !moreRight;
 }
@@ -1281,12 +1289,14 @@ function setLeftClosed(closed) {
   if (S) renderPhases();
 }
 
-/** Die beiden Eigenschaften einer Loop-Phase als Felder.
- *
- * Stehen im Phasenkopf — und im Phasen-Menü rechts, wenn das Fenster klein ist:
- * dann zeigt der Kopf im Board nur Name und Blockzahl (`.compact-only`). */
+/** Name und die beiden Eigenschaften einer Loop-Phase als Felder — im
+ * Phasen-Menü rechts. Der Kopf im Board zeigt nur, was sie ergeben (s.
+ * `renderPhase`). */
 function phaseFields(phase) {
   if (phase.kind !== "loop") return null;
+  const name = el("input", {value: phase.name, title: "Name der Phase"});
+  name.addEventListener("change", () => call("phase_set",
+    {phase: phase.index, field: "name", value: name.value}));
   const reps = el("input", {type: "number", min: "1", value: phase.repeat,
                            title: "Wie oft diese Phase je Zyklus läuft — 1 = einmal"});
   reps.addEventListener("change", () => call("phase_set",
@@ -1317,13 +1327,18 @@ function phaseFields(phase) {
   // Damit die halbe Breite auch etwas trägt, bekommen sie ihre Beschriftung:
   // „× 1" und ein leeres „HH:MM" sagten bis dahin nur im Tooltip, was sie
   // sind — und ein Tooltip ist keine Beschriftung.
-  return el("div", {class: "phase-tool"},
-    el("label", {class: "field"}, "Läufe je Zyklus", reps),
-    el("label", {class: "field"}, "Start ab Uhrzeit", start));
+  //
+  // Der Name steht darüber über die ganze Breite: er ist länger als eine Zahl,
+  // und im Kopf wird er gekürzt — hier soll er ganz zu lesen sein.
+  return el("div", {class: "column"},
+    el("label", {class: "field"}, "Name der Phase", name),
+    el("div", {class: "phase-tool"},
+      el("label", {class: "field"}, "Läufe je Zyklus", reps),
+      el("label", {class: "field"}, "Start ab Uhrzeit", start)));
 }
 
 /** Die Sammel-Aktionen einer Phase. Ort wie bei `phaseFields()`: im
- * Phasenkopf, bei kleinem Fenster im Phasen-Menü rechts. */
+ * Phasen-Menü rechts. */
 function phaseBulk(phase) {
   // **Was auf ALLE Blöcke der Phase wirkt, steht beieinander** — und nur, wenn
   // es welche gibt. Das Skalieren stand vorher zwischen Wiederholungen und
@@ -1364,45 +1379,51 @@ function renderPhase(phase) {
   // duplizieren, verschieben, löschen. Die Art stand kurz als Auswahl IM Kopf
   // und nahm dem Namen den Platz („Sammeln Ev…"); was man selten tut, gehört
   // in den Inspektor, nicht in jede Spalte.
+  //
+  // **Der Kopf ist EINE Zeile und als Ganzes ein Knopf** (Design vom
+  // 06.12.2026, Vorschlag „Mehr Dichte"). Er trug Namensfeld, „Läufe je
+  // Zyklus", „Start ab Uhrzeit", „Alle Blöcke wählen" und „Zeiten skalieren"
+  // — rund 130 px hoch, und im Standardfenster (1600 × 1000) waren damit nur
+  // sieben Blöcke je Phase zu sehen und die dritte Phase angeschnitten. Was
+  // man selten tut, steht jetzt im Phasen-Menü rechts (`renderPhaseInspector`),
+  // auch der Name: als Feld im Kopf war er fast die ganze Fläche, und ein
+  // Klick darauf setzte den Cursor, statt das Menü zu öffnen, in dem die
+  // übrigen Felder stehen.
   const phaseSelected = phase.index === selectedPhase;
+  const choose = () => { selectedPhase = phase.index; call("selection_clear"); };
+  const label = phase.kind === "init" ? "START · einmal davor"
+              : phase.kind === "end" ? "ABSCHLUSS · einmal danach" : phase.name;
+  const count = countText(phase.blocks.length, "Block", "Blöcke");
+  // Kein „×N" als Marke neben einem Feld: bei einer Loop-Phase stünde der
+  // Wert sonst zweimal da. Die Zusammenfassung ist nur zum Lesen, gesetzt wird
+  // im Phasen-Menü. Das „×" steht VOR der Zahl — am Ende einer Beschriftung
+  // liest es sich als Schliesskreuz.
+  const summary = phase.kind !== "loop" ? ""
+    : [phase.repeat > 1 ? "×" + phase.repeat : "", phase.start ? "ab " + phase.start : ""]
+        .filter(Boolean).join(" · ");
   const head = el("div", {
     class: "phase-header " + phase.kind + (phaseSelected ? " selected" : ""),
-    title: "Phase auswählen — rechts umstellen, duplizieren, verschieben"
+    role: "button", tabindex: "0", "aria-pressed": String(phaseSelected),
+    "aria-label": label + " · " + count + (summary ? " · " + summary : ""),
+    title: label + " · " + count
+           + (phase.kind === "loop" && phase.repeat > 1 ? " · ×" + phase.repeat + " je Zyklus" : "")
+           + (phase.start ? " · ab " + phase.start : "")
+           + "\nKlick: rechts umbenennen, Läufe und Startzeit setzen, umstellen, verschieben"
            + (phase.kind === "loop" ? " · Entf löscht sie" : ""),
-    onclick: (e) => {
-      if (e.target.closest("input, button, select")) return;
-      selectedPhase = phase.index;
-      call("selection_clear");
-    }});
-  // INIT und END tragen keinen frei wählbaren Namen — sie bekommen deshalb auch
-  // kein Eingabefeld, das nichts annimmt.
-  const specialName = phase.kind === "init" ? "START · einmal davor"
-                   : phase.kind === "end" ? "ABSCHLUSS · einmal danach" : phase.name;
-  const name = phase.kind === "loop"
-    ? el("input", {class: "phase-name grow", value: phase.name})
-    : el("span", {class: "phase-name grow"}, specialName);
-  name.addEventListener("change", () => call("phase_set",
-    {phase: phase.index, field: "name", value: name.value}));
-  // Kein „×N" als Marke daneben: bei einer Loop-Phase stünde der Wert damit
-  // zweimal im Kopf, einmal als Zahl zum Anfassen und einmal als Abzeichen, das
-  // sich nicht ändern lässt. Die zugehörige Klasse `.counter` ist damit
-  // ersatzlos weg — die Sequenzen-Übersicht benutzt ihre eigene (`.num`).
-  //
-  // Bei kleinem Fenster fallen die Felder weg (`.compact-only`); was sie
-  // sagen, steht dann als Zusammenfassung daneben — dort darf es nur gelesen
-  // werden, gesetzt wird es im Phasen-Menü rechts.
-  const summary = phase.kind !== "loop" ? ""
-    : [phase.repeat > 1 ? phase.repeat + "×" : "", phase.start ? "ab " + phase.start : ""]
-        .filter(Boolean).join(" · ");
-  head.appendChild(el("div", {class: "row"}, name,
-    el("span", {class: "small mono"}, phase.blocks.length
-      + (phase.blocks.length === 1 ? " Block" : " Blöcke")),
-    summary ? el("span", {class: "phase-summary small mono"}, "· " + summary) : null));
-
-  const fields = phaseFields(phase);
-  if (fields) head.appendChild(fields);
-  const bulk = phaseBulk(phase);
-  if (bulk) head.appendChild(bulk);
+    onclick: choose,
+    onkeydown: (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      choose();
+    }},
+    el("span", {class: "phase-name"}, label),
+    summary ? el("span", {class: "phase-summary"}, summary) : null,
+    // Die nackte Zahl wie in der Phasenleiste darüber; ausgeschrieben nahm
+    // „Blöcke" dem Namen ein Drittel der Zeile. Im kompakten Board steht die
+    // Zahl in einer eigenen Zeile, dort ist Platz für das Wort.
+    el("span", {class: "phase-count"}, String(phase.blocks.length),
+       el("span", {class: "phase-count-unit"},
+          phase.blocks.length === 1 ? " Block" : " Blöcke")));
 
   const column = el("div", {class: "phase", "data-phase": String(phase.index)}, head);
   phase.blocks.forEach((block, i) => {
@@ -1454,6 +1475,13 @@ function drop(e, phase, row) {
                       to_phase: phase, to_row: row});
 }
 
+/** Das Etikett einer Kartenzeile (`_lines` in der Brücke) als Tooltip. */
+const ROW_TITLES = {STELLE: "Stelle", WARTE: "Wartezeit vor dem Block", TASTE: "Taste",
+                    SCAN: "Scan", BEREICH: "Bereich"};
+function rowTitle(key) {
+  return ROW_TITLES[key] || key;
+}
+
 function renderCard(phase, block) {
   // Der Titel steht in der Kopfzeile, nicht im Leib: dort traegt er die Typfarbe
   // mit und steht NEBEN dem Typ statt darunter — eine Zeile weniger pro Karte,
@@ -1462,32 +1490,46 @@ function renderCard(phase, block) {
   // Block, der einen Punkt hat, nicht nur an der Farb-Bedingung. Beim
   // Überfliegen unterscheidet man Karten an der Farbe des Knopfs, nicht an
   // vierstelligen Koordinaten.
-  // **Jede Zeile hat ein Etikett** (STELLE, WARTE, …) in einer eigenen Spalte:
-  // der Koerper ist ein zweispaltiges Raster, damit die Etiketten aller Zeilen
-  // einer Karte buendig stehen. Bedingung und ELSE reihen sich darin ein.
+  //
+  // **Ziel und Wartezeit teilen sich EINE Zeile, ohne Etikettenspalte**
+  // (Design vom 06.12.2026). Vorher stand jede Zeile mit Etikett (STELLE,
+  // WARTE, …) in einem zweispaltigen Raster: eine Karte war rund 90 px hoch,
+  // und im Standardfenster passten sieben Blöcke je Phase untereinander. Die
+  // Etiketten sagten dabei fast nur Bekanntes noch einmal: die Art des Ziels
+  // (Stelle, Taste, Scan, Bereich) steht schon im farbigen Kopf, „wartet
+  // bis …" und „sonst: …" sagen selbst, was sie sind. Die einzige Zahl, die
+  // ohne Etikett rätselhaft wäre — „0.5s" —, bekommt die Uhr davor. Das
+  // Etikett bleibt als Tooltip und für Sprachausgaben (`title`) an der Zeile.
   const body = el("div", {class: "card-body"});
-  block.rows.forEach((z, i) => {
-    body.appendChild(el("span", {class: "card-label"}, z.label));
-    body.appendChild((i === 0 && block.point_color)
-      ? el("div", {class: "card-row with-color"},
-          el("span", {class: "swatch", style: "background:" + block.point_color,
-                      title: "Farbe des Punkts " + block.point_color}),
-          z.text)
-      : el("div", {class: "card-row"}, z.text));
-  });
+  const waitRow = block.rows.find((z) => z.label === "WARTE");
+  const mainRow = block.rows.find((z) => z.label !== "WARTE");
+  const line = el("div", {class: "card-line"});
+  if (mainRow) {
+    // Die Farbe des Punkts steht vor der ersten Zeile, und die Brücke gibt
+    // sie nur, wenn diese Zeile die STELLE ist (`_block_json`).
+    if (block.point_color) {
+      line.appendChild(el("span", {class: "swatch", style: "background:" + block.point_color,
+                                   title: "Farbe des Punkts " + block.point_color}));
+    }
+    line.appendChild(el("span", {class: "card-main", title: rowTitle(mainRow.label)},
+                        mainRow.text));
+  }
+  if (waitRow) {
+    line.appendChild(el("span", {class: "card-wait", title: rowTitle(waitRow.label)},
+                        icon("clock", 11), waitRow.text));
+  }
+  if (mainRow || waitRow) body.appendChild(line);
 
   if (block.color_swatch) {
-    body.appendChild(el("span", {class: "card-label"}, "FARBE"));
-    body.appendChild(el("div", {class: "card-color"},
+    body.appendChild(el("div", {class: "card-color", title: "Farb-Bedingung"},
       el("span", {class: "swatch", style: "background:" + block.color_swatch}),
       block.color_text));
   }
   if (block.else_text) {
     // Ein ELSE ohne Bedingung feuert nie — auf der Karte stuende es sonst als
     // Zusage da („sonst: Schritt überspringen"), die nichts einloest.
-    body.appendChild(el("span", {class: "card-label else" + (block.else_applies ? "" : " dead")},
-                        "ELSE"));
-    body.appendChild(el("div", {class: "card-else" + (block.else_applies ? "" : " dead")},
+    body.appendChild(el("div", {class: "card-else" + (block.else_applies ? "" : " dead"),
+                                title: "ELSE — was statt dessen passiert"},
       block.else_text + (block.else_applies ? "" : " · greift nie")));
   }
 
@@ -2489,12 +2531,13 @@ function renderPhaseInspector(target, phase) {
     + (loop && phase.repeat > 1 ? ", " + phase.repeat + "× je Zyklus" : "")
     + (loop && phase.start ? ", ab " + phase.start : "")));
 
-  // **Bei kleinem Fenster stehen Felder und Sammel-Aktionen HIER** — der
-  // Phasenkopf im Board zeigt dann nur Name und Zusammenfassung, damit man
-  // sieht, wie die Sequenz aussieht. Bei grossem Fenster blendet `.compact-only`
-  // den Block aus: zweimal dasselbe Feld wäre eine Frage mit zwei Antworten.
+  // **Name, Läufe, Startzeit und die Sammel-Aktionen stehen HIER, in jeder
+  // Fenstergrösse.** Der Phasenkopf im Board zeigt nur, was sie ergeben, damit
+  // man sieht, wie die Sequenz aussieht. Bis zum 06.12.2026 standen sie bei
+  // voller Breite im Kopf und nur im kleinen Fenster hier (`.compact-only`) —
+  // ein Kopf von 130 px, und dieselben Felder an zwei Orten je nach Breite.
   const fields = phaseFields(phase), bulk = phaseBulk(phase);
-  if (fields || bulk) target.appendChild(el("div", {class: "compact-only column"}, fields, bulk));
+  if (fields || bulk) target.appendChild(el("div", {class: "column phase-props"}, fields, bulk));
 
   // Feste kurze Auswahl als Kacheln — dieselbe Regel wie beim Block-Typ. Die
   // markierte ist die eigene Art; ein belegtes START/ABSCHLUSS ist gesperrt.

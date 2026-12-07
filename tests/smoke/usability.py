@@ -24,6 +24,22 @@ def _sequences(names, phases=1, blocks=10):
             sequence_file(name))
 
 
+def _daily():
+    """Gebaut wie die Sequenz, an der es auffiel: vier Loop-Phasen mit langen
+    Namen und 26/20/14/17 Klick-Blöcken, jeder mit einer halben Sekunde davor."""
+    from autoclicker.models import ClickPoint, LoopPhase, Sequence, SequenceStep
+    from autoclicker.persistence import save_sequence_file, sequence_file
+    phases = [("Sammeln Event", 26), ("Herstellungsevent", 20),
+              ("Kampf Erfahrungsereignis", 14), ("Kampf Belohnungsereignis", 17)]
+    save_sequence_file(Sequence(name="Tagwerk", loop_phases=[
+        LoopPhase(name=name, steps=[SequenceStep(point_id=1 + i % 9, delay_before=0.5)
+                                    for i in range(blocks)])
+        for name, blocks in phases],
+        points=[ClickPoint(id=i, x=4000 + 37 * i, y=400 + 91 * i, name=f"P{i}",
+                           color=(32, 135, 111)) for i in range(1, 10)]),
+        sequence_file("Tagwerk"))
+
+
 def _bridge(name):
     from autoclicker.editors.sequence_studio.bridge import StudioBridge
     from autoclicker.persistence import list_available_sequences, load_sequence_file
@@ -187,6 +203,118 @@ def run():
         f.settle()
         expect(not f.page.is_visible(".density-toggle"),
                "unter 1400 px steht der Knopf, obwohl das Board ohnehin kompakt ist")
+        error.extend(f.error)
+
+    # ------------------------------------------ Standardfenster: vier Phasen ganz
+    # **Design vom 06.12.2026 („Mehr Dichte“).** Im Standardfenster (1600 ×
+    # 1000, im Fenster 1584 × 961) war die dritte Phase angeschnitten und die
+    # vierte nicht zu sehen; ein Phasenkopf war rund 130 px hoch, eine Karte
+    # rund 90, und je Phase standen sieben Blöcke im Bild.
+    _daily()
+    with Window(_bridge("Tagwerk"), 1584, 961) as f:
+        m = f.page.evaluate("""() => {
+          const r = (e) => e.getBoundingClientRect();
+          const board = document.getElementById('board'), box = r(board);
+          const right = box.left + board.clientWidth, bottom = box.top + board.clientHeight;
+          const phases = [...document.querySelectorAll('#phases > .phase[data-phase]')];
+          const nav = document.getElementById('phase-nav');
+          return {
+            phases: phases.length,
+            inside: phases.filter(p => r(p).left >= box.left - 1
+                                       && r(p).right <= right + 1).length,
+            heads: phases.map(p => { const h = p.querySelector('.phase-header');
+              return [Math.round(r(h).height),
+                      Math.round(Math.abs(r(h.querySelector('.phase-name')).top
+                                          - r(h.querySelector('.phase-count')).top))]; }),
+            seen: phases.map(p => [...p.querySelectorAll('.card')]
+                                     .filter(c => r(c).bottom <= bottom + 1).length),
+            navFits: nav.scrollWidth <= nav.clientWidth + 1,
+            edge: !document.getElementById('board-edge-right').hidden,
+          };
+        }""")
+        expect(m["phases"] == 4 and m["inside"] == 4,
+               f"bei 1584 × 961 liegen nicht alle vier Phasen ganz im Board: {m}")
+        # Eine Zeile: Name und Blockzahl auf derselben Höhe, der Kopf niedrig.
+        expect(all(height < 44 and offset < 4 for height, offset in m["heads"]),
+               f"ein Phasenkopf ist höher als eine Zeile [Höhe, Versatz]: {m['heads']}")
+        expect(min(m["seen"]) >= 12, f"zu wenige Blöcke je Phase im Bild: {m['seen']}")
+        expect(m["navFits"], "die Phasenleiste läuft bei 1584 px über")
+        # Die Randmarke sagt „da liegen noch Phasen“ — hinter der vierten steht
+        # nur noch „+ Phase“, und ihretwegen verdeckte sie deren Blockzahl.
+        expect(not m["edge"], "die Randmarke steht, obwohl keine Phase ausser Sicht liegt")
+        # Umbenannt wird im Phasen-Menü, und der Kopf zeigt den neuen Namen.
+        f.page.click(".phase-header.loop")
+        f.settle()
+        f.page.fill("#inspector .phase-props input", "Erntezeit")
+        f.page.dispatch_event("#inspector .phase-props input", "change")
+        f.settle()
+        expect("Erntezeit" in f.text(".phase-header.loop"),
+               f"der Name aus dem Phasen-Menü kommt im Kopf nicht an: "
+               f"{f.text('.phase-header.loop')!r}")
+        # Der Kopf ist ein Knopf, auch für die Tastatur: ENTER öffnet das Menü.
+        f.page.locator(".phase-header.loop").nth(1).focus()
+        f.page.keyboard.press("Enter")
+        f.settle()
+        expect("HERSTELLUNGSEVENT" in f.text("#insp-title"),
+               f"ENTER auf dem Phasenkopf öffnet nicht sein Menü: {f.text('#insp-title')!r}")
+        f.image("bedienung_standardfenster")
+        error.extend(f.error)
+
+    # ------------------------------------- Breite Fenster: Phasen nutzen die Breite
+    # **Nachtrag vom 06.12.2026: 4K und Ultrawide im Vollbild.** Mit festen
+    # 210 px blieben bei 3440 px zwei Drittel des Boards leer. Die Phasen teilen
+    # sich jetzt die Breite (210 bis 480 px); erst wenn mehr da sind, als bei
+    # 210 px passen, wird gescrollt. Gemessen an beiden Enden.
+    lanes = """() => {
+      const r = (e) => e.getBoundingClientRect();
+      const board = document.getElementById('board'), box = r(board);
+      const phases = [...document.querySelectorAll('#phases > .phase[data-phase]')];
+      const widths = phases.map(p => Math.round(r(p).width));
+      return {
+        board: board.clientWidth, widths,
+        span: phases.length ? Math.round(r(phases[phases.length - 1]).right - r(phases[0]).left) : 0,
+        inside: phases.filter(p => r(p).left >= box.left - 1
+                                   && r(p).right <= box.left + board.clientWidth + 1).length,
+        scrolls: board.scrollWidth > board.clientWidth + 1,
+        heads: phases.map(p => Math.round(r(p.querySelector('.phase-header')).height)),
+        cut: [...document.querySelectorAll('.phase-nav-chip .p-label')]
+               .filter(l => l.scrollWidth > l.clientWidth + 1).map(l => l.textContent),
+        edge: !document.getElementById('board-edge-right').hidden,
+      };
+    }"""
+    _sequences(["Viele"], phases=7, blocks=3)
+    # Ultrawide (3440 × 1440, Fenster maximiert) und 4K bei 150 % (2560 × 1440).
+    for width, height, share in ((3440, 1361, 0.6), (2560, 1361, 0.8)):
+        with Window(_bridge("Tagwerk"), width, height) as f:
+            m = f.page.evaluate(lanes)
+            expect(len(m["widths"]) == 4 and m["inside"] == 4,
+                   f"bei {width} px liegen nicht alle vier Phasen ganz im Board: {m}")
+            expect(max(m["widths"]) - min(m["widths"]) <= 1,
+                   f"bei {width} px sind die Phasen verschieden breit: {m['widths']}")
+            expect(min(m["widths"]) > 260 and max(m["widths"]) <= 480,
+                   f"bei {width} px wachsen die Phasen nicht mit (210 bis 480): {m['widths']}")
+            expect(m["span"] >= share * m["board"],
+                   f"bei {width} px nutzen die Phasen {m['span']} von {m['board']} px Board")
+            expect(all(h < 44 for h in m["heads"]),
+                   f"bei {width} px ist ein Phasenkopf höher als eine Zeile: {m['heads']}")
+            expect(not m["cut"], f"bei {width} px sind Namen in der Phasenleiste gekürzt: {m['cut']}")
+            if width == 3440:
+                f.image("bedienung_ultrawide")
+                # Kompakt ist die Wahl „möglichst viele Phasen“ — die wächst nicht mit.
+                f.click_text("#phase-nav button", "Kompakt")
+                compact = f.page.evaluate(lanes)["widths"]
+                expect(compact and all(w == 128 for w in compact),
+                       f"kompakt wachsen die Phasen bei {width} px mit: {compact}")
+                f.click_text("#phase-nav button", "Details")
+            error.extend(f.error)
+    # Das andere Ende: mehr Phasen, als bei 210 px ins Standardfenster passen.
+    # Dann wird nicht gestaucht, sondern gescrollt, und die Randmarke sagt es.
+    with Window(_bridge("Viele"), 1584, 961) as f:
+        m = f.page.evaluate(lanes)
+        expect(len(m["widths"]) == 7 and all(w == 210 for w in m["widths"]),
+               f"sieben Phasen im Standardfenster sind nicht je 210 px: {m['widths']}")
+        expect(m["scrolls"] and m["edge"],
+               f"bei sieben Phasen scrollt das Board nicht oder die Randmarke fehlt: {m}")
         error.extend(f.error)
 
     # ---------------------------------------- Teilen: getippter Name bleibt stehen

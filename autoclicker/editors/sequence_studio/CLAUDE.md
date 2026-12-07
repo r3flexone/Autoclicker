@@ -88,17 +88,19 @@ deshalb die kompakte Fassung (Abschnitt „Kleines Fenster“ am Ende von
 - Seitenspalten 240 / 300 px; Speichern und Starten nur als Symbol
   (`.btn-text`, der Tooltip sagt den Rest); unter 1100 px rückt der Kopf
   zusammen, damit er in einer Zeile bleibt.
-- **Blöcke zeigen nur ihre Kopfzeile, Phasen Name und Zusammenfassung** — man
-  sieht, wie die Sequenz *aussieht*. Was wegfällt, steht rechts, sobald man den
-  Block oder die Phase anklickt: Wiederholungen, Startzeit und die
-  Sammel-Aktionen stehen dann im Phasen-Menü (`.compact-only`, gebaut von
-  denselben `phaseFields()`/`phaseBulk()` wie der Kopf). Bei voller Breite
-  blendet `.compact-only` sie dort aus — zweimal dasselbe Feld wäre eine Frage
-  mit zwei Antworten.
-- **Eine Phase ist dann halb so breit** (128 statt 286 px): ohne Leib trägt
+- **Blöcke zeigen nur ihre Kopfzeile, Phasen Name, Zusammenfassung und
+  Blockzahl** — man sieht, wie die Sequenz *aussieht*. Der Phasenkopf bricht
+  dafür in zwei Zeilen: der Name bekommt die ganze Breite, darunter „×2“ und
+  „26 Blöcke“ (bei voller Breite steht dort nur die Zahl). Was wegfällt, steht
+  rechts, sobald man den Block oder die Phase anklickt. Name, Läufe, Startzeit
+  und Sammel-Aktionen stehen in jeder Breite im Phasen-Menü (s. „Der
+  Phasenkopf ist EINE Zeile“); bis zum 06.12.2026 standen sie bei voller
+  Breite im Kopf, und das Menü blendete sie über `.compact-only` aus. Die
+  Klasse ist mit dem Umzug ersatzlos weg.
+- **Eine Phase ist dann schmaler** (fest 128 statt 210 bis 480 px): ohne Leib trägt
   eine Karte nur Punktfarbe, Titel und Nummer. Die Farbe des Punkts zieht als
-  Quadrat in den Kopf (`.card-point` — bei voller Breite steht sie in der
-  STELLE-Zeile und dort nicht doppelt); die Typ-Marke weicht dem Titel, weil die
+  Quadrat in den Kopf (`.card-point` — bei voller Breite steht sie vor dem
+  Ziel in der Zeile darunter und dort nicht doppelt); die Typ-Marke weicht dem Titel, weil die
   Kopffarbe den Typ sagt (`.titled`). Ohne Titel bleibt die Marke, sonst stünde
   nichts da; Typ und Titel stehen zusätzlich im Tooltip der Karte.
 - **Im Live-Run klebt die Steuerleiste unten** (`.run-controls`, nur während
@@ -752,7 +754,7 @@ Sechs Regeln, an denen der Reiter hängt:
   nennt seine Tätigkeit („Zeiten skalieren …", Auslassungspunkte für „fragt
   noch nach").
 - **Eigenschaften und Sammel-Aktionen stehen nicht in derselben Zeile.** Im
-  Phasenkopf beschreiben „Läufe je Zyklus" und „Start ab Uhrzeit" die Phase;
+  Phasen-Menü beschreiben „Läufe je Zyklus" und „Start ab Uhrzeit" die Phase;
   „Alle Blöcke wählen" und „Zeiten skalieren" ändern jeden Block darin.
   Dazwischen gemischt liest sich das Skalieren wie eine dritte Eigenschaft. Die
   Sammel-Aktionen stehen deshalb unten beieinander als `button-pair` — und nur,
@@ -765,8 +767,8 @@ Sechs Regeln, an denen der Reiter hängt:
   dieselbe `auto-fit`-Regel (min. 118 px), also gleiche Spalten, gleiche Kanten
   und derselbe Umbruchpunkt. Gemessen wird so etwas an den **Zellen**, nicht am
   Zeilen-Container: der ist als Kind einer Spalten-Flexbox ohnehin immer so
-  breit wie der Kopf, und ein Test darauf bleibt grün, während der Inhalt auf
-  halber Strecke aufhört.
+  breit wie seine Spalte, und ein Test darauf bleibt grün, während der Inhalt
+  auf halber Strecke aufhört.
 - **Ein Feld auf halber Breite braucht eine Beschriftung, keinen Tooltip.**
   Solange die Zeile eng war, mussten „× 1" und ein leeres „HH:MM" sich selbst
   erklären — das „×" war der Ersatz für das fehlende Wort. Mit der halben
@@ -775,6 +777,18 @@ Sechs Regeln, an denen der Reiter hängt:
   sind die beiden Eingabefelder dadurch exakt gleich breit — ein Vorsatz vor
   nur einem der beiden hätte sie um seine eigene Breite gegeneinander
   verschoben.
+- **Der Phasenkopf ist EINE Zeile, und er ist ein Knopf** (`renderPhase()`):
+  Name, Zusammenfassung („×2 · ab 10:00“ — nur bei Loop-Phasen und nur, was
+  gesetzt ist) und Blockzahl. Ein Klick oder ENTER/LEER (`role=button`,
+  `tabindex`) wählt die Phase, und rechts steht ihr Menü mit Name, Läufen,
+  Startzeit und Sammel-Aktionen (`phaseFields()`/`phaseBulk()`). Bis zum
+  06.12.2026 trug der Kopf das Namensfeld und beide Zahlenfelder selbst und war
+  rund 130 px hoch. In einer einzeiligen Fassung hätte das Namensfeld fast die
+  ganze Klickfläche belegt: ein Klick hätte den Cursor gesetzt, statt das Menü
+  zu öffnen. Das „×“ steht vor dem Wert, nach der Regel oben. Die Blockzahl
+  ist bei voller Breite nur die Zahl, wie in der Phasenleiste; das Wort steht
+  im Tooltip und kompakt in der zweiten Zeile. Die Messungen dazu:
+  „Aus dem Entwurf vom 06.12.2026“.
 - **Auch ein Schalter bekommt seine Fläche** (`.tile`). Aufgefallen ist das
   an einem Filter, der als loser Text zwischen lauter Kacheln stand —
   Reiterleiste darüber, Knopfreihe darunter — und sich las, als gehöre er nicht
@@ -1970,8 +1984,9 @@ Rauchtest `usability`.
   (`setBoardCompact()`, Knopf in der Phasenleiste, gemerkt in `localStorage`).
   Bei 1399 px standen sechs Phasen nebeneinander, bei 1400 px zwei: wer das
   Fenster vergrösserte, um mehr zu sehen, sah weniger. Die Regeln stehen in
-  `styles.css` ein zweites Mal unter `#editor-body.board-compact` — nur Board
-  und Phasen-Menü, nicht die Seitenspalten. Unter 1400 px fehlt der Knopf.
+  `styles.css` ein zweites Mal unter `#editor-body.board-compact` — nur das
+  Board, nicht die Seitenspalten (das Phasen-Menü ist seit dem 06.12.2026 in
+  jeder Breite gleich). Unter 1400 px fehlt der Knopf.
 - **Eingaben überleben den Neuaufbau, auch im Teilen-Reiter** (`shareName`).
   Das Dateinamensfeld wurde bei jedem Haken leer neu gebaut; exportiert wurde
   unter dem Vorschlag statt unter dem getippten Namen.
@@ -2039,6 +2054,70 @@ Im Rauchtest steht dazu eine Falle, die man kennen muss: **ein Laufstatus über
 ist so alt, wie der Browser zum Starten brauchte. `live_run` schreibt ihn
 deshalb nach dem Öffnen des Fensters neu; vorher blieb die Lampe ab und zu
 aus, und der Test war rot, ohne dass an der Seite etwas falsch war.
+
+## Aus dem Entwurf vom 06.12.2026: vier Phasen im Standardfenster
+
+„In der Standardgrösse wirkt der Editor gequetscht“ — gemessen am Fenster, in
+dem er aufgeht (1600×1000, Seite 1584×961, Board 924 px zwischen 290 und
+370 px Seitenspalte), an einer echten Sequenz mit vier Loop-Phasen: zwei
+Phasen ganz, die dritte angeschnitten, je Phase rund sieben Blöcke. Der
+Phasenkopf war rund 130 px hoch, eine Karte drei Zeilen. Von drei Entwürfen
+gewählt wurde „mehr Dichte“, die Seitenspalten bleiben, wie sie sind:
+
+- **Phasenkopf in einer Zeile**, Felder und Sammel-Aktionen im Phasen-Menü
+  (Regel: „Der Phasenkopf ist EINE Zeile“). Kopf jetzt 35 px.
+- **Karte in zwei Zeilen**: Kopfband wie bisher, darunter Ziel und Wartezeit
+  (Regel: „Ziel und Wartezeit teilen sich EINE Zeile“). Karte jetzt 49 px.
+- **Phase 210 statt 286 px**, Abstand 12, Rand 14 — 14 + 4 × 210 + 3 × 12 +
+  14 = 904 px, also vier Phasen ganz im Board von 924. Eine Karte trägt bei
+  210 px noch Stelle und Wartezeit in einer Zeile.
+- Kompakt (128 px) bleibt als Wahl und unter 1400 px.
+
+Ergebnis: alle vier Phasen ganz, je 13 Blöcke statt sieben. Der Rauchtest
+`usability` misst das bei 1584×961 („Standardfenster: vier Phasen ganz“): jede
+Phase im sichtbaren Board, jeder Kopf eine Zeile, mindestens zwölf ganze
+Karten je Phase, die Phasenleiste ohne Überlauf, keine rechte Kante. Gegenprobe
+von Hand: mit 286 px wird er rot (nur drei Phasen im Board), mit gestapeltem
+Kopf ebenso.
+
+**Nachtrag am selben Tag: 4K und Ultrawide im Vollbild sollen auch passen.**
+Gemessen im maximierten Fenster, Taskleiste und Titelleiste abgezogen: 4K bei
+100 % (3840×2081, Board 3180 px), 4K bei 150 % (2560×1361, Board 1900) und
+Ultrawide 3440×1440 (3440×1361, Board 2780). Mit festen 210 px standen die
+vier Phasen links, und rechts blieben 2290, 1010 bzw. 1890 px leer — beim
+Ultrawide zwei Drittel des Boards.
+
+- **Die Phasen teilen sich die Breite, 210 bis 480 px** (`.phase{flex:1 1 0;
+  min-width:210px; max-width:480px}`), alle gleich breit. Bei 4K mit 150 %
+  füllen sie das Board (404 px), beim Ultrawide und bei 4K mit 100 % halten sie
+  bei 480 px an; rechts bleiben 810 bzw. 1210 px, die Spalte „+ Phase“
+  eingerechnet.
+- **Warum eine Obergrenze und warum 480.** Ganz ohne Grenze würde eine Phase
+  beim Ultrawide 680 px breit, bei 4K mit 100 % 780. Eine Karte trägt aber nur
+  Stelle und Wartezeit: bei der Breite stehen zwei Stücke kleiner Schrift an
+  den Enden eines leeren Balkens, und das Auge verliert die Zeile. Bei 480 px
+  liest sich die Karte noch als eine Zeile, wie eine Tabellenzeile. Ein Rest
+  rechts ist der kleinere Fehler.
+- **Erst scrollen, wenn es nicht mehr passt.** Unter 210 px wird nicht
+  gestaucht: dann läuft das Board nach rechts weiter, die Randmarke steht, und
+  im Standardfenster bleibt alles, wie oben beschrieben.
+- **Kompakt wächst nicht mit** (fest 128 px, `flex:none`): die Wahl heisst
+  „möglichst viele Phasen“, und das gilt auch auf breitem Schirm. Die Spalte
+  „+ Phase“ wächst ebenfalls nicht.
+- **Die Seitenspalten bleiben bei 290 und 370 px.** Sie tragen Formulare und
+  Listen, die mit der Breite nur längere Felder bekämen. Gemessen sahen sie auch
+  bei 3840×2081 stimmig aus; frei bleibt dort nur die Fläche unter ihrem
+  Inhalt.
+- Dass bei 4K mit 100 % alles klein ist, liegt an der Skalierung von Windows,
+  nicht an der Seite. Das Studio vergrössert nicht von selbst.
+
+Der Rauchtest `usability` („Breite Fenster: Phasen nutzen die Breite“) misst
+beide Enden: bei 3440 und 2560 px vier gleich breite Phasen zwischen 260 und
+480 px, die mindestens 60 bzw. 80 % des Boards belegen, Köpfe in einer Zeile,
+keine gekürzten Namen in der Leiste, kompakt fest 128 px. Bei sieben Phasen
+im Standardfenster bleiben sie bei 210 px, und das Board scrollt.
+Gegenproben von Hand: feste 210 px, keine Untergrenze, Kompakt ohne `flex:none`
+und Leiste ohne die 240 px — jede macht ihn rot.
 
 ## Stellen anfahren; Regeln beim Erweitern der Oberfläche
 
@@ -2320,12 +2399,17 @@ Regeln beim Erweitern:
   Schriftfarben auf dem alten Wert bei 4,4 lagen. Ein Test rechnet den Kontrast
   für jede der neun Typfarben nach — Mindestmass 4,5:1. Der Typ sitzt dabei als
   umrandete **Marke** in der Kopfzeile, nicht als Wort im Fluss.
-- **Jede Kartenzeile trägt ein Etikett** (`_lines()` liefert `{label, text}`:
-  STELLE, WARTE, TASTE, SCAN, BEREICH, FARBE, ELSE), und der Kartenkörper
-  ist ein zweispaltiges Raster, damit die Etiketten bündig stehen. Bei fünfzig
-  Karten untereinander findet das Auge „WARTE" schneller als „1.5s" — und ohne
-  Etikett musste man das Vorzeichen als Wartezeit erkennen (das `+` ist
-  deshalb weg).
+- **Ziel und Wartezeit teilen sich EINE Zeile** (`.card-line`): Punktfarbe und
+  Stelle (bzw. Taste, Scan, Bereich) links, die Wartezeit mit einer Uhr rechts;
+  FARBE und ELSE bleiben eigene Zeilen darunter. Bis zum 06.12.2026 stand jede
+  Zeile mit Etikett (STELLE, WARTE, …) in einem zweispaltigen Raster — eine
+  Karte war damit drei Zeilen hoch, und im Standardfenster sah man je Phase
+  sieben Blöcke. Das Etikett fällt weg, weil schon etwas anderes es sagt: die
+  Art des Ziels der farbige Kopf, „wartet bis …“ und „sonst: …“ sich selbst,
+  und die Wartezeit — die einzige Zahl, die ohne Wort zweideutig ist (deshalb
+  fiel einmal ihr `+`) — die Uhr. `_lines()` liefert die Etiketten weiter
+  (`{label, text}`): daran findet die Ansicht die Wartezeit, und jede Zeile
+  trägt ihres als Tooltip (`ROW_TITLES` in `app.js`).
 - **Symbole sind Inline-SVG** (`ICONS` / `icon()` in `app.js`), keine
   Unicode-Glyphen: „▶", „●", „↶", „↻" kommen aus der Systemschrift und stehen
   je nach Fenster verschieden gross und hoch — das ⓘ war aus demselben Grund
@@ -2528,7 +2612,15 @@ Regeln beim Erweitern:
   waren drei von fünf Phasen zu sehen, bei 1100 px anderthalb — der Rest lag
   rechts, ohne Bildlaufleiste, die man bemerkt. Dazu dunkle Kanten, solange
   links bzw. rechts noch Phasen liegen, mit einem runden Knopf darin; die Kante
-  selbst nimmt **keine** Klicks an, sie liegt über den Karten. Ganz links in
+  selbst nimmt **keine** Klicks an, sie liegt über den Karten. Ob dort noch
+  Phasen liegen, misst `updateBoardEdges()` an den Phasen selbst, nicht an
+  `scrollWidth`: die Spalte zum Anlegen am Ende verlängert das Board, und bei
+  vier ganz sichtbaren Phasen lag die rechte Kante samt Knopf über der
+  Blockzahl der vierten. Angelegt wird dort mit einem „+“ (`aria-label`
+  „Phase hinzufügen“), und ein Chip ist höchstens 148 px breit — beides, damit
+  vier Phasen mit langen Namen in eine Zeile passen. Ab 1900 px Fensterbreite
+  sind es 240 px: dort ist die Leiste lang genug, und über einer 480 px
+  breiten Phase stand sonst ein gekürzter Name. Ganz links in
   der Leiste klappt die Seitenleiste weg (`.left-closed`, gemerkt in
   `localStorage` — mit `try`, ohne Speicher bleibt sie einfach offen).
 - **Ohne gewählten Block zeigt der Inspektor einen Überblick**

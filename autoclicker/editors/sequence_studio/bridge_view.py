@@ -317,9 +317,12 @@ class BridgeViewMixin:
         zweiten Block ist Rauschen, und in der Liste zählt, dass 50 Karten
         untereinander lesbar bleiben.
 
-        **Jede Zeile trägt ein Etikett** (STELLE, WARTE, …). Bei fünfzig Karten
-        untereinander findet das Auge das Etikett schneller als den Wert — und
-        „+1.5s" ohne Etikett musste man erst als Wartezeit erkennen.
+        **Jede Zeile trägt ein Etikett** (STELLE, WARTE, …) — auf der Karte
+        aber nicht mehr als eigene Spalte: seit dem 06.12.2026 teilen sich
+        Ziel und Wartezeit eine Zeile, die Art des Ziels steht im farbigen
+        Kopf, und die Wartezeit trägt eine Uhr (eine nackte Zahl wie „1.5s“
+        musste man erst als Wartezeit erkennen). Das Etikett bleibt der
+        Tooltip der Zeile und sagt der Ansicht, welche Zeile die Wartezeit ist.
 
         Bei KLICK und FARBE+KLICK ist die **erste** Zeile die Stelle — nur dort
         hängt die Ansicht das Farbfeldchen des Punkts an (`point_color`).

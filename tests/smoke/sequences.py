@@ -120,24 +120,31 @@ def run():
                f"der Block scrollt mit: {before} -> {after}")
         f.image("sequenzen_editor")
 
-        # ------------------------------------------------ Der Phasenkopf
-        # In voller Breite: unter 1400 px zeigt der Kopf nur Name und
-        # Zusammenfassung (s. „Kleines Fenster" unten).
+        # ------------------------------------------- Die Felder einer Phase
+        # **Der Phasenkopf ist eine Zeile und als Ganzes ein Knopf** (Design
+        # vom 06.12.2026): Name, Läufe, Startzeit und die Sammel-Aktionen
+        # stehen im Phasen-Menü rechts, in jeder Fenstergrösse. Vorher trug
+        # der Kopf sie bei voller Breite selbst und war rund 130 px hoch.
         f.page.set_viewport_size({"width": 1500, "height": 560})
         f.tab("editor")
+        expect(f.count(".phase-header input, .phase-header button") == 0,
+               "im Phasenkopf steht noch ein Feld oder Knopf")
+        f.page.click(".phase-header.loop")
+        f.settle()
+        menu = "#inspector .phase-props"
         # **Kein „×" am ENDE einer Beschriftung.** Der Skalieren-Knopf hiess
         # „Wartezeiten ×" — dort, wo jede andere Oberflaeche ein Schliesskreuz
         # hat, las sich das als „wegmachen" statt als „mal". Daneben stand ein
         # zweites × als Vorsatz der Wiederholungen, und der Kopf sah aus, als
         # liesse sich dort etwas entfernen.
         button_texts = f.page.eval_on_selector_all(
-            ".phase-header.loop button", "ns => ns.map(n => n.textContent.trim())")
-        expect(not any("×" in t for t in button_texts),
-               f"ein Knopf im Phasenkopf traegt ein ×: {button_texts}")
+            menu + " button", "ns => ns.map(n => n.textContent.trim())")
+        expect(button_texts and not any("×" in t for t in button_texts),
+               f"ein Knopf der Phase traegt ein × (oder es gibt keinen): {button_texts}")
         # **Eigenschaften und Sammel-Aktionen sind getrennt.** In der
         # Werkzeugzeile stehen nur die beiden Felder, die die Phase
         # BESCHREIBEN; was auf alle Bloecke wirkt, steht unten beieinander.
-        expect(f.count(".phase-tool button") == 0,
+        expect(f.count(menu + " .phase-tool button") == 0,
                "in der Eigenschaften-Zeile der Phase steht ein Knopf")
         # **Beide Zeilen liegen auf demselben Raster.** Vorher war oben ein
         # `flex` mit fest getippten 70/74 px und unten ein `button-pair`: die
@@ -148,7 +155,7 @@ def run():
         # Kinder einer Spalten-Flexbox ohnehin immer so breit wie der Kopf —
         # daran haette ein zu schmaler Inhalt nichts geaendert, und der Test
         # waere gruen geblieben, ohne die Kante zu sehen, um die es geht.
-        grid = f.page.eval_on_selector(".phase-header.loop", """e => {
+        grid = f.page.eval_on_selector(menu, """e => {
           const boxEl = (s) => [...e.querySelectorAll(s)]
             .map(n => n.getBoundingClientRect());
           const span = (r) => [Math.round(r[0].left),
@@ -175,9 +182,9 @@ def run():
                f"die Sammel-Knoepfe stehen nicht auf einer Zeile: {grid}")
         # Und die Felder sagen selbst, was sie sind — vorher stand das nur im
         # Tooltip, und ein Tooltip ist keine Beschriftung.
-        head_text = f.text(".phase-header.loop")
-        for word in ("Läufe je Zyklus", "Start ab Uhrzeit"):
-            expect(word in head_text, f"'{word}' fehlt im Phasenkopf: {head_text!r}")
+        menu_text = f.text(menu)
+        for word in ("Name der Phase", "Läufe je Zyklus", "Start ab Uhrzeit"):
+            expect(word in menu_text, f"'{word}' fehlt im Phasen-Menü: {menu_text!r}")
         f.image("sequenzen_phasenkopf")
         f.page.set_viewport_size({"width": 1300, "height": 560})
         f.settle()
@@ -279,7 +286,7 @@ def run():
           return {board: Math.round(width('#editor-body .board-wrap')),
                   phase: Math.round(width('.phase')),
                   body: shown('.phase .card-body'),
-                  tool: shown('.phase-header .phase-tool'),
+                  tool: shown('.phase-header input'),
                   point: shown('.card-header .card-point'),
                   type: shown('.card-header.titled .card-type'),
                   text: shown('#btn-save .btn-text')};
@@ -309,25 +316,26 @@ def run():
             label = f.page.eval_on_selector(
                 ".seq-chip-label", "e => getComputedStyle(e).display")
             expect(label == "none", f"der Kopf rückt bei 960 px nicht zusammen: {label}")
-        # **Was der Phasenkopf nicht mehr zeigt, steht im Phasen-Menü.** Sonst
-        # liessen sich Wiederholungen und Startzeit im kleinen Fenster gar nicht
-        # mehr setzen.
-        f.page.click(".phase-header.loop .row > .small")
+        # **Was der Phasenkopf nicht zeigt, steht im Phasen-Menü** — auch im
+        # kleinen Fenster, sonst liessen sich Name, Wiederholungen und
+        # Startzeit dort gar nicht setzen.
+        f.page.click(".phase-header.loop")
         f.settle()
         fields = f.page.eval_on_selector_all(
-            "#inspector .compact-only input", "ns => ns.filter(n => n.offsetParent).length")
-        expect(fields == 2, f"Läufe/Startzeit fehlen im Phasen-Menü bei 960 px: {fields}")
-        # Und bei voller Breite stehen sie wieder im Kopf — nur dort, nicht doppelt.
+            "#inspector .phase-props input", "ns => ns.filter(n => n.offsetParent).length")
+        expect(fields == 3, f"Name/Läufe/Startzeit fehlen im Phasen-Menü bei 960 px: {fields}")
+        # Bei voller Breite ebenso, und nur dort: bis zum 06.12.2026 wanderten
+        # sie dann in den Kopf (`.compact-only`) — dieselben Felder an zwei
+        # Orten, je nach Fensterbreite.
         f.page.set_viewport_size({"width": 1500, "height": 560})
         f.settle()
-        doubled = f.page.eval_on_selector_all(
-            "#inspector .compact-only", "ns => ns.filter(n => n.offsetParent).length")
-        in_head = f.page.eval_on_selector_all(
-            ".phase-header .phase-tool", "ns => ns.filter(n => n.offsetParent).length")
-        expect(doubled == 0 and in_head > 0,
-               f"bei voller Breite stehen die Phasenwerte doppelt oder gar nicht: "
-               f"Menü {doubled}, Köpfe {in_head}")
-        # Die Punktfarbe steht dann in der STELLE-Zeile, nicht zusätzlich im Kopf.
+        in_menu = f.page.eval_on_selector_all(
+            "#inspector .phase-props input", "ns => ns.filter(n => n.offsetParent).length")
+        in_head = f.count(".phase-header input")
+        expect(in_menu == 3 and in_head == 0,
+               f"bei voller Breite stehen die Phasenwerte nicht im Menü: "
+               f"Menü {in_menu}, Köpfe {in_head}")
+        # Die Punktfarbe steht dann vor dem Ziel im Leib, nicht zusätzlich im Kopf.
         head_points = f.page.eval_on_selector_all(
             ".card-header .card-point", "ns => ns.filter(n => n.offsetParent).length")
         expect(head_points == 0, f"bei voller Breite steht die Punktfarbe doppelt: {head_points}")
