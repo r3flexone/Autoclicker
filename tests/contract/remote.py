@@ -442,6 +442,35 @@ try:
           [(order.command, order.message_id) for order in _received]
           == [("start", _fresh_start["id"])])
 
+    # Die beiden Grenzen eines !start, je eine halbe Sekunde davor und
+    # dahinter, alle in EINEM Durchgang gelesen (wie nach einer Pause):
+    # bis LEAD - MIN_REMAINING Sekunden alt startet er, danach heisst es
+    # „zu spät" — bis er eine Minute alt ist; ab da antwortet niemand mehr.
+    # Abgedeckt waren nur ein frischer Start und Starts von vor Stunden.
+    _too_late_from = _rs.LEAD_SECONDS - _bot.MIN_REMAINING
+    _ages = {"over": _bot.MAX_AGE + 0.5, "under": _bot.MAX_AGE - 0.5,
+             "missed": _too_late_from + 0.5, "fresh": _too_late_from - 0.5}
+    _read_at = _now[0] + max(_ages.values())
+    _sent_before = len(_channel.sent)
+    _edge = {}
+    for _what, _age in sorted(_ages.items(), key=lambda pair: -pair[1]):
+        _now[0] = _read_at - _age                     # ohne Durchgang: nur posten
+        _edge[_what] = _channel.post(_FRIEND, "!start raid")
+    _step(_read_at - _now[0])
+    _received = _orders()
+    _answers = {reply_to: text for text, reply_to in _channel.sent[_sent_before:]}
+    check("ein knapp frischer Start startet wie geplant",
+          [(order.command, order.message_id) for order in _received]
+          == [("start", _edge["fresh"]["id"])]
+          and abs(_received[0].arguments["target"]
+                  - (_snow_t(_edge["fresh"]["id"]) + _rs.LEAD_SECONDS)) < 0.001)
+    check("ein knapp verpasster Start bekommt „zu spät“",
+          "zu spät" in _answers.get(_edge["missed"]["id"], ""))
+    check("ebenso einer, der knapp unter einer Minute alt ist",
+          "zu spät" in _answers.get(_edge["under"]["id"], ""))
+    check("einer von knapp über einer Minute bleibt unbeantwortet",
+          _edge["over"]["id"] not in _answers and len(_answers) == 2)
+
     # -----------------------------------------------------------------------
     section("Fernstart: die Verbindung zu Discord")
 
