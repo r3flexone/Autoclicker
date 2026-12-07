@@ -826,7 +826,7 @@ class RecordEvent:
     Deshalb steht das hier auch ohne Serialisierer und ohne Default-Tabelle.
     """
     kind: str
-    t: float                                    # time.monotonic() beim Auslösen
+    t: float                                    # Uhr der Aufnahme: time.monotonic() ohne Pausen
     x: int = 0
     y: int = 0
     color: Optional[tuple[int, int, int]] = None
@@ -1011,6 +1011,13 @@ class AutoClickerState:
     # Pausiert die laufende Aufnahme: Ereignisse werden ignoriert, ohne die Aufnahme
     # zu beenden (z.B. um im Spiel zu navigieren). Toggle via CTRL+ALT+H.
     recording_paused: bool = False
+    # Die Uhr der Aufnahme steht in der Pause: `recording_pause_since` ist der
+    # Beginn der laufenden Pause (time.monotonic(), None = keine), und
+    # `recording_paused_for` summiert die abgeschlossenen. `_append_event()`
+    # zieht die Summe von jedem Zeitstempel ab — sonst stünde eine Pause
+    # zum Navigieren als Wartezeit im nächsten Block.
+    recording_pause_since: Optional[float] = None
+    recording_paused_for: float = 0.0
     # Liste von RecordEvent. Zugriff unter state.lock - der Maus- und der
     # Tastatur-Hook schreiben aus der Message-Pump, die Hotkey-Handler lesen.
     recording_events: list = field(default_factory=list)

@@ -52,7 +52,7 @@ RECORDING_HOTKEYS = (
     ("CTRL+ALT+J", "starten / beenden",
      "beim Beenden werden die Ereignisse zu Blöcken"),
     ("CTRL+ALT+H", "pausieren / fortsetzen",
-     "im Spiel navigieren, ohne etwas aufzuzeichnen"),
+     "im Spiel navigieren — weder Klicks noch Zeit zählen"),
     ("CTRL+ALT+U", "zurücknehmen", "das letzte Ereignis verwerfen"),
     ("CTRL+ALT+SHIFT+M", "auf Farbe warten",
      "der nächste Klick wartet auf die dort aufgenommene Farbe"),
@@ -127,10 +127,19 @@ def _report_event(event: RecordEvent, idx: int, delay: float | None) -> None:
 
 
 def _append_event(state: AutoClickerState, event: RecordEvent) -> bool:
-    """Hängt ein Ereignis an die Aufnahme. False = Aufnahme aus oder pausiert."""
+    """Hängt ein Ereignis an die Aufnahme. False = Aufnahme aus oder pausiert.
+
+    **Die Uhr der Aufnahme steht in der Pause.** Der Zeitstempel kommt als
+    `time.monotonic()` an; abgezogen wird, was alle Pausen bisher gedauert
+    haben. Ohne das zählte CTRL+ALT+H zwar keine Klicks, aber die Zeit: wer
+    fünf Minuten pausierte, um im Spiel etwas nachzusehen, bekam einen Block,
+    der beim Abspielen fünf Minuten wartet. Die Zeit VOR der Pause und NACH
+    ihr bleibt — sie ist echte Spielzeit.
+    """
     with state.lock:
         if not state.recording_active or state.recording_paused:
             return False
+        event.t -= state.recording_paused_for
         previous = state.recording_events[-1] if state.recording_events else None
         delay = None if previous is None else round(event.t - previous.t, 2)
         state.recording_events.append(event)
@@ -334,6 +343,8 @@ def start_recording(state: AutoClickerState, *, name: str = "", cycles: int = 0,
             return
         state.recording_active = True
         state.recording_paused = False
+        state.recording_pause_since = None
+        state.recording_paused_for = 0.0
         state.recording_events = []
         state.recording_right_clicks = 0
         state.recording_ui_name = str(name or "").strip()
@@ -902,17 +913,31 @@ def handle_record_sequence(state: AutoClickerState) -> None:
 
 
 def handle_record_pause(state: AutoClickerState) -> None:
-    """Togglet die Pause der laufenden Aufnahme (nur während einer Aufnahme aktiv)."""
+    """Togglet die Pause der laufenden Aufnahme (nur während einer Aufnahme aktiv).
+
+    Die Pause hält auch die Uhr an: ihre Dauer wandert nach
+    `recording_paused_for`, und `_append_event()` zieht sie ab.
+    """
+    now = time.monotonic()
     with state.lock:
         if not state.recording_active:
             print(f"\n{hint('Keine Aufnahme aktiv — CTRL+ALT+J startet eine.')}")
             return
         state.recording_paused = not state.recording_paused
         paused = state.recording_paused
+        lasted = 0.0
+        if paused:
+            state.recording_pause_since = now
+        elif state.recording_pause_since is not None:
+            lasted = max(0.0, now - state.recording_pause_since)
+            state.recording_paused_for += lasted
+            state.recording_pause_since = None
 
     if paused:
-        print(f"\n{col('[PAUSE]', 'yellow')} Aufnahme pausiert — Klicks werden NICHT aufgezeichnet.")
+        print(f"\n{col('[PAUSE]', 'yellow')} Aufnahme pausiert — weder Klicks noch Zeit "
+              f"werden aufgezeichnet.")
         print(f"  Fortsetzen: {col('CTRL+ALT+H', 'yellow')} erneut drücken")
     else:
         print(f"\n{col('[REC]', 'red')} Aufnahme fortgesetzt — Klicks werden wieder aufgezeichnet.")
+        print(hint(f"  Die Pause ({lasted:.0f} s) zählt nicht als Wartezeit."))
     _write_status(state)

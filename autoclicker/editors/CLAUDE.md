@@ -236,6 +236,17 @@ von Spielzeit zu trennen kann die Aufnahme nicht (Nachdenken sieht genauso aus),
 „das soll nicht zählen" gibt es `CTRL+ALT+H`. Einzige Ausnahme ist der Warte-Marker —
 dort ersetzt eine *Bedingung* die Zeit, sie geht also nicht verloren, sondern über.
 
+**Die Pause hält auch die Uhr an, nicht nur die Ereignisse.** Bis zum 07.12.2026
+stand der Satz oben, aber `handle_record_pause()` schaltete nur das Flag um: in
+der Pause kam kein Klick an, die Zeitstempel liefen jedoch weiter, und die ganze
+Pausendauer stand danach als Wartezeit im nächsten Block — fünf Minuten im Spiel
+nachgesehen hiess fünf Minuten Warten beim Abspielen. Jetzt summiert
+`recording_paused_for` die Pausen, und `_append_event()` zieht die Summe von
+jedem Zeitstempel ab, an EINER Stelle statt an jedem der sieben Erzeuger. Die
+Zeit vor und nach der Pause bleibt; beim Fortsetzen nennt die Konsole die Dauer.
+Ein Test fährt zwei Pausen mit gestellter Uhr durch bis in die gespeicherte
+Sequenz.
+
 **Die Phasengrenze ist der Marker, der sich am wenigsten nachholen lässt.** Der
 Sequenz-Editor bearbeitet jede Phase für sich (`edit_phase`); einen Befehl, einen
 Schritt in eine *andere* Phase zu verschieben, gibt es nicht. Nachträglich aufteilen

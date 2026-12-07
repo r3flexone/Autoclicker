@@ -9,6 +9,7 @@ import contextlib as _cl
 import io as _io
 import os as _os
 import tempfile as _tmp
+import types as _types
 
 from ._harness import check, section
 
@@ -161,5 +162,46 @@ try:
     _r = _Stop([_click(1.0)], inputs=["Kaputt"], save_ok=False).run()
     check("scheitert das Speichern, wird es gesagt",
           _r.result is None and "konnte nicht gespeichert werden" in _r.output)
+
+    # =========================================================================
+    section("Aufnahme: die Pause hält die Uhr an")
+    # =========================================================================
+    # CTRL+ALT+H ist das Werkzeug für „das soll nicht zählen“. Die Pause hielt
+    # aber nur die Ereignisse an, nicht die Uhr: wer pausierte, um im Spiel
+    # nachzusehen, fand die ganze Pausendauer als Wartezeit im nächsten Block.
+    _now = [100.0]
+    _st = _ST()
+    _st.recording_active = True
+    _key = _rec._on_key_factory(_st)
+
+    def _at(t, action):
+        _now[0] = t
+        action()
+
+    _real_time = _rec.time
+    _rec.time = _types.SimpleNamespace(monotonic=lambda: _now[0], time=_real_time.time)
+    _out = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(_out):
+            _at(100.0, lambda: _key("a"))
+            _at(110.0, lambda: _rec.handle_record_pause(_st))
+            _at(140.0, lambda: _key("x"))                     # in der Pause
+            _at(170.0, lambda: _rec.handle_record_pause(_st))   # 60 s Pause
+            _at(175.0, lambda: _key("b"))
+            _at(180.0, lambda: _rec.handle_record_pause(_st))
+            _at(200.0, lambda: _rec.handle_record_pause(_st))   # 20 s Pause
+            _at(203.0, lambda: _key("c"))
+    finally:
+        _rec.time = _real_time
+    _ev = _st.recording_events
+    _gaps = [round(b.t - a.t, 2) for a, b in zip(_ev, _ev[1:])]
+    check("in der Pause wird nichts aufgezeichnet", [e.key for e in _ev] == ["a", "b", "c"])
+    check("die Pause zählt nicht: 10 s davor plus 5 s danach sind 15 s", _gaps[:1] == [15.0])
+    check("eine zweite Pause wird ebenso abgezogen", _gaps[1:] == [8.0])
+    check("beim Fortsetzen steht da, wie lange die Pause war", "Die Pause (60 s)" in _out.getvalue())
+    _r = _Stop(_ev, inputs=["Pause"]).run()
+    check("so stehen die Wartezeiten auch in der gespeicherten Sequenz",
+          _r.saved() is not None
+          and [s.delay_before for s in _r.saved().loop_phases[0].steps] == [0.0, 15.0, 8.0])
 finally:
     _os.chdir(_cwd)
