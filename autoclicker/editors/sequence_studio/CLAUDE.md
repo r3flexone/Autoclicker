@@ -157,6 +157,15 @@ Momentaufnahme, und die Ansicht bietet „Neu laden" an. Zwei Regeln dazu:
   dann. Ob gespeichert wurde, sagt `_scan_dirty`, nicht die Art der Meldung:
   eine fremd geänderte Sequenz kommt als Warnung zurück, und dort stand
   „gespeichert", ohne dass eine Scan-Datei geschrieben war.
+- **Eine halbe Sicherung sagt, dass sie halb ist** (`ScanRescue`:
+  Ordner plus `missing`). Die Sicherung brach an der ersten Scan-Datei ab, die
+  sich nicht schreiben liess: `sequence.json` kam gar nicht erst hinein, ein
+  halber Ordner blieb liegen, und die Konsole meldete „gescheitert", ohne ihn
+  zu nennen. Jetzt kommt die Sequenz zuerst (an ihr hängen die Punkte), jede
+  weitere Datei wird für sich versucht, und `_report_rescue()` nennt
+  „UNVOLLSTAENDIG“ samt Ordner und fehlenden Dateien. In den Sequenzordner
+  schreibt die Sicherung nie; fehlt die Sequenz in ihr, holt `rescue_write()`
+  sie nach.
 
 Daraus folgt: **beide Seiten kennen die Änderungen der anderen erst nach dem Neuladen.**
 Der Subprozess liest die Dateien beim Start und schreibt sie beim Speichern; der

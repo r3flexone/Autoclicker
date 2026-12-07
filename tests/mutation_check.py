@@ -58,13 +58,24 @@ CASES = {
         STUDIO + "test_rettung_ist_am_gemeldeten_pfad_vollstaendig_ladbar"),
     "close-rescues-scans": (
         "autoclicker.sequence_studio", "_save_scans_on_close",
-        "target = bridge.scan_rescue_write()", "target = None",
+        "rescue = bridge.scan_rescue_write()", "rescue = None",
         STUDIO + "test_schliessen_sichert_den_scan_entwurf_bei_fremder_aenderung"),
     "close-rescue-dirty": (
         "autoclicker.sequence_studio", "_save_scans_on_close",
         "if not bridge._scan_dirty:",
         "if answer.get('status', {}).get('kind') != 'err':",
         STUDIO + "test_schliessen_sichert_den_scan_entwurf_bei_fremd_geaenderter_sequenz"),
+    # Eine Datei, die sich in der Sicherung nicht schreiben lässt, darf die
+    # übrigen nicht kosten — und eine halbe Sicherung heisst nicht „gesichert".
+    "rescue-continues": (
+        "autoclicker.editors.sequence_studio.scan_library",
+        "ScanLibraryMixin.scan_rescue_write",
+        "missing.append(relative)", "return ScanRescue(None, (relative,))",
+        STUDIO + "test_unvollstaendige_sicherung_laesst_originale_stehen_und_sagt_es"),
+    "rescue-reports-missing": (
+        "autoclicker.sequence_studio", "_report_rescue",
+        "if not rescue.missing:", "if True:",
+        STUDIO + "test_unvollstaendige_sicherung_laesst_originale_stehen_und_sagt_es"),
     "scan-write-error": (
         "autoclicker.persistence._scan_store", "write_scan",
         "return False", "return True",

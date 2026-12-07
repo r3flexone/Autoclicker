@@ -164,13 +164,34 @@ def _save_scans_on_close(bridge) -> Optional[Path]:
         return None
 
     print(f"\nScans nicht gespeichert: {_scan_refusal(answer)}")
-    target = bridge.scan_rescue_write()
-    if target is None:
+    rescue = bridge.scan_rescue_write()
+    _report_rescue(rescue)
+    if rescue is None or rescue.folder is None or "sequence.json" in rescue.missing:
+        # Ohne Sequenz in der Sicherung muss `rescue_write()` sie nachholen.
+        return None
+    return rescue.folder
+
+
+def _report_rescue(rescue) -> None:
+    """Sagt, was die Scan-Sicherung geschrieben hat — und was NICHT.
+
+    Eine halbe Sicherung als „gesichert" zu melden hiesse, dass man sie
+    zurückkopiert und den Rest erst später vermisst; als „gescheitert"
+    gemeldet, sucht niemand den Ordner, in dem die andere Hälfte liegt.
+    """
+    if rescue is None or rescue.folder is None:
         print("  Auch die Sicherung nach backups/ ist gescheitert.")
-    else:
-        print(f"  Stand aus dem Fenster gesichert: {target}")
+        print("  Im Sequenzordner hat sie nichts geaendert.")
+        return
+    if not rescue.missing:
+        print(f"  Stand aus dem Fenster gesichert: {rescue.folder}")
         print("  Zum Weiterarbeiten den Inhalt in den Ordner der Sequenz kopieren.")
-    return target
+        return
+    print(f"  Sicherung UNVOLLSTAENDIG: {rescue.folder}")
+    print(f"  Darin fehlt (dieser Stand aus dem Fenster ist verloren): "
+          f"{', '.join(rescue.missing)}")
+    print("  Im Sequenzordner hat die Sicherung nichts geaendert; wer den Inhalt "
+          "zurueckkopiert, behaelt dort fuer die fehlenden Dateien den alten Stand.")
 
 
 def _scan_refusal(answer) -> str:

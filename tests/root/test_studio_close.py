@@ -1,6 +1,7 @@
 """Tests für das Studio-Fenster: wo es aufgeht und was es beim Schliessen sichert."""
 
 from types import SimpleNamespace
+import io
 import json
 import os
 from pathlib import Path
@@ -12,11 +13,13 @@ from test_support import install_platform_stubs
 
 install_platform_stubs()
 
+from autoclicker import utils
 from autoclicker.sequence_studio import _on_close, _save_scans_on_close
 from autoclicker.models import Sequence, SequenceStep, ClickPoint, ItemScanConfig
 from autoclicker.persistence import load_item_scan_file, save_item_scan
 from autoclicker.persistence.sequences import save_sequence_file, load_sequence_file
 from autoclicker.editors.sequence_studio.bridge import StudioBridge
+from autoclicker.editors.sequence_studio.scan_library import ScanRescue
 
 
 class StudioCloseTest(unittest.TestCase):
@@ -143,7 +146,7 @@ class StudioCloseTest(unittest.TestCase):
             scan_save=Mock(return_value={
                 "status": {"kind": "err", "text": "Datenträger voll"},
             }),
-            scan_rescue_write=Mock(return_value=Path("backups/x")),
+            scan_rescue_write=Mock(return_value=ScanRescue(Path("backups/x"), ())),
         )
 
         with patch("sys.stdout"):
@@ -200,6 +203,48 @@ class StudioCloseTest(unittest.TestCase):
         self.assertEqual(load_item_scan_file(path).color_tolerance, 20)
         self.assertEqual([load_item_scan_file(p).color_tolerance
                           for p in self._rescued_scans()], [30])
+
+    def test_unvollstaendige_sicherung_laesst_originale_stehen_und_sagt_es(self):
+        # Das Speichern lehnt ab (ein Lauf hat die Scan-Datei geschrieben), und
+        # in der Sicherung lässt sich eine Scan-Datei nicht schreiben. Vorher
+        # brach die Sicherung an der ersten Scan-Datei ab: `sequence.json` kam
+        # gar nicht erst hinein, ein halber Ordner blieb liegen, und die
+        # Meldung sagte „gescheitert", ohne ihn zu nennen.
+        bridge, scan = self._draft_over_foreign_scan()
+        scan.color_tolerance = 40
+        self.assertTrue(save_item_scan(scan))
+        folder = Path("sequences/test")
+
+        def files():
+            return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+        originals = files()
+        real_write = utils.atomic_write
+
+        def write(target, text):
+            target = Path(target)
+            if "backups" in target.parts and target.name == "inventar.json":
+                raise OSError("Zugriff verweigert")
+            return real_write(target, text)
+
+        with patch("autoclicker.utils.atomic_write", side_effect=write), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            _on_close(bridge)
+
+        self.assertEqual(files(), originals)
+        rescued = sorted(Path("backups").rglob("ungespeichert-*"))
+        self.assertEqual(len(rescued), 1)
+        seq = load_sequence_file(rescued[0] / "sequence.json")
+        self.assertEqual([(p.id, p.x, p.y) for p in seq.points], [(7, 10, 20)])
+        self.assertFalse((rescued[0] / "item_scans" / "inventar.json").exists())
+        # Was sich schreiben lässt, wird geschrieben: ein Fehler an einer
+        # Datei kostet nicht die übrigen.
+        self.assertTrue((rescued[0] / "boss_scans" / "bibliothek.json").is_file())
+        text = out.getvalue()
+        self.assertIn("UNVOLLSTAENDIG", text)
+        self.assertIn(str(rescued[0]), text)
+        self.assertIn("item_scans/inventar.json", text)
+        self.assertNotIn("gesichert:", text)
 
     def test_only_auto_started_window_closes_the_main_program(self):
         bridge = SimpleNamespace(

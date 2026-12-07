@@ -2,7 +2,7 @@
 
 import time
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from ...models import ItemScanConfig
 from ...utils import sanitize_filename
@@ -345,7 +345,7 @@ class ScanLibraryMixin:
                 errors.append(label)
         return errors
 
-    def scan_rescue_write(self) -> Optional[Path]:
+    def scan_rescue_write(self) -> Optional["ScanRescue"]:
         """Sichert einen Scan-Entwurf, den das Schliessen nicht speichern konnte.
 
         Das Gegenstück zu `rescue_write()`. `scan_save()` lehnt ab, wenn ein
@@ -356,6 +356,15 @@ class ScanLibraryMixin:
         und die Sequenz geht mit: Scan-Aktionen legen Punkte an, die nur dort
         stehen. Jede Sicherung bekommt einen eigenen Ordner mit Zeitstempel,
         sonst lägen darin Dateien einer älteren, die der Entwurf nicht mehr hat.
+
+        **Eine Datei, die sich nicht schreiben lässt, hält die übrigen nicht
+        auf**, und die Sequenz kommt zuerst: in ihr stehen die Punkte, ohne die
+        jede Scan-Datei auf Leere zeigt. Vorher brach die Sicherung an der
+        ersten Scan-Datei ab — `sequence.json` kam gar nicht erst hinein, ein
+        halber Ordner blieb liegen, und gemeldet wurde nur „gescheitert". Was
+        fehlt, steht jetzt im Ergebnis (`missing`), und `folder` ist None nur,
+        wenn gar nichts geschrieben ist. In den Sequenzordner schreibt die
+        Sicherung nie.
         """
         if not self._scan_dirty:
             return None
@@ -365,17 +374,24 @@ class ScanLibraryMixin:
                   / time.strftime("ungespeichert-%Y%m%d-%H%M%S"))
         self._scan_configs_load()
         self._sync_objects()
-        try:
-            for relative, content in self._scan_rescue_files():
-                target = folder / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write(target, compact_json(content))
-        except (OSError, ValueError):
-            return None
-        return folder if self._rescue_sequence(folder / "sequence.json") else None
+        missing = []
+        written = self._rescue_sequence(folder / "sequence.json")
+        if not written:
+            missing.append("sequence.json")
+        for relative, to_dict, value in self._scan_rescue_files():
+            try:
+                atomic_write(folder / relative, compact_json(to_dict(value)))
+                written = True
+            except (OSError, ValueError):
+                missing.append(relative)
+        return ScanRescue(folder if written else None, tuple(missing))
 
     def _scan_rescue_files(self):
-        """(Pfad im Sequenzordner, Inhalt) je Scan-Datei, gebaut wie beim Speichern."""
+        """(Pfad im Sequenzordner, Umwandlung, Gegenstand) je Scan-Datei.
+
+        Umgewandelt wird erst beim Schreiben: scheitert es an einer Datei,
+        bleiben die übrigen davon unberührt.
+        """
         from ...persistence.serialization import (
             _boss_profile_to_dict, _boss_scan_to_dict, _icon_scan_to_dict,
             _item_scan_to_dict,
@@ -385,6 +401,17 @@ class ScanLibraryMixin:
                   ("icon_scans", self.icon_scans, _icon_scan_to_dict))
         for folder, configs, to_dict in groups:
             for cfg in configs.values():
-                yield f"{folder}/{sanitize_filename(cfg.name)}.json", to_dict(cfg)
+                yield f"{folder}/{sanitize_filename(cfg.name)}.json", to_dict, cfg
         yield ("boss_scans/bibliothek.json",
-               [_boss_profile_to_dict(boss) for boss in self.boss_library])
+               lambda library: [_boss_profile_to_dict(boss) for boss in library],
+               self.boss_library)
+
+
+class ScanRescue(NamedTuple):
+    """Was `scan_rescue_write()` gesichert hat.
+
+    `folder` ist der Ordner der Sicherung, None, wenn nichts geschrieben ist;
+    `missing` die Dateien (Pfad im Sequenzordner), die darin fehlen.
+    """
+    folder: Optional[Path]
+    missing: tuple
