@@ -173,6 +173,22 @@ CASES = {
         "market_analysis.orderbook", "bids_for_measurement",
         "if not levels or not 0 < units_per_hour < 1.0:", "if True:",
         "test_market_analysis.OrderbookTest.test_langsame_kette_misst_ohne_das_beste_gebot"),
+    "ritual-global-factor": (
+        "market_analysis.ritual", "ritual_power",
+        "multiplier * curve.overall * modifier", "multiplier * modifier",
+        "test_market_analysis.RitualPowerTest.test_kurve_trifft_die_patchnotes_und_das_spiel"),
+    "ritual-half-purchase": (
+        "market_analysis.ritual", "cheapest_purchase",
+        "    if power < required:\n        return None\n", "    if not power:\n        return None\n",
+        "test_market_analysis.RitualPowerTest.test_zu_wenig_angebote_sind_kein_sofortpreis"),
+    "ritual-best-first": (
+        "market_analysis.ritual", "evaluate",
+        "-(row[\"order_rp_per_gold\"] or", "(row[\"order_rp_per_gold\"] or",
+        "test_market_analysis.RitualPowerTest.test_mehr_rp_pro_gold_steht_oben"),
+    "ritual-thin-average": (
+        "market_analysis.ritual", "_item_row",
+        "if average and day_power >= min_day_power else None", "if average else None",
+        "test_market_analysis.RitualPowerTest.test_kaufgebot_braucht_handel_am_tag"),
     "auto-learn-active-variant": (
         "autoclicker.runtime.item_scan", "_learn_against_known",
         "    if known_active:", "    if False:",

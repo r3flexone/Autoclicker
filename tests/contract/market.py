@@ -108,6 +108,20 @@ try:
           [r["id"] for r in _z["runs_list"]] == ["", "mitte", "früh"]
           and _z["runs"] == 3 and [r["gear"] for r in _z["top"]] == [200])
 
+    # ------------------------------------------------------------ RP pro Gold
+    _ritual = {"lot": 20000, "items": [{"item": "leather_trousers"}, "kein Eintrag"],
+               "rituals": [{"ritual": "marked_skull"}]}
+    check("eine Datei ohne Ritual Power (Lauf von davor) ist kein Fehler",
+          _b.market_data({"run": ""})["ritual"] == {})
+    _file.write_text(json.dumps({"top": _same_minute[:1], "history": _same_minute,
+                                 "ritual": _ritual}), encoding="utf-8")
+    _z = _b.market_data()
+    check("Ritual Power kommt durch, ein kaputter Eintrag fliegt einzeln raus",
+          _z["ritual"]["items"] == [{"item": "leather_trousers"}]
+          and _z["ritual"]["rituals"] == _ritual["rituals"])
+    check("bei einem älteren Lauf steht es nicht: es sind die Preise des letzten",
+          _b.market_data({"run": "mitte"})["ritual"] == {})
+
     _file.write_text("{halb", encoding="utf-8")
     _z = _b.market_data()
     check("eine kaputte Datei wird gemeldet, nicht als leer verschwiegen",

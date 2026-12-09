@@ -458,6 +458,16 @@ DAY_TEST_TIGHT = 0.70
 RANKING_BASES = ("instant", "patience")
 RANKING_BASIS = "instant"
 
+# Ritual Power: welches Item gibt am meisten RP fuer das wenigste Gold (Blaetter
+# "Ritual_Power" und "Ritual_Einkauf", `ritual.py`). Je Weg - Kaufgebot und
+# Sofortkauf - wird das Buch der RITUAL_CANDIDATES billigsten Items angesehen. Mit 25
+# blieben am 09.12.2026 sechs Kaufgebote uebrig: die meisten billigen Schnitte trugen
+# nur ein paar verkaufte Stueck am Tag. Aus demselben Grund zaehlt ein Tagesschnitt
+# erst, wenn am Tag Items fuer RITUAL_MIN_DAY_POWER RP gehandelt wurden.
+SHOW_RITUAL_POWER = True
+RITUAL_CANDIDATES = 40
+RITUAL_MIN_DAY_POWER = 100_000
+
 SHOW_LONGTERM_AVERAGES = False        # 1 Request PRO ITEM in Rohdaten -> Minuten
 LONGTERM_AVERAGES_REQUEST_DELAY_S = 0.05
 

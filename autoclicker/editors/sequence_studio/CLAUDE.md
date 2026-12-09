@@ -218,7 +218,7 @@ Ausflug überleben.
 | Teilen | Bündel schreiben und einlesen | `share_data()` + `export_/import_*` |
 | Werkzeuge | prüfen, kalibrieren, Klick-Runde | `tool_data()` + `tool_/calib_*` |
 | Bericht | was die vergangenen Läufe hinterlassen haben | `report_data()` |
-| Markt | beste Items der Marktanalyse, ihr Verlauf, die Analyse starten | `market_data()` + `market_run()` |
+| Markt | beste Items der Marktanalyse, ihr Verlauf, Ritual Power pro Gold, die Analyse starten | `market_data()` + `market_run()` |
 | Fernstart | was ein Wort aus Discord auf diesem PC startet | `remote_data()` + `remote_*` |
 | Einstellungen | `config.json` bearbeiten | `config_read()` / `config_write()` |
 
@@ -1703,6 +1703,19 @@ Buch, aus der Analyse), dazu je Zeile ✓/~/✗. Der Knopf steht als letzter: di
 vier sind Preise des Markts, er ist ein Test darauf. **Die Achse hängt an allen Basen,
 nicht an der gewählten** — sonst skaliert sie beim Umschalten mit, und ein Balken, der
 über 24 h schrumpft, bliebe gleich lang (der Rauchtest fand das).
+
+**Ritual Power ist ein zweites Thema im selben Reiter, kein eigener**
+(09.12.2026): ein Umschalter „Farmen | Ritual Power" ganz oben in der Mitte, dieselbe
+Dreiteilung darunter — Mitte die Rangliste „RP pro Gold", rechts statt des Verlaufs der
+Einkauf für ein Ritual. Beides kommt aus demselben Lauf und derselben Datei; ein eigener
+Reiter bräuchte den Startknopf und die Lauf-Liste ein zweites Mal.
+Gezeigt wird es nur beim **letzten** Lauf: der Verlauf hebt es nicht auf, und unter dem
+Datum eines alten Laufs stünden sonst die Preise von heute (`ritual` ist dann leer, der
+Umschalter weg). Die Rangliste ist eine Tabelle und kein Balkendiagramm, weil die Werte
+dicht beieinander liegen (meist 0,9 bis 1,7 RP je Gold) und als Balken alle gleich
+aussähen. Gezählt wird RP pro Gold und nicht umgekehrt (Wunsch des Nutzers): mehr ist
+besser, wie beim Gold/h nebenan. Unter 1100 px fällt ihre Mengenspalte weg und steht nur noch im Tooltip der
+Zeile: mit allen fünf Spalten blieb bei 960 px für den Itemnamen **keine** Breite übrig.
 
 Mit dem zehnten Reiter lief der Kopf bei 960 px in eine zweite Zeile; die
 Reiter rücken dort deshalb auf 3 px Rand zusammen.

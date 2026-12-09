@@ -17,7 +17,7 @@ from unittest.mock import patch
 from datetime import datetime, timedelta
 
 from market_analysis import config as cfg
-from market_analysis import extended_json, history, pricing
+from market_analysis import extended_json, history, pricing, ritual
 from market_analysis.config import (
     COMPREHENSIVE_AVG_FIELDS, GOLD_ITEM_ID, net_player_price, saving_factor,
 )
@@ -1182,6 +1182,118 @@ class HistoryTest(unittest.TestCase):
         self.assertIsNone(line["gold_h_real"])
 
 
+def _ritual_item(item_id, name, base, modifier=1.0, **flags):
+    return {"ItemId": item_id, "Name": name, "BaseValue": base,
+            "InvocationData": {"CanBeSacrificed": flags.pop("sacrifice", True),
+                               "SacrificialPowerModifier": modifier}, **flags}
+
+
+# Die Kurve, wie die API sie am 09.12.2026 lieferte - float32, deshalb die krummen Enden.
+RITUAL_GAME = {
+    "SharedSettings": {"Settings": {"RitualPowerCurveSettings": {
+        "RitualPowerMaxMultiplier": 2.5, "RitualPowerMinMultiplier": 0.30000001192092896,
+        "RitualPowerRefBaseValue": 1000.0, "RitualPowerRefMultiplier": 1.0,
+        "RitualPowerExponentK": 0.36800000071525574, "GlobalRitualPowerMultiplier": 0.75}}},
+    "Items": {"Items": [
+        _ritual_item(1, "enchanted_robe", 95),
+        _ritual_item(2, "silver_symbol", 200, modifier=30.0),
+        _ritual_item(3, "pet", 200_000, CanNotBeTraded=True),
+        _ritual_item(4, "unopferbar", 95, sacrifice=False),
+        {"ItemId": 5, "Name": "alte_fassung", "BaseValue": 95}]},
+    "Tasks": {"Invocation": [{"Items": [
+        {"Name": "gross", "InvocationData": {"SacrificialData": {"RequiredPower": 40_000}}},
+        {"Name": "klein", "InvocationData": {"SacrificialData": {"RequiredPower": 1_390}}},
+        {"Name": "ohne", "InvocationData": {"SacrificialData": {"RequiredPower": 0}}},
+        {"Name": "leer", "InvocationData": None}]}]},
+}
+
+
+def _ritual_book(asks, average=100, traded=10_000, bid=90):
+    return {"lowestSellPricesWithVolume": [{"key": p, "value": n} for p, n in asks],
+            "highestBuyPricesWithVolume": [{"key": bid, "value": 500}],
+            COMPREHENSIVE_AVG_FIELDS["Avg1D"]: average,
+            cfg.COMPREHENSIVE_VOLUME_FIELD: traded}
+
+
+class RitualPowerTest(unittest.TestCase):
+    """RP pro Gold: die Kurve des Spiels, und Preise, zu denen es die Menge gibt."""
+
+    def _evaluate(self, *books, rituals=(("klein", 1_390),), min_day=100_000):
+        items = ritual.sacrificial_items(RITUAL_GAME)
+        return ritual.evaluate(items, dict(zip((1, 2), books)), list(rituals), min_day)
+
+    def test_kurve_trifft_die_patchnotes_und_das_spiel(self):
+        """Drei Beispiele aus den Patchnotes vom 24.03.2026 (damals ohne den Faktor
+        0,75) und der Tooltip der Enchanted Robe am 09.12.2026: 139 RP."""
+        live = ritual.PowerCurve.from_game(RITUAL_GAME)
+        launch = ritual.PowerCurve(**{**vars(live), "overall": 1.0})
+        self.assertEqual([ritual.ritual_power(base, 1, launch) for base in (6, 105, 15_600)],
+                         [15, 199, 8_653])
+        self.assertEqual(ritual.ritual_power(95, 1, live), 139)
+        # Glatte Ergebnisse bleiben glatt, trotz float32.
+        self.assertEqual(ritual.ritual_power(1000, 25, live), 18_750)
+
+    def test_nur_was_sich_opfern_und_kaufen_laesst(self):
+        self.assertEqual([item.name for item in ritual.sacrificial_items(RITUAL_GAME).values()],
+                         ["enchanted_robe", "silver_symbol"])
+        self.assertEqual(ritual.sacrificial_items({**RITUAL_GAME, "SharedSettings": {}}), {})
+
+    def test_rituale_vom_kleinsten_zum_groessten(self):
+        self.assertEqual(ritual.required_powers(RITUAL_GAME), [("klein", 1_390), ("gross", 40_000)])
+
+    def test_sofortpreis_geht_durchs_buch(self):
+        """Ein einzelnes billiges Angebot ist kein Preis: zehn Roben kosten hier
+        nicht 10 x 50 g, sondern 1 x 50 und 9 x 139."""
+        row = self._evaluate(_ritual_book([(50, 1), (139, 100), (200, 100)]))["items"][0]
+        self.assertAlmostEqual(row["now_rp_per_gold"], 1_390 / (50 + 9 * 139))
+        self.assertAlmostEqual(row["now_price"], (50 + 9 * 139) / 10)
+        self.assertEqual(row["power_now"], 101 * 139)
+
+    def test_zu_wenig_angebote_sind_kein_sofortpreis(self):
+        out = self._evaluate(_ritual_book([(50, 3)]))
+        self.assertIsNone(out["items"][0]["now_rp_per_gold"])
+        self.assertIsNone(out["rituals"][0]["gold"])
+
+    def test_kaufgebot_braucht_handel_am_tag(self):
+        """bronze_platebody stand bei 5,6 RP je Gold, getragen von 66 Stueck am Tag."""
+        busy = self._evaluate(_ritual_book([(139, 100)], traded=1_000))["items"][0]
+        self.assertAlmostEqual(busy["order_rp_per_gold"], 139 / 100)
+        quiet = self._evaluate(_ritual_book([(139, 100)], traded=66))["items"][0]
+        self.assertIsNone(quiet["order_rp_per_gold"])
+        self.assertEqual(quiet["traded_day"], 66)
+
+    def test_einkauf_nimmt_ueber_alle_items_das_billigste(self):
+        """7.045 RP je Symbol: zu 7.045 g genau 1 RP je Gold - teurer als die
+        Robe zu 100 g, billiger als die zu 200 g."""
+        robe, symbol = _ritual_book([(100, 100), (200, 1_000)]), _ritual_book([(7_045, 2)], 7_000)
+        purchase = self._evaluate(robe, symbol, rituals=[("gross", 30_000)])["rituals"][0]
+        bought = {line["item"]: (line["pieces"], line["up_to"], line["gold"]) for line in purchase["buy"]}
+        # 100 x 139 + 2 x 7.045 = 27.990; die fehlenden 2.010 RP sind 15 Roben zu 200 g.
+        self.assertEqual(bought, {"enchanted_robe": (115, 200, 13_000), "silver_symbol": (2, 7_045, 14_090)})
+        self.assertEqual(purchase["gold"], 27_090)
+        self.assertGreaterEqual(purchase["power"], 30_000)
+
+    def test_mehr_rp_pro_gold_steht_oben(self):
+        """Robe 139 RP zu 100 g, Symbol 7.045 RP zu 4.000 g: das teurere Item gibt mehr
+        fuers Gold. Ohne Kaufgebot rutscht es nach unten, auch wenn es sofort besser ist."""
+        robe = _ritual_book([(100, 1_000)], 100)
+        order = [row["item"] for row in self._evaluate(robe, _ritual_book([(4_000, 9)], 4_000))["items"]]
+        self.assertEqual(order, ["silver_symbol", "enchanted_robe"])
+        quiet = self._evaluate(robe, _ritual_book([(4_000, 9)], 4_000, traded=3))["items"]
+        self.assertEqual([row["item"] for row in quiet], ["enchanted_robe", "silver_symbol"])
+        self.assertGreater(quiet[1]["now_rp_per_gold"], quiet[0]["now_rp_per_gold"])
+
+    def test_fehlendes_buch_heisst_unbekannt(self):
+        out = self._evaluate(None, _ritual_book([(7_045, 2)], 7_000))
+        self.assertEqual([row["item"] for row in out["items"]], ["silver_symbol"])
+
+    def test_kandidaten_sind_die_billigsten_je_weg(self):
+        items = ritual.sacrificial_items(RITUAL_GAME)
+        market = {1: {"avg": 139, "sell": 278}, 2: {"avg": 14_090, "sell": 7_045}}
+        self.assertEqual(ritual.candidates(items, market, 1), [1, 2])
+        self.assertEqual(ritual.candidates(items, {1: {"avg": 0, "sell": 0}}, 5), [])
+
+
 class ExtendedJsonTest(unittest.TestCase):
     """Die Spiel-API schreibt Mongo-Shell-JSON, und ein Update darf den Lauf
     nicht beenden.
@@ -2282,6 +2394,47 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertEqual(stored["yew_log"]["ask_vol"], 5000)
         # Ohne Handel kein Schnitt - leer, nicht 0.
         self.assertIsNone(stored["billig"]["avg"])
+
+    def _ritual_run(self, game):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        books = {1: _ritual_book([(100, 1_000)]), 2: _ritual_book([(7_045, 9)], 7_000)}
+        market = {1: {"avg": 100, "sell": 100}, 2: {"avg": 7_000, "sell": 7_045}}
+        said = StringIO()
+        with (redirect_stdout(said), patch.object(_analysis, "preload_orderbooks"),
+              patch.object(_analysis, "fetch_orderbook_depth", side_effect=books.get)):
+            power = _analysis.build_ritual_power(game, market)
+            _analysis.print_ritual_power(power)
+        return power, said.getvalue()
+
+    def test_ritual_power_steht_in_excel_und_studio_datei(self):
+        from openpyxl import load_workbook
+        power, said = self._ritual_run(RITUAL_GAME)
+        self.assertIn("enchanted_robe", said)
+        df = _analysis.build_single_step_df([_recipe("yew_log", "Woodcutting", 100, 8000)], MARKET, INFO)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "ritual.xlsx")
+            _analysis.export_excel(df, _pd.DataFrame(), path, ritual_power=power)
+            book = load_workbook(path)
+            rows = list(book["Ritual_Power"].iter_rows(values_only=True))
+            first = dict(zip(rows[0], rows[1]))
+            self.assertEqual((first["Item"], first["RP pro Stück"]), ("enchanted_robe", 139))
+            self.assertAlmostEqual(first["RP/Gold Kaufgebot"], 139 / 100)
+            bought = [row[:2] + row[4:6] for row in book["Ritual_Einkauf"].iter_rows(min_row=2, values_only=True)]
+            self.assertEqual(bought, [("klein", 1_390, "enchanted_robe", 10),
+                                      ("gross", 40_000, "enchanted_robe", 288)])
+            book.close()
+            target = os.path.join(folder, "zusammenfassung.json")
+            summary = _analysis.build_summary_df(self._overview_rec())
+            _analysis.export_summary_json(summary, summary, target, ritual_power=power)
+            data = json.loads(Path(target).read_text(encoding="utf-8"))
+        self.assertEqual(data["ritual"], power)
+
+    def test_ohne_kurve_faellt_nur_ritual_power_weg(self):
+        """Ein Spiel-Update darf den Lauf nicht beenden - aber auch nicht still kuerzen."""
+        power, said = self._ritual_run({**RITUAL_GAME, "SharedSettings": {}})
+        self.assertEqual(power, {})
+        self.assertIn("RitualPowerCurveSettings", said)
 
     def test_chart_zeichnet_keine_ausreisser(self):
         """Das Oak-Angebot zu 464.650 g stand als 1,56 Mrd. Gold/h im Chart."""

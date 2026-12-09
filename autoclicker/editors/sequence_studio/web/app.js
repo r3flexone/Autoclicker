@@ -7415,9 +7415,119 @@ function mktChart(top) {
   return chart;
 }
 
+/* Ritual Power: welches Item gibt am meisten RP fuer das wenigste Gold. Ein
+ * zweites Thema im selben Reiter, mit derselben Aufteilung: Mitte die Rangliste,
+ * rechts der Einkauf fuer ein Ritual statt des Verlaufs. Reiner Ansichtszustand. */
+let marketTopic = "farm";
+let marketRitualBasis = "order";
+let marketRitual = "";
+
+function mktHasRitual() {
+  return !!(M.ritual && M.ritual.items && M.ritual.items.length);
+}
+
+/** Ohne RP-Daten (älterer Lauf) steht dort wieder die Farm-Rangliste. */
+function mktRitualOpen() {
+  return marketTopic === "ritual" && mktHasRitual();
+}
+
+function mktTopicSwitch() {
+  if (!mktHasRitual()) return null;
+  return el("div", {class: "mkt-topic"},
+    segment([{value: "farm", text: "Farmen"}, {value: "ritual", text: "Ritual Power"}],
+            mktRitualOpen() ? "ritual" : "farm",
+            (key) => { marketTopic = key; marketRenderMiddle(); marketRenderRight(); }));
+}
+
+/* [Schlüssel, Beschriftung, RP-je-Gold-Feld, Preis-Feld, Spaltenkopf Preis,
+ *  RP-Mengen-Feld, Spaltenkopf Menge, Hinweis] */
+const MKT_RITUAL_BASES = [
+  ["order", "Kaufgebot", "order_rp_per_gold", "avg_day", "Ø Tag", "power_day", "RP am Tag",
+   "Zum Tagesschnitt: so viel kostet es mit eigenem Kaufgebot und etwas Geduld."],
+  ["now", "Sofort", "now_rp_per_gold", "now_price", "Preis", "power_now", "RP im Angebot",
+   "Sofort aus den Angeboten gekauft, gerechnet für das kleinste Ritual."],
+];
+
+function mktRitualTable(rows, basis) {
+  const [, , perGold, price, priceLabel, amount, amountLabel] = basis;
+  const cell = (text, title) => el("span", {class: "mono", title: title || null}, text);
+  const table = el("div", {class: "mkt-ritual"},
+    el("div", {class: "mkt-ritual-row head"}, ...["Item", "RP", priceLabel, amountLabel, "RP pro Gold"]
+      .map((text) => el("span", {}, text))));
+  for (const z of rows)
+    table.appendChild(el("div", {class: "mkt-ritual-row",
+      title: z.item + " · " + amountLabel + ": " + repNumber(z[amount])},
+      el("span", {class: "mkt-ritual-name"}, z.item),
+      cell(repNumber(z.power), "RP je geopfertem Stück"),
+      cell(repNumber(z[price]) + " g", marketRitualBasis === "order" && z.bid
+        ? "Bestes Gebot gerade: " + repNumber(z.bid) + " g" : ""),
+      cell(mktShort(z[amount])),
+      el("b", {class: "mono"}, mktRpPerGold(z[perGold]))));
+  return table;
+}
+
+function mktRpPerGold(n) {
+  return n === null || n === undefined ? "—"
+    : n.toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+function marketRenderRitual(target) {
+  const basis = MKT_RITUAL_BASES.find((b) => b[0] === marketRitualBasis) || MKT_RITUAL_BASES[0];
+  const ranked = (key) => M.ritual.items.filter((z) => z[key] !== null && z[key] !== undefined)
+    .sort((a, b) => b[key] - a[key]);
+  const order = ranked("order_rp_per_gold")[0], now = ranked("now_rp_per_gold")[0];
+  target.appendChild(el("div", {class: "mkt-tiles"},
+    order ? mktTile("Bestes per Kaufgebot", mktRpPerGold(order.order_rp_per_gold) + " RP/g", order.item) : null,
+    now ? mktTile("Bestes sofort gekauft", mktRpPerGold(now.now_rp_per_gold) + " RP/g", now.item) : null));
+  const rows = ranked(basis[2]).slice(0, 20);
+  target.appendChild(el("div", {class: "share-card mkt-card"},
+    heading("RITUAL POWER — RP PRO GOLD",
+      "Wie viel Ritual Power du je ausgegebenem Gold bekommst, das beste Item oben. Mehr "
+      + "ist besser. Die RP je Stück sind dieselben wie im Tooltip des Spiels. Beim Kaufgebot "
+      + "fehlen Items, von denen am Tag kaum etwas gehandelt wird.", "market-ritual"),
+    el("p", {class: "hint mkt-which"}, "Letzter Lauf vom " + repBegin(M.created) + "."),
+    el("div", {class: "mkt-basis"}, segment(
+      MKT_RITUAL_BASES.map(([key, label]) => ({value: key, text: label})), marketRitualBasis,
+      (key) => { marketRitualBasis = key; marketRenderMiddle(); })),
+    el("p", {class: "hint mkt-which"}, basis[7]),
+    rows.length ? mktRitualTable(rows, basis)
+                : el("p", {class: "hint"}, "Dafür gab es in diesem Lauf keinen Preis.")));
+}
+
+/** Rechts: welches Ritual, was es sofort kostet und was dafür zu kaufen ist. */
+function marketRenderPurchase(target) {
+  const rituals = M.ritual.rituals;
+  const chosen = rituals.find((r) => r.ritual === marketRitual) || rituals[0];
+  target.replaceChildren(el("div", {class: "section sticky"},
+    heading("EINKAUF FÜR EIN RITUAL",
+      "Was du sofort kaufen musst, um die Ritual Power für ein Ritual zusammenzubekommen "
+      + "— über alle Items hinweg das billigste Angebot zuerst.", "market-purchase")));
+  const bodyEl = el("div", {class: "section growing"});
+  for (const r of rituals)
+    bodyEl.appendChild(el("button", {class: "rep-session" + (r === chosen ? " on" : ""),
+      onclick: () => { marketRitual = r.ritual; marketRenderRight(); }},
+      el("span", {class: "rep-session-title"}, r.ritual),
+      el("span", {class: "rep-session-bottom"}, mktShort(r.required) + " RP · "
+        + (r.gold === null ? "zu wenig Angebote"
+                           : mktGold(r.gold) + " g · " + mktRpPerGold(r.rp_per_gold) + " RP/g"))));
+  if (chosen && chosen.buy.length) {
+    const card = el("div", {class: "share-card"},
+      el("span", {class: "heading"}, "EINKAUFSLISTE"));
+    const highest = chosen.buy.reduce((m, z) => Math.max(m, z.gold), 0) || 1;
+    for (const z of chosen.buy)
+      card.appendChild(repRank(z.item, repNumber(z.pieces) + " Stück", z.gold / highest,
+        "bis " + repNumber(z.up_to) + " g · " + mktGold(z.gold) + " g"));
+    bodyEl.appendChild(card);
+  }
+  target.appendChild(bodyEl);
+}
+
 function marketRenderMiddle() {
   const target = $("mkt-middle");
   target.replaceChildren();
+  const topic = mktTopicSwitch();
+  if (topic) target.appendChild(topic);
+  if (mktRitualOpen()) { marketRenderRitual(target); return; }
   const top = M.top || [];
   if (!top.length) {
     target.appendChild(emptyState("Noch keine Marktanalyse",
@@ -7456,6 +7566,7 @@ function marketRenderMiddle() {
 
 function marketRenderRight() {
   const target = $("mkt-right");
+  if (mktRitualOpen()) { marketRenderPurchase(target); return; }
   // Der Name steht im Titel: „VERLAUF“ allein liess offen, WESSEN Verlauf
   // das ist — gefragt am 02.12.2026.
   const head = el("div", {class: "section sticky"},

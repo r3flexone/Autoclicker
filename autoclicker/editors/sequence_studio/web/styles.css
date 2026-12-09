@@ -1877,6 +1877,23 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-row.no-value .mkt-name{opacity:.55}
 /* Stueckpreis zur gewaehlten Basis: neben dem Gold/h die Zahl, die man aus dem Spiel kennt. */
 .mkt-price{font-size:11px;color:var(--muted);text-align:right;white-space:nowrap}
+/* Ritual Power: eine Tabelle statt Balken. Die Werte liegen dicht beieinander
+   (meist 0,9 bis 1,7 RP je Gold), als Balken saehen sie alle gleich lang aus. */
+.mkt-topic{max-width:420px;margin-top:12px}
+.mkt-ritual{display:grid}
+.mkt-ritual-row{display:grid;grid-template-columns:minmax(0,1fr) 62px 76px 92px 84px;gap:10px;
+  align-items:baseline;padding:5px 6px;border-top:1px solid var(--line);font-size:12px;
+  color:var(--muted);text-align:right}
+.mkt-ritual-row.head{border-top:0;font-size:11px;color:var(--dim)}
+.mkt-ritual-row > :first-child{text-align:left}
+.mkt-ritual-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.mkt-ritual-row b{color:var(--text)}
+/* Im Viertelbildschirm bleiben der Tabelle 340 px: die Menge weicht dem Namen
+   und steht nur noch im Tooltip der Zeile. */
+@media (max-width:1099px){
+  .mkt-ritual-row{grid-template-columns:minmax(0,1fr) 44px 62px 72px;gap:8px}
+  .mkt-ritual-row > :nth-child(4){display:none}
+}
 .mkt-log{white-space:pre-wrap;word-break:break-word;font-size:11px;color:var(--muted);
   background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;
   margin:6px 0 0;max-height:240px;overflow:auto}

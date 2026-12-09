@@ -44,8 +44,9 @@ try:
         PRICE_POSITION_HINT_RATIO, PRICE_SENSITIVITY_CHART_PATH,
         PRICE_SENSITIVITY_SERIES_COLORS, PRICE_SENSITIVITY_SERIES_STYLES,
         PRICE_SENSITIVITY_TOP_N, RANKING_BASES, RANKING_BASIS, REASON_CANDIDATES,
+        RITUAL_CANDIDATES, RITUAL_MIN_DAY_POWER,
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
-        SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS,
+        SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS, SHOW_RITUAL_POWER,
         SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
@@ -65,7 +66,7 @@ try:
     )
     from .recipes import apply_flax_saving, build_all_recipes
     from .extended_json import load as load_extended_json
-    from . import history
+    from . import history, ritual
 except ImportError:  # direkter Skriptstart bleibt unterstützt
     from activities import farm_activities  # type: ignore
     from config import (  # type: ignore
@@ -82,8 +83,9 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         PRICE_POSITION_HINT_RATIO, PRICE_SENSITIVITY_CHART_PATH,
         PRICE_SENSITIVITY_SERIES_COLORS, PRICE_SENSITIVITY_SERIES_STYLES,
         PRICE_SENSITIVITY_TOP_N, RANKING_BASES, RANKING_BASIS, REASON_CANDIDATES,
+        RITUAL_CANDIDATES, RITUAL_MIN_DAY_POWER,
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
-        SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS,
+        SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS, SHOW_RITUAL_POWER,
         SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
@@ -104,6 +106,7 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
     from recipes import apply_flax_saving, build_all_recipes  # type: ignore
     from extended_json import load as load_extended_json  # type: ignore
     import history  # type: ignore
+    import ritual  # type: ignore
 
 
 # ---------------------------------------------------------------
@@ -1698,6 +1701,7 @@ SORT_COLUMN_PER_SHEET = {
     "Nach_Skill_Level": "Level",
     "Ketten": "Gold/h (Eigenherstellung)",
     "Realistisch_Farmbar": "Gold/h (Eigenherstellung)",
+    "Ritual_Power": "RP/Gold Kaufgebot",
 }
 
 HIGHLIGHT_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
@@ -1919,7 +1923,7 @@ def product_names(df_chain: pd.DataFrame, item_info_map: dict) -> dict:
 
 def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
                         path: str = SUMMARY_JSON_PATH, when: datetime | None = None,
-                        products: dict | None = None) -> int:
+                        products: dict | None = None, ritual_power: dict | None = None) -> int:
     """Zusammenfassung und Verlauf als JSON - fuer den Reiter "Markt" im Studio.
 
     Dieselben Zeilen wie die beiden Blaetter, also keine zweite Rechnung. Leer
@@ -1929,7 +1933,8 @@ def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
     hiesse dort "keine Daten". Gibt die Zahl der Zeilen der Zusammenfassung zurueck.
     """
     payload = {"created": (when or datetime.now()).strftime("%Y-%m-%d %H:%M"),
-               "top": _summary_records(df_summary, products), "history": _summary_records(df_history, products)}
+               "top": _summary_records(df_summary, products), "history": _summary_records(df_history, products),
+               "ritual": ritual_power or {}}
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
     partial = path + ".part"
@@ -2117,6 +2122,91 @@ def _add_overview_chart(ws, frame: pd.DataFrame):
     ws.add_chart(chart, f"A{len(frame) + 5}")
 
 
+# ---------------------------------------------------------------
+# Ritual Power
+# ---------------------------------------------------------------
+
+def build_ritual_power(game: dict, market_map: dict) -> dict:
+    """RP je Gold fuer die billigsten Items, samt Einkauf je Ritual (s. `ritual.py`).
+
+    Kennt die Game-Data die Kurve nicht mehr, faellt nur dieser Teil weg - gemeldet,
+    nicht still: ein Spiel-Update darf den Lauf nicht beenden.
+    """
+    items = ritual.sacrificial_items(game)
+    rituals = ritual.required_powers(game)
+    if not items or not rituals:
+        print("⚠ Ritual Power: die Game-Data enthaelt keine Kurve oder keine Rituale mehr "
+              "- 'RP pro Gold' faellt in diesem Lauf weg (RitualPowerCurveSettings pruefen).")
+        return {}
+    chosen = ritual.candidates(items, market_map, RITUAL_CANDIDATES)
+    preload_orderbooks(chosen, "Ritual Power")
+    depths = {item_id: fetch_orderbook_depth(item_id) for item_id in chosen}
+    missing = sum(depth is None for depth in depths.values())
+    if missing:
+        print(f"⚠ Ritual Power: {missing} von {len(depths)} Buechern nicht abrufbar - "
+              "diese Items fehlen in der Liste.")
+    return ritual.evaluate(items, depths, rituals, RITUAL_MIN_DAY_POWER)
+
+
+def print_ritual_power(power: dict, top: int = 5):
+    if not power.get("items"):
+        return
+    print("\n=== RITUAL POWER: RP PRO GOLD ===")
+    for label, key, price in (("Kaufgebot (Ø Tag)", "order_rp_per_gold", "avg_day"),
+                              ("Sofort kaufen", "now_rp_per_gold", "now_price")):
+        ranked = sorted((row for row in power["items"] if row[key] is not None),
+                        key=lambda row: -row[key])
+        print(f"  {label}:")
+        for row in ranked[:top]:
+            print(f"    {row['item']:<28} {row[key]:>6.2f} RP/g   {row['power']:>7,} RP "
+                  f"zu {row[price]:>8,.0f} g")
+    biggest = power["rituals"][-1]
+    if biggest["gold"] is not None:
+        print(f"  {biggest['ritual']} ({biggest['required']:,} RP) sofort: {biggest['gold']:,.0f} g")
+
+
+RITUAL_ITEM_COLUMNS = {
+    "Item": "item", "RP pro Stück": "power", "RP/Gold Kaufgebot": "order_rp_per_gold",
+    "Ø Tag": "avg_day", "Bestes Gebot": "bid", "Stück am Tag": "traded_day",
+    "RP am Tag": "power_day", "RP/Gold sofort": "now_rp_per_gold", "Preis sofort": "now_price",
+    "RP sofort": "power_now", "Grundwert": "base_value", "Modifier": "modifier",
+}
+RITUAL_PURCHASE_COLUMNS = ["Ritual", "Benötigte RP", "Gold gesamt", "RP/Gold", "Item", "Stück",
+                           "Preis bis", "Gold", "RP"]
+
+
+def ritual_frames(power: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Die beiden Blaetter: je Item eine Zeile, je Ritual und Einkaufsposten eine Zeile."""
+    items = pd.DataFrame([{column: row[key] for column, key in RITUAL_ITEM_COLUMNS.items()}
+                          for row in power.get("items", [])], columns=list(RITUAL_ITEM_COLUMNS))
+    lines = []
+    for entry in power.get("rituals", []):
+        head = [entry["ritual"], entry["required"], entry["gold"], entry["rp_per_gold"]]
+        lines += [head + [line[key] for key in ("item", "pieces", "up_to", "gold", "power")]
+                  for line in entry["buy"]]
+        if not entry["buy"]:
+            lines.append(head + ["zu wenig Angebote", None, None, None, None])
+    return items, pd.DataFrame(lines, columns=RITUAL_PURCHASE_COLUMNS)
+
+
+def _write_ritual_sheets(writer, power: dict | None):
+    if not power or not power.get("items"):
+        return
+    for sheet_name, frame in zip(("Ritual_Power", "Ritual_Einkauf"), ritual_frames(power)):
+        frame.to_excel(writer, sheet_name=sheet_name, index=False)
+        ws = writer.sheets[sheet_name]
+        ws.freeze_panes = "B2"
+        ws.auto_filter.ref = ws.dimensions
+        for idx, column in enumerate(frame.columns, 1):
+            letter = get_column_letter(idx)
+            ws.column_dimensions[letter].width = (
+                28 if column in ("Item", "Ritual") else max(11, len(column) + 4))
+            if column in ("Item", "Ritual", "Modifier"):
+                continue
+            for row in range(2, ws.max_row + 1):
+                ws[f"{letter}{row}"].number_format = "0.000" if column.startswith("RP/Gold") else "#,##0"
+
+
 def export_excel(df: pd.DataFrame, df_chain: pd.DataFrame, path: str,
                  df_sensitivity: pd.DataFrame | None = None,
                  df_recommendation: pd.DataFrame | None = None,
@@ -2124,7 +2214,8 @@ def export_excel(df: pd.DataFrame, df_chain: pd.DataFrame, path: str,
                  df_summary: pd.DataFrame | None = None,
                  df_history: pd.DataFrame | None = None, *,
                  df_rank_hour: pd.DataFrame | None = None,
-                 df_rank_day: pd.DataFrame | None = None):
+                 df_rank_day: pd.DataFrame | None = None,
+                 ritual_power: dict | None = None):
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
         # Ganz vorn das Wichtigste dieses Laufs und sein Verlauf ueber die Zeit.
         _write_overview(writer, df_summary, df_history,
@@ -2135,6 +2226,7 @@ def export_excel(df: pd.DataFrame, df_chain: pd.DataFrame, path: str,
         # Begruendung: warum steht das Item da, wo es steht
         if df_reason is not None and not df_reason.empty:
             df_reason.to_excel(writer, sheet_name="Begruendung", index=False)
+        _write_ritual_sheets(writer, ritual_power)
         # Reihenfolge bewusst: Ketten -> Realistisch_Farmbar -> Nach_Skill_Level -> Rohdaten
         # -> Preis_Sensitivitaet (die tatsaechlich farmbaren/relevanten Sichten zuerst,
         # Rohdaten + Chart-Daten als Referenz zuletzt).
@@ -2527,6 +2619,7 @@ def main() -> int:
     if SHOW_PRICE_SENSITIVITY_CHART and not df_chain.empty:
         df_sensitivity, npc_items = build_price_sensitivity_data(df_chain)
         build_price_sensitivity_chart(df_sensitivity, npc_items)
+    ritual_power = build_ritual_power(game, market_map) if SHOW_RITUAL_POWER else {}
 
     # Das Wichtigste dieses Laufs, und der Verlauf aus der Historie darunter.
     when = datetime.now()
@@ -2535,23 +2628,28 @@ def main() -> int:
     df_rank_hour, df_rank_day = build_excel_rankings(all_farms, df_chain, df_recommendation, df_reason)
     df_summary = all_farms.head(SUMMARY_TOP_N)
     print_recommendation(df_summary)
+    print_ritual_power(ritual_power)
     df_history = build_history_df(df_summary) if HISTORY_ENABLED else df_summary
 
     export_path = EXPORT_PATH
     try:
         export_excel(df, df_chain, export_path, df_sensitivity, df_recommendation, df_reason,
-                     df_summary, df_history, df_rank_hour=df_rank_hour, df_rank_day=df_rank_day)
+                     df_summary, df_history, df_rank_hour=df_rank_hour, df_rank_day=df_rank_day,
+                     ritual_power=ritual_power)
     except PermissionError:
         print(f"⚠ '{export_path}' ist gesperrt (meist: Datei ist noch in Excel geoeffnet).")
         fallback_path = f"{EXPORT_PATH.removesuffix('.xlsx')}_{datetime.now():%Y%m%d_%H%M%S}.xlsx"
         print(f"  Schliesse die Datei in Excel fuer den Standardnamen - speichere stattdessen unter: {fallback_path}")
         export_excel(df, df_chain, fallback_path, df_sensitivity, df_recommendation, df_reason,
-                     df_summary, df_history, df_rank_hour=df_rank_hour, df_rank_day=df_rank_day)
+                     df_summary, df_history, df_rank_hour=df_rank_hour, df_rank_day=df_rank_day,
+                     ritual_power=ritual_power)
         export_path = fallback_path
     sheets = ("Zusammenfassung, Farmen 24 h, Verlauf, Empfehlung, Begruendung, Ketten, Realistisch_Farmbar, "
               "Nach_Skill_Level, Rohdaten")
     if not df_sensitivity.empty:
         sheets += ", Preis_Sensitivitaet"
+    if ritual_power.get("items"):
+        sheets += ", Ritual_Power, Ritual_Einkauf"
     print(f"\nExcel gespeichert: {export_path} (Sheets: {sheets})")
 
     # Scheitert die Datei fuers Studio, ist der Lauf trotzdem durchgerechnet:
@@ -2559,7 +2657,8 @@ def main() -> int:
     # kommt erst als Rueckgabewert, damit der Reiter "Markt" ihn meldet.
     status = 0
     try:
-        export_summary_json(df_summary, df_history, when=when, products=products)
+        export_summary_json(df_summary, df_history, when=when, products=products,
+                            ritual_power=ritual_power)
     except OSError as e:
         print(f"⚠ Zusammenfassung fuers Studio konnte nicht geschrieben werden: {e}")
         status = 1

@@ -31,6 +31,7 @@ python market_analysis/analysis.py
 | `recipes.py` | Reine, separat getestete Rezept-Normalisierung |
 | `activities.py` | Bezeichnungen und Anzahl der Tätigkeiten aus den aufgelösten Rezeptketten |
 | `orderbook.py` | Reine Orderbuch-, Geduld- und Trendberechnungen |
+| `ritual.py` | Ritual Power: RP je geopfertem Item, RP pro Gold und der billigste Einkauf je Ritual |
 | `history.py` | Laufhistorie in SQLite: was das Überschreiben der Excel-Datei verliert |
 | `verify.py` | Einzelne Items nachrechnen: jeder Zwischenschritt, dazu eine Ingame-Checkliste |
 | `apicheck.py` | Prüft, ob die API noch die erwarteten Felder liefert |
@@ -63,6 +64,8 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 | **Verlauf** | Die besten `SUMMARY_TOP_N` (15) der Stundenrangliste je Lauf, für die letzten `SUMMARY_HISTORY_RUNS` (30) Läufe. Der neueste steht oben. |
 | **Empfehlung** | Vergleich aller Kandidaten mit Verkaufsweg, Zukauf und Verlässlichkeit. Die Sortierung berücksichtigt auch die eingestellte Verkaufsstrategie. |
 | **Begruendung** | Erlös beim Verkauf einer Stunde Produktion durch die echten Kaufgebote, dazu Preisvergleiche und 24-h-Rechnung |
+| **Ritual_Power** | Welches Item gibt am meisten Ritual Power für das wenigste Gold – per Kaufgebot und sofort gekauft |
+| **Ritual_Einkauf** | Je Ritual der billigste Sofortkauf: welche Items, wie viele, bis zu welchem Preis |
 | **Ketten** | Zeit, Produktion, Nebenprodukte und nötiger Zukauf je Herstellungskette |
 | **Realistisch_Farmbar** | Nur Ketten mit `FullySelfSufficient` – keine Zutat muss gekauft werden |
 | **Nach_Skill_Level** | Verkaufbare Items sortiert nach Skill und Level |
@@ -255,6 +258,39 @@ Platz belegt (pro ItemId kennt die Kettenanalyse nur einen Weg).
 
 **Best/Worst-Case (`_Worst`-Spalten):** betrifft nur die Reichweite von Smelting Magic,
 siehe unten. Wo Best = Worst, ist nichts unklar.
+
+## Ritual Power: RP pro Gold
+
+Rituale (Skill Invocation) verbrauchen Ritual Power, und die gibt es fürs Opfern von
+Items. Die Spiel-API nennt keinen RP-Wert je Item, aber die Kurve
+(`RitualPowerCurveSettings`) und je Item, ob es sich opfern lässt und mit welchem
+Faktor (`InvocationData`). `ritual.py` rechnet daraus:
+
+```
+Faktor = 0,3 + 0,7 × (Grundwert / 1000) ^ −0,368      begrenzt auf 0,3 … 2,5
+RP     = Grundwert × Faktor × 0,75 × Modifier         abgerundet, je Stück
+```
+
+Alle Zahlen kommen bei jedem Lauf aus der API. Geprüft ist die Form an den drei
+Beispielen der Patchnotes vom 24.03.2026 (6 → 15, 105 → 199, 15.600 → 8.653; damals
+noch ohne die 0,75) und am Tooltip im Spiel (Enchanted Robe, Grundwert 95 → **139 RP**,
+09.12.2026). Nicht handelbare Items geben laut Wiki das Fünffache; ohne Marktpreis
+stehen sie nicht in der Liste.
+
+**Zwei Wege, zwei Preise.** *Kaufgebot* rechnet mit dem Schnitt des Tages, nicht mit dem
+besten Gebot: zum Schnitt wurde wirklich gehandelt. Er zählt erst, wenn am Tag Items für
+`RITUAL_MIN_DAY_POWER` (100.000) RP umgesetzt wurden – `bronze_platebody` stand am
+09.12.2026 bei 5,6 RP pro Gold, getragen von 66 Stück. *Sofort* kauft die Angebote von
+unten durchs Buch, bis das kleinste Ritual (20.000 RP) bezahlt ist; das beste Angebot
+allein täuscht, davon liegen oft nur ein paar Stück da.
+
+**Ritual_Einkauf** geht über alle Items hinweg: immer das billigste Angebot zuerst, bis
+die RP eines Rituals zusammen sind. Reichen die Angebote nicht, steht dort kein Preis.
+
+Angesehen werden die Bücher der `RITUAL_CANDIDATES` (40) billigsten Items je Weg. Was
+davon nicht ohnehin schon für die Farm-Rechnung geholt wurde, kostet je Item einen
+Abruf. `SHOW_RITUAL_POWER = False` lässt den Teil weg. In der Historie steht Ritual
+Power nicht.
 
 ## Ingame verifiziert
 
@@ -611,6 +647,9 @@ davon ≥ 90 % des Stundenwerts, heisst das „ok", ab 70 % „knapp", darunter 
 ~8 h war der eine Käufer bedient (238.111 statt 322.155 Gold/h über den Tag). Der Rang
 bleibt bei einer Stunde. Der mittlere Stückpreis gilt für die verkauften Stücke.
 Ein Rest ohne Käufer bringt im Stundenertrag null Gold.
+
+Unter `ritual` steht **RP pro Gold** des Laufs (`items`, `rituals`; s. „Ritual Power").
+Es ist dieselbe Auswertung wie in den beiden Excel-Blättern, ohne Verlauf.
 
 Der Reiter **„Markt"** des Sequenz-Studios zeigt sie grafisch (Kacheln, Balken je Item,
 Verlauf eines Items) und startet die Analyse auf Knopfdruck als eigenen Prozess

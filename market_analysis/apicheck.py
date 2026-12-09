@@ -48,7 +48,8 @@ EXPECTED_MARKET_FIELDS = ["itemId", "highestBuyPrice", "lowestSellPrice",
                           "highestPriceVolume", "lowestPriceVolume", "dailyAveragePrice"]
 EXPECTED_RECIPE_FIELDS = ["Name", "BaseTime", "ItemReward", "ItemAmount", "ExpReward",
                           "LevelRequirement", "Costs", "TaskId", "Disabled"]
-EXPECTED_ITEM_FIELDS = ["ItemId", "Name", "BaseValue", "CanNotBeTraded", "CanNotBeSoldToGameShop"]
+EXPECTED_ITEM_FIELDS = ["ItemId", "Name", "BaseValue", "CanNotBeTraded", "CanNotBeSoldToGameShop",
+                        "InvocationData"]
 EXPECTED_COMPREHENSIVE_AVG_FIELDS = ["averagePrice1Day", "averagePrice7Days", "averagePrice30Days"]
 EXPECTED_COMPREHENSIVE_VOLUME_FIELD = "tradeVolume1Day"
 

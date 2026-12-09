@@ -49,6 +49,15 @@ def _run_key(row: dict) -> str:
     return str(row.get("run_id") or row.get("date") or "")
 
 
+def _ritual(raw) -> dict:
+    """RP pro Gold aus der Datei, oder `{}`: ein Lauf von davor kennt es nicht."""
+    if not isinstance(raw, dict) or not raw.get("items"):
+        return {}
+    return {"lot": raw.get("lot") or 0,
+            "items": [z for z in raw["items"] if isinstance(z, dict)],
+            "rituals": [z for z in raw.get("rituals") or [] if isinstance(z, dict)]}
+
+
 class BridgeMarketMixin:
     """Der Reiter „Markt“: lesen, was die Analyse abgelegt hat, und sie starten."""
 
@@ -108,6 +117,9 @@ class BridgeMarketMixin:
             "item": self._market_item,
             # Juengster Lauf oben — dieselbe Richtung wie im Blatt „Verlauf“.
             "series": [z for z in history if z.get("item") == self._market_item],
+            # RP pro Gold steht nur beim letzten Lauf: der Verlauf hebt es nicht auf,
+            # und unter dem Datum eines alten Laufs waeren es die Preise von heute.
+            "ritual": {} if self._market_choice else summary.get("ritual", {}),
             "runs": len(runs),
             "run": run,
         }
@@ -180,6 +192,7 @@ class BridgeMarketMixin:
             "created": str(raw.get("created") or ""),
             "top": [z for z in raw.get("top") or [] if isinstance(z, dict)],
             "history": [z for z in raw.get("history") or [] if isinstance(z, dict)],
+            "ritual": _ritual(raw.get("ritual")),
         }, ""
 
     @staticmethod

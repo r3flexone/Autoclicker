@@ -22,6 +22,27 @@ def _row(date, place, item, gear, standard=None, potion=None, sold_to="Spieler")
             "sold_to": sold_to}
 
 
+def _ritual():
+    """Zwei Items, zwei Rituale - Zahlen vom 09.12.2026."""
+    def item(name, power, order, now, avg, price):
+        return {"item": name, "power": power, "order_rp_per_gold": order, "now_rp_per_gold": now,
+                "avg_day": avg, "now_price": price, "bid": avg, "power_day": 2178675,
+                "power_now": 69688}
+
+    def purchase(name, required, gold, *buy):
+        return {"ritual": name, "required": required, "gold": gold,
+                "rp_per_gold": required / gold if gold else None,
+                "buy": [dict(zip(("item", "pieces", "up_to", "gold", "power"), z)) for z in buy]}
+    return {"lot": 20000,
+            "items": [item("leather_trousers", 75, 1.596, 0.886, 47, 84.6),
+                      item("enchanted_trousers", 124, 1.305, 1.204, 95, 103),
+                      item("cursed_robe", 234, None, 1.005, None, 232.9)],
+            "rituals": [purchase("marked_skull", 20000, 16579,
+                                 ("enchanted_trousers", 156, 103, 16068, 19344),
+                                 ("wizards_hat", 7, 73, 511, 672)),
+                        purchase("shard_of_first_light", 1440000, None)]}
+
+
 def setup(with_file=True):
     from autoclicker.editors.sequence_studio.bridge import StudioBridge
     from autoclicker.editors.sequence_studio.bridge_market import MARKET_SUMMARY_FILE
@@ -46,7 +67,8 @@ def setup(with_file=True):
                          _row("2026-09-13 10:43", 1, "oak", 356880)]
         path = Path(MARKET_SUMMARY_FILE)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"created": now, "top": top, "history": history}),
+        path.write_text(json.dumps({"created": now, "top": top, "history": history,
+                                    "ritual": _ritual()}),
                         encoding="utf-8")
     return StudioBridge(seq, Path("sequences/farm/sequence.json"), "sequences")
 
@@ -114,7 +136,7 @@ def run():
         oak_price = ".mkt-row:nth-of-type(2) .mkt-price"
         expect(f.text(oak_price) == "72 g", f"Stückpreis von oak (Gebot): {f.text(oak_price)!r}")
         expect(f.text(".mkt-row:nth-of-type(3) .mkt-price") == "", "beim NPC steht kein Stückpreis")
-        buttons = f.page.eval_on_selector_all("#mkt-middle .segment button",
+        buttons = f.page.eval_on_selector_all("#mkt-middle .mkt-basis .segment button",
                                               "els => els.map(e => e.textContent.trim())")
         expect(buttons == ["Jetzt", "Ø Tag", "Ø Woche", "Ø Monat", "24 h"],
                f"Reihenfolge der Preisknöpfe: {buttons!r}")
@@ -240,8 +262,42 @@ def run():
                "ein älterer Lauf muss seine verfügbare Preisbasis zeigen")
         expect(f.count("#mkt-left .rep-session.on") == 1, "genau ein Lauf muss gewählt sein")
         f.image("markt_alter_lauf")
+        expect(f.count(".mkt-topic") == 0, "ein älterer Lauf hat keine Ritual Power zu zeigen")
         f.click("#mkt-left .rep-session:nth-of-type(1)")
         expect(f.count(".mkt-row") == 3, "zurück auf den letzten Lauf fehlen die Zeilen")
+
+        # **Ritual Power ist das zweite Thema im selben Reiter**: Mitte die
+        # Rangliste, rechts der Einkauf statt des Verlaufs.
+        f.click_text("#mkt-middle .mkt-topic button", "Ritual Power")
+        names = ("els => els.map(e => e.textContent)")
+        listed = f.page.eval_on_selector_all(".mkt-ritual-name", names)
+        expect(listed == ["leather_trousers", "enchanted_trousers"],
+               f"Kaufgebot: die meisten RP pro Gold zuerst, ohne Preis keine Zeile: {listed!r}")
+        expect("1,60" in f.text(".mkt-ritual-row:nth-of-type(2)"),
+               f"RP pro Gold fehlt: {f.text('.mkt-ritual-row:nth-of-type(2)')!r}")
+        f.image("markt_ritual")
+        f.click_text("#mkt-middle .segment button", "Sofort")
+        listed = f.page.eval_on_selector_all(".mkt-ritual-name", names)
+        expect(listed == ["enchanted_trousers", "cursed_robe", "leather_trousers"],
+               f"Sofort sortiert nach seinem eigenen Preis: {listed!r}")
+        right = f.text("#mkt-right")
+        expect("EINKAUF FÜR EIN RITUAL" in right and "156 Stück" in right,
+               f"rechts fehlt die Einkaufsliste: {right[:200]!r}")
+        expect("zu wenig Angebote" in right, "ein nicht kaufbares Ritual muss das sagen")
+        f.click("#mkt-right .rep-session:nth-of-type(2)")
+        expect(f.count("#mkt-right .rep-session.on") == 1 and "Stück" not in f.text("#mkt-right"),
+               "die Einkaufsliste folgt der Wahl nicht")
+        # **Auch im Viertelbildschirm (960×540) steht der Name da**: die festen
+        # Zahlenspalten drückten ihn auf null, und übrig blieben Preise ohne Item.
+        f.page.set_viewport_size({"width": 960, "height": 540})
+        narrow = f.page.eval_on_selector_all(
+            ".mkt-ritual-name", "els => els.map(e => e.getBoundingClientRect().width)")
+        expect(min(narrow) > 100, f"bei 960 px ist der Itemname nicht zu lesen: {narrow!r}")
+        f.image("markt_ritual_960")
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.click_text("#mkt-middle .mkt-topic button", "Farmen")
+        expect(f.count(".mkt-row") == 3 and "VERLAUF" in f.text("#mkt-right"),
+               "zurück bei den Farmen fehlen Rangliste oder Verlauf")
         error.extend(f.error)
 
     # **Durchgelaufen ist grün und ohne Ausgabe**; abgebrochen zeigt die Zeilen.
