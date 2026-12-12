@@ -844,6 +844,15 @@ def _handle_color_wait_timeout(state: AutoClickerState, step: SequenceStep, phas
 def _execute_click(state: AutoClickerState, step: SequenceStep,
                    step_num: int, total_steps: int, phase: str) -> bool:
     """Führt den eigentlichen Klick aus."""
+    # Die Klick-Runde prüft hier, ob die Stelle noch stimmt — und wartet,
+    # wenn nicht, auf den Klick des Nutzers. Ausserhalb der Runde ist das None.
+    gate = state.click_gate
+    if gate is not None:
+        verdict = gate(state, step)
+        if verdict == "stop":
+            return False
+        if verdict == "done":
+            return True
     debug = is_log_debug(state)
     clicks = state.config.click_per_point
     for _ in range(clicks):

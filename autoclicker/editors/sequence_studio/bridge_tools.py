@@ -732,8 +732,8 @@ class BridgeToolsMixin:
             return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
         self._reclick_started = True
         return {"ok": True,
-                "message": f"Nachklicken für '{self.board.name}' gestartet — der "
-                           "Zeiger steht auf dem ersten Punkt, geklickt wird im Spiel."}
+                "message": f"Nachklicken für '{self.board.name}' gestartet — die "
+                           "Sequenz läuft einmal ab und hält nur an geänderten Stellen."}
 
     def reclick_end(self, data: Optional[dict] = None) -> dict:
         """Die Runde beenden — übernehmen oder verwerfen (`verwerfen: true`).

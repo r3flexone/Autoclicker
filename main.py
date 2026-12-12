@@ -49,6 +49,7 @@ from autoclicker.handlers import (
     start_next_if_pending, COMMANDS, REMOTE_COMMANDS
 )
 from autoclicker.mailbox import fetch_command, discard_command
+from autoclicker.editors.reclick import reclick_heartbeat
 from autoclicker.remote.bot import start_bot
 from autoclicker.remote.settings import load_settings as load_remote_settings
 
@@ -192,6 +193,8 @@ def _check_commands(state) -> None:
     # Eine Sequenz ist regulär fertig und nennt eine Folgesequenz.
     run_safely("Folgesequenz", start_next_if_pending, state)
     _check_remote(state)
+    # Eine wartende Klick-Runde sieht sonst nach 5 s im Studio tot aus.
+    run_safely("Klick-Runde", reclick_heartbeat, state)
 
     command = fetch_command()
     if command is None:

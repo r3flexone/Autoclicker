@@ -213,6 +213,41 @@ def run():
         expect("bernommen" in f.status(), f"Uebernehmen: {f.status()!r}")
         f.image("tools_reclick")
 
+        # --- Wartet die Runde auf einen, steht das oben in einem Wort ---
+        # Gemeldet am 12.12.2026: mit nur „LÄUFT" wusste man nicht, ob die
+        # Runde lief und an welchem Punkt sie hing.
+        header = f.page.evaluate("""() => {
+          const point = {id: 12, name: "Raid Menü", x: 3488, y: 201,
+                         color: [126, 77, 55]};
+          toolsReclickLive = {active: true, paused: false, index: 0, total: 13,
+            point: Object.assign({changed: true, seen: [40, 40, 40]}, point),
+            history: [], changed: 0, auto: 0};
+          const out = document.getElementById("tools-reclick-output");
+          toolsFillReclickOutput(out);
+          const waiting = [out.querySelector(".tools-output-header").innerText,
+                           (out.querySelector(".rc-changed") || {}).innerText || ""];
+          toolsReclickLive = Object.assign({}, toolsReclickLive,
+            {point: point, history: [{id: 1, kind: "auto", name: "Start"}], index: 1});
+          toolsFillReclickOutput(out);
+          const checking = out.querySelector(".tools-output-header").innerText;
+          const row = out.querySelector(".rc-row .rc-target").innerText;
+          toolsReclickLive = {active: false, index: 13, total: 13, history: [],
+                              point: {}, reason: "alle Punkte durch", auto: 13};
+          toolsFillReclickOutput(out);
+          return {waiting, checking, row,
+                  done: out.querySelector(".tools-output-header").innerText};
+        }""")
+        expect("WARTET AUF DEINEN KLICK" in header["waiting"][0].upper(),
+               f"wartende Runde sagt es nicht: {header['waiting'][0]!r}")
+        expect("Geändert" in header["waiting"][1] and "40, 40, 40" in header["waiting"][1],
+               f"Kasten zum geänderten Punkt fehlt: {header['waiting'][1]!r}")
+        expect("PRÜFT PUNKT 2" in header["checking"].upper(),
+               f"prüfende Runde nennt den Punkt nicht: {header['checking']!r}")
+        expect("selbst bestätigt" in header["row"],
+               f"Verlauf nennt das Selbst-Bestätigen nicht: {header['row']!r}")
+        expect("ALLE PUNKTE DURCH" in header["done"].upper(),
+               f"Ende nennt den Grund nicht: {header['done']!r}")
+
         # --- Der Aufnahme-Waechter fragt erst, wenn es etwas zu finden gibt ---
         # `sequence_list()` laedt JEDE Sequenzdatei einzeln — genau deshalb
         # zieht `render()` sie nicht nach. Der langsame Zweig rief sie

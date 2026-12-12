@@ -7,7 +7,7 @@ import random
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .config import AppConfig, TIMEOUT_SKIP_CYCLE, TIMEOUT_RESTART, TIMEOUT_STOP
 
@@ -1047,6 +1047,7 @@ class AutoClickerState:
     reclick_paused: bool = False
     # Die Punkt-IDs in der Reihenfolge, in der die Sequenz sie klickt.
     reclick_points: list = field(default_factory=list)
+    # Wie viele davon schon geprüft sind (= len(reclick_done)), für die Anzeige.
     reclick_index: int = 0
     # Was die Runde ERGEBEN hat: (Punkt-ID, alt, neu, Farbe) je gesetztem Punkt.
     # Das ist kein Protokoll, sondern das Ergebnis selbst — die Punkte werden
@@ -1078,18 +1079,32 @@ class AutoClickerState:
     # Die Runde darf aus dem Studio eine andere als die aktive Sequenz erhalten.
     # Ihr eigener Punkt-Pool bleibt deshalb als expliziter Laufzeitkontext hier.
     reclick_sequence: Optional[Sequence] = None
-    # Selbst bestätigen (`editors/reclick.py`, `_auto_confirm`): zeigt der
-    # Bildschirm an einem Punkt noch seine Farbe, klickt die Runde ihn selbst.
-    # Jeder neue Prüf-Durchgang zählt hoch, ein älterer sieht daran, dass er
-    # überholt ist (Zurück, Pause, ein Handklick dazwischen).
-    reclick_auto_gen: int = 0
-    # Eigene Klicks der Runde: (x, y, bis wann). Der Maus-Hook sieht sie wie
-    # jeden anderen Klick — ohne diese Liste setzte die Runde mit ihrem eigenen
-    # Klick gleich den NÄCHSTEN Punkt.
-    reclick_injected: list = field(default_factory=list)
-    # Punkte, die nicht selbst bestätigt werden: wer mit Zurück auf einen geht,
-    # will ihn von Hand setzen — sonst bestätigte die Runde ihn sofort wieder.
+    # **Die Runde ist ein Lauf** (`editors/reclick.py`): der Worker spielt eine
+    # Kopie der Sequenz ab (`reclick_run`), mit allen Wartezeiten, Scans und
+    # Wiederholungen. Vor jedem Klick fragt er `click_gate` (unten); die Runde
+    # prüft dort die Farbe und hält nur bei einer geänderten Stelle an.
+    reclick_run: Optional[Sequence] = None
+    # Die vor der Runde geladene Sequenz — danach wird sie wieder aktiviert,
+    # denn die Runde selbst wechselt die geladene Sequenz nicht.
+    reclick_previous: Optional[Sequence] = None
+    # Der Thread, in dem der Lauf der Runde steckt; `stop_reclick` wartet auf ihn.
+    reclick_thread: Optional[threading.Thread] = None
+    # Punkte, die in dieser Runde schon geprüft sind: jeder weitere Klick darauf
+    # geht ohne Prüfung durch (nach dem ersten Mal stimmt er ja).
+    reclick_done: set = field(default_factory=set)
+    # Punkte, die von Hand gesetzt werden müssen: wer mit Zurück auf einen geht,
+    # will ihn nicht von der Runde bestätigt sehen.
     reclick_manual: set = field(default_factory=set)
-    # (Punkt-ID, gesehene Farbe), wenn der aktuelle Punkt nicht mehr passt —
-    # nur Anzeige: hier muss der Nutzer hinsehen.
+    # Der Punkt, den der Lauf gerade prüft (Anzeige).
+    reclick_current: Optional[int] = None
+    # (Punkt-ID, gesehene Farbe), solange der Lauf auf einen Klick von Hand
+    # wartet. Nur dann zählt ein Klick des Nutzers — alle anderen (auch die
+    # des Laufs selbst) ignoriert der Hook.
     reclick_check: Optional[tuple] = None
+    # Die Antwort des Hooks an den wartenden Lauf: (x, y, Farbe) oder "skip".
+    reclick_answer: Optional[object] = None
+    reclick_answered: threading.Event = field(default_factory=threading.Event)
+    # Vor jedem Klick-Schritt ruft der Worker diese Funktion, wenn gesetzt:
+    # `gate(state, step)` → "click" (klicken), "done" (schon geklickt), "stop".
+    # Gesetzt nur von der Klick-Runde; sonst None und ohne jede Wirkung.
+    click_gate: Optional[Callable] = None

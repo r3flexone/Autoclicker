@@ -151,15 +151,3 @@ def studio_web_source() -> str:
         for name in ("index.html", "styles.css", "app.js")
         if (web / name).exists()
     )
-
-
-def no_auto_reclick() -> None:
-    """Schaltet das Selbst-Bestätigen der Klick-Runde für die Suite ab.
-
-    Es liest den Bildschirm und KLICKT — in einem Thread, der seinen Test
-    überlebt. Unter Windows wäre das der echte Bildschirm und ein echter Klick.
-    Wer eine Runde startet, ruft das vorher; geprüft wird `_auto_confirm`
-    selbst, mit gestelltem Pixel und gestelltem Klick (`contract/reclick.py`).
-    """
-    import autoclicker.editors.reclick as reclick
-    reclick._start_auto = lambda *args, **kwargs: None

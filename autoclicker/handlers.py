@@ -587,14 +587,12 @@ def handle_toggle(state: AutoClickerState, from_studio: bool | None = False) -> 
                 print(f"\n{err('Aufnahme läuft')} {hint('(CTRL+ALT+J zum Stoppen)')}")
                 return
 
-        # **Und während einer Klick-Runde erst recht nicht.** Derselbe Grund,
-        # eine Stufe schlimmer: der Hook kann die Klicks des Workers nicht von
-        # Handgriffen unterscheiden, also verbraucht der Lauf die Punkte der
-        # Runde selbst und schreibt seine eigenen Ziele hinein. Von aussen sieht
-        # das aus, als sei die Sequenz „von allein weitergelaufen" — und beim
-        # nächsten Start stehen die Punkte woanders. Die Runde ist Handarbeit;
-        # ein Zeitablauf hat darin nichts verloren. Betrifft ausdrücklich auch
-        # den Countdown-Thread, der hier ebenfalls hereinkommt.
+        # **Und während einer Klick-Runde erst recht nicht.** Die Runde IST
+        # ein Lauf (`editors/reclick.py`, gestartet über `launch_worker`); ein
+        # zweiter Worker klickte dieselben Punkte, und der Hook könnte keinen
+        # von beiden von einem Handgriff unterscheiden. Beendet wird die Runde
+        # mit CTRL+ALT+J. Betrifft ausdrücklich auch den Countdown-Thread, der
+        # hier ebenfalls hereinkommt.
         with state.lock:
             if state.reclick_active:
                 print(f"\n{err('Punkte werden gerade nachgeklickt — kein Start')} "
@@ -629,26 +627,39 @@ def handle_toggle(state: AutoClickerState, from_studio: bool | None = False) -> 
             if not has_sequence:
                 return  # Nichts geladen
 
-        # Jetzt starten
-        with state.lock:
-            # Ein noch antwortender LLM-Aufruf gehört zum beendeten Lauf.
-            # Stop erst freigeben, wenn er wirklich beendet ist; sonst könnte
-            # seine verspätete Aktion in den neuen Lauf hineinfeuern.
-            if state.llm_thread is not None and state.llm_thread.is_alive():
-                print(warn("Die vorherige Boss-Erkennung wird noch beendet — bitte danach erneut starten."))
-                return
-            state.is_running = True
-            if from_studio is not None:
-                state.run_from_studio = bool(from_studio)
-            state.gate_waiting = False
-            state.stop_requested.clear()
-            state.stop_event.clear()
-            state.pause_event.clear()
-            state.skip_event.clear()
-            state.skip_step_event.clear()
+        launch_worker(state, from_studio)
 
-            worker = threading.Thread(target=sequence_worker, args=(state,), daemon=True)
-            worker.start()
+
+def launch_worker(state: AutoClickerState, from_studio: bool | None = None,
+                  target=None):
+    """Startet den Worker-Thread für die aktive Sequenz — der Thread oder None.
+
+    Geteilt von `handle_toggle()` und der Klick-Runde (`editors/reclick.py`),
+    die die Sequenz als Lauf abspielt und danach selbst aufräumt (`target`
+    ist dann ihre Hülle um `sequence_worker`). Die Sperren davor (Aufnahme,
+    Runde, Countdown) sind Sache des Aufrufers.
+    """
+    with state.lock:
+        # Ein noch antwortender LLM-Aufruf gehört zum beendeten Lauf.
+        # Stop erst freigeben, wenn er wirklich beendet ist; sonst könnte
+        # seine verspätete Aktion in den neuen Lauf hineinfeuern.
+        if state.llm_thread is not None and state.llm_thread.is_alive():
+            print(warn("Die vorherige Boss-Erkennung wird noch beendet — bitte danach erneut starten."))
+            return None
+        state.is_running = True
+        if from_studio is not None:
+            state.run_from_studio = bool(from_studio)
+        state.gate_waiting = False
+        state.stop_requested.clear()
+        state.stop_event.clear()
+        state.pause_event.clear()
+        state.skip_event.clear()
+        state.skip_step_event.clear()
+
+        worker = threading.Thread(target=target or sequence_worker, args=(state,),
+                                  daemon=True)
+        worker.start()
+    return worker
 
 
 def command_start(state: AutoClickerState, arguments: dict) -> None:

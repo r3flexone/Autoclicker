@@ -7901,7 +7901,7 @@ const TOOLS = [
   {key: "calibrate", name: "Kalibrieren", command: "fix", scopeKind: "inventory",
    short: "Koordinaten an ein neues Bildschirm-Layout anpassen"},
   {key: "reclick", name: "Punkte nachklicken", command: "reclick", scopeKind: "sequence",
-   short: "Alle Klickstellen geführt im Spiel kontrollieren"},
+   short: "Sequenz einmal abspielen, geänderte Klickstellen neu setzen"},
 ];
 
 /** Kleine, lokale Linien-Icons. Keine Schriftzeichen und keine externe Datei:
@@ -8701,22 +8701,23 @@ function toolsScopeBox() {
  * man sie MITTEN im Klicken nachschlägt: Fliesstext zwingt zum Lesen von vorn,
  * und dann liest ihn niemand. */
 const TOOLS_KEYS = [
-  ["CTRL+ALT+K", "überspringen", "Punkt bleibt, wo er ist"],
-  ["CTRL+ALT+U", "zurück", "einen Punkt zurück, noch mal"],
-  ["CTRL+ALT+H", "pausieren", "navigieren, ohne einen Punkt zu verbrauchen"],
+  ["CTRL+ALT+K", "überspringen", "Punkt bleibt, wo er ist — sonst: Wartezeit überspringen"],
+  ["CTRL+ALT+U", "zurück", "letzte Stelle vergessen, beim nächsten Mal von Hand"],
+  ["CTRL+ALT+H", "pausieren", "Lauf anhalten, im Spiel navigieren"],
   ["CTRL+ALT+J", "übernehmen", "fertig — JETZT werden die Punkte geschrieben"],
 ];
 
 /* Was die Runde tut, in der Reihenfolge, in der es passiert. Drei Schritte statt
  * dreier Absätze: der Ablauf IST die Erklärung. */
 const TOOLS_STEPS = [
-  ["Starten", "Der Zeiger springt auf den ersten Punkt der Sequenz."],
-  ["Prüfen", "Zeigt eine Stelle noch ihre gespeicherte Farbe, klickt die Runde "
-           + "sie selbst und geht weiter. Sie hält nur an, wo sich etwas geändert "
-           + "hat: dort hinfahren und die richtige Stelle klicken — der Klick geht "
-           + "ans Spiel, und der nächste Punkt liegt vor dir."],
-  ["Übernehmen", "Erst damit werden die Punkte geschrieben. Vorher ändert sich "
-               + "nichts — an keiner Datei und in keinem Speicher."],
+  ["Starten", "Die Sequenz läuft einmal ab wie ein normaler Lauf — mit "
+            + "Wartezeiten, Scans und Wiederholungen (Live-Run zeigt sie)."],
+  ["Prüfen", "Vor jedem Klick schaut die Runde, ob die Stelle noch ihre "
+           + "gespeicherte Farbe zeigt — dann klickt der Lauf wie immer. Sie hält "
+           + "nur an, wo sich etwas geändert hat: der Zeiger steht auf der alten "
+           + "Stelle, du klickst die richtige, und ab dann klickt der Lauf dort."],
+  ["Übernehmen", "Ist der Lauf durch, werden die Punkte geschrieben — oder "
+               + "früher mit Übernehmen. Vorher ändert sich keine Datei."],
 ];
 
 function toolsKeyTable(keys = TOOLS_KEYS) {
@@ -8751,8 +8752,17 @@ function toolsFillReclickOutput(target) {
 
   // Der Kopf beantwortet die erste Frage („laeuft das ueberhaupt noch?"), und
   // ein verwaister Stand sagt es, statt eine tote Runde als lebend zu zeigen.
+  // Die Kopfzeile beantwortet „läuft es, und muss ICH etwas tun?" in einem
+  // Wort: beim Selbst-Bestätigen ist das der Unterschied zwischen „prüft
+  // gerade" und „wartet auf deinen Klick". Gemeldet am 12.12.2026 — mit nur
+  // „LÄUFT" wusste man nicht, ob und wo es hing. Beim Ende steht der Grund dabei.
+  const waiting = running && d.point && d.point.changed;
   const headText = d.orphaned ? "KEIN HAUPTPROZESS"
-    : d.paused ? "PAUSIERT" : running ? "LÄUFT" : total ? "BEENDET" : "NICHT GESTARTET";
+    : d.paused ? "PAUSIERT"
+    : waiting ? "WARTET AUF DEINEN KLICK"
+    : running ? "LÄUFT — prüft Punkt " + (done + 1)
+    : total ? "BEENDET" + (d.reason ? " — " + d.reason : "")
+    : "NICHT GESTARTET";
   target.replaceChildren(el("div", {class: "tools-output-header"},
     el("span", {}, headText),
     el("span", {class: "tools-output-counter"},
@@ -8761,8 +8771,8 @@ function toolsFillReclickOutput(target) {
   if (!total) {
     target.appendChild(el("div", {class: "tools-output-rows"},
       el("div", {class: "tools-output-empty"},
-        "Noch keine Runde gelaufen. „Runde starten“ setzt den Zeiger auf den "
-        + "ersten Punkt.")));
+        "Noch keine Runde gelaufen. „Runde starten“ spielt die Sequenz einmal "
+        + "ab und hält nur an geänderten Stellen.")));
     return;
   }
 

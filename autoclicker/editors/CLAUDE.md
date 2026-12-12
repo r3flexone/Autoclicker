@@ -371,25 +371,52 @@ gehen:
 | Runde | wo | wie |
 |---|---|---|
 | `walk` | Punkte-Menü | Zeiger springt hin, `n` setzt auf die Mausposition — **ohne Klick** |
-| `reclick` | Punkte-Menü **oder** Studio → Werkzeuge | die Sequenz einmal von Hand **nachklicken** (`editors/reclick.py`) |
+| `reclick` | Punkte-Menü **oder** Studio → Werkzeuge | die Sequenz einmal **als Lauf** abspielen, nur geänderte Stellen von Hand (`editors/reclick.py`) |
 
 **Der Unterschied ist der Klick, und er entscheidet.** `walk` fasst nichts an —
 also bleibt das Spiel stehen, wo es steht, und ein Punkt im dritten Untermenü
 ist gar nicht sichtbar: man sieht den Desktop und rät. Bei `reclick` geht jeder
 Klick ans Spiel, die Oberfläche öffnet sich genau wie im Lauf, und **der nächste
-Punkt liegt dann vor einem**. Man spielt die Sequenz einmal von Hand durch, und
-hinter jedem Klick steht die neue Stelle im Punkt.
+Punkt liegt dann vor einem**.
 
-**Die Runde arbeitet auf PUNKTEN, nicht auf einer Sequenz.** Aus der Sequenz
-kommt genau eine Sache: die Reihenfolge, in der ihre Punkte geklickt werden.
-Danach ist sie uninteressant — die Datei wird nicht angefasst, und die im
-Hauptprozess **geladene** Sequenz wechselt ausdrücklich nicht (`prepare_reclick(state,
-seq)` nimmt sie als Argument). Sie zu aktivieren hiesse, dass ein Druck auf
-`CTRL+ALT+S` nach der Runde etwas anderes startet als vorher.
+**Die Runde ist ein Lauf** (gewünscht am 12.12.2026: „beim Nachklicken sollte
+auch der Timer stimmen, nur dann warten, wenn es ein Problem gibt — jetzt
+rutscht das Programm einfach durch, und dann fehlen Items“). Vorher ging sie
+Punkt für Punkt ohne Wartezeiten und ohne Scans durch: das Spiel kam nicht
+hinterher, ein Menü war noch nicht offen, ein Scan hatte nichts eingesammelt —
+und die Stelle, die danach geprüft wurde, sah anders aus als im Lauf. Heute
+startet die Runde den Worker (`launch_worker()` in `handlers.py`, derselbe Weg
+wie `CTRL+ALT+S`) auf einer **Kopie** der Sequenz (`run_copy()`: ein Zyklus,
+Zeitpläne sofort, keine Folgesequenz). Vor jedem Klick fragt `_execute_click`
+die Runde (`state.click_gate` → `reclick_gate`): zeigt die Stelle noch ihre
+Farbe, wird geklickt; sonst hält der Lauf an, bis man die neue Stelle klickt,
+und dieser Klick des Nutzers IST der Klick des Schritts. Wartezeiten,
+Farb-Bedingungen, Scans und die Wiederholungen der Phasen laufen wie sonst.
+
+**Jeder Punkt wird einmal geprüft** (`reclick_done`). Danach klickt der Lauf
+ihn ohne Frage — in der zweiten Wiederholung einer Phase also schon an der
+neuen Stelle, denn die Korrektur steht sofort in der Kopie (`_move_in_run`,
+samt `resolve()`). In die Sequenz kommt sie trotzdem erst beim Übernehmen.
+Ist der Lauf durch, ist die Runde es auch (`_run_round` → `stop_reclick(...,
+"Lauf durch")`, übernommen); danach ist wieder geladen, was vorher geladen
+war (`reclick_previous`).
+
+**Eine Grenze, die man kennen muss**: ein Block „Farbe + Klick“, dessen
+Prüf-Pixel auf demselben, inzwischen verschobenen Punkt liegt, läuft erst in
+seinen Farb-Timeout, bevor die Runde gefragt wird — die Farbe kommt dort ja
+nie. Ein reiner Warte-Block auf einem anderen Punkt ist kein Problem.
+
+**Die geladene Sequenz wechselt nur für die Dauer der Runde.** Der Worker
+spielt `state.active_sequence`, also wird die Kopie dafür aktiviert; am Ende
+holt `_restore_previous()` zurück, was vorher geladen war (`prepare_reclick(state,
+seq)` nimmt die Sequenz als Argument). Bliebe die Kopie geladen, startete ein
+Druck auf `CTRL+ALT+S` danach etwas anderes als vorher — einen Zyklus ohne
+Zeitplan.
 
 **Geschrieben wird erst am Schluss, und nur auf ausdrückliches Übernehmen**
 (`CTRL+ALT+J`, „Übernehmen" im Studio). Bis dahin stehen die neuen Stellen in
-`state.reclick_set` und die Punkte sind unverändert — auch im Speicher.
+`state.reclick_set` und in der Kopie des Laufs; die Punkte der Sequenz sind
+unverändert — auch im Speicher.
 Damit ist ein Abbruch folgenlos: `stop_reclick(..., apply_result=False)` wirft
 die Liste weg, es gibt nichts zurückzudrehen. Verworfen wird beim Schliessen des
 Studio-Fensters (`reclick_on_close()` — die Runde gehört dem Fenster,
@@ -412,9 +439,10 @@ Fünf Regeln, an denen die Klick-Runde hängt:
   Nachprüfungen, ELSE, Scans und die Reihenfolge bleiben — die Runde fasst die
   Reihenfolge und die Schritte überhaupt nicht an, sie schreibt `x`, `y` und (nur
   wenn der Punkt schon eine hatte) die Farbe in den Punkt.
-- **Jeder Punkt einmal, in der Reihenfolge des Laufs** (INIT → Loop-Phasen →
-  END). Klickt eine Sequenz zweimal denselben Knopf, ist das ein Punkt; ihn
-  zweimal zu setzen hiesse, den ersten Griff wieder zu verwerfen.
+- **Jeder Punkt einmal geprüft.** Klickt eine Sequenz zweimal denselben
+  Knopf, ist das ein Punkt; ihn zweimal zu fragen hiesse, den ersten Griff
+  wieder zu verwerfen. `click_points()` liefert die Reihenfolge des Laufs
+  (INIT → Loop-Phasen → END) für die Anzeige „N von M“.
 - **Was sie nicht erreicht, sagt sie** (`click_points()` gibt zwei Listen
   zurück): beobachtete Pixel, ELSE-Klicks und Nachprüfungen kommen
   in einem normalen Durchlauf nicht vor. Dafür bleibt `walk`. Wer beides ist —
@@ -455,15 +483,22 @@ Fünf Regeln, an denen die Klick-Runde hängt:
 - **Sie läuft aus dem Maus-Hook**, wie die Aufnahme. Deshalb schliesst der
   Punkte-Editor beim Start (ein blockierendes `input()` hielte die Message-Pump
   an, und der Hook sähe keinen Klick), deshalb sind alle weiteren Griffe globale
-  Hotkeys — und deshalb wird **im Hook nicht auf Platte geschrieben**: ein
-  Low-Level-Hook, der zu lange braucht, wird von Windows ausgehängt, und dann
-  fehlen Klicks mitten in der Runde. Gespeichert wird am Ende (`stop_reclick`,
-  auch beim Beenden des Programms).
+  Hotkeys — und deshalb wird **im Hook nicht auf Platte geschrieben** und
+  nichts verbucht: ein Low-Level-Hook, der zu lange braucht, wird von Windows
+  ausgehängt. `_set_point` reicht die Stelle nur an den wartenden Lauf weiter
+  (`reclick_answer`), eingetragen wird sie in dessen Thread (`_take_answer`).
+  **Ein Klick zählt nur, solange der Lauf auf ihn wartet** (`reclick_check`):
+  der Hook kann die Klicks des Laufs nicht von Handgriffen unterscheiden, und
+  an einer Stelle, an der er wartet, klickt der Lauf nicht.
 - **Die vier Hotkeys sind geliehen, nicht neu**: `CTRL+ALT+J` beendet (dieselbe
   Bedeutung wie bei der Aufnahme), `CTRL+ALT+H` pausiert (navigieren, ohne einen
-  Punkt zu verbrauchen), `CTRL+ALT+K` überspringt, `CTRL+ALT+U` geht zurück —
-  und **zurück heisst zurück**: der eben gesetzte Punkt bekommt seine alte
-  Stelle wieder, sonst behielte ein Verklicker sie bis zum nächsten Lauf. Die
+  Punkt zu verbrauchen — der Lauf hält mit an, `pause_event`), `CTRL+ALT+K`
+  überspringt (wartet der Lauf auf einen Klick: Punkt bleibt; sonst: die
+  laufende Wartezeit, wie in jedem Lauf), `CTRL+ALT+U` geht zurück — und
+  **zurück heisst zurück**: die eben gesetzte Stelle fliegt aus der Liste und
+  aus der Kopie, und beim nächsten Klick auf den Punkt fragt der Lauf von Hand
+  (`reclick_manual`), auch wenn die Farbe passt. Zurückspulen kann ein Lauf
+  nicht. Die
   Basis-Ebene ist fast voll (s. Hotkey-Flow in der Wurzel-`CLAUDE.md`); alle vier tragen hier dieselbe
   Bedeutung wie sonst, nur einen anderen Gegenstand. Die Liste steht als
   `KEYS` in `editors/reclick.py`; das Studio zeigt sie als **Tabelle**
@@ -471,61 +506,50 @@ Fünf Regeln, an denen die Klick-Runde hängt:
   mitten im Klicken nachschlägt, muss man finden — ein Fliesstext zwingt zum
   Lesen von vorn, und dann liest ihn niemand.
 
-**Der Zeiger steht immer schon auf der gespeicherten Stelle** — vor jedem Punkt,
-auch nach einem echten Klick. Das ist der Griff, der die Runde billig macht:
-stimmt die Stelle noch, ist der Punkt ein einziger Klick, und nur die
-verrutschten kosten eine Mausbewegung. Nach einem Bildschirm-Umbau sind das die
-wenigsten.
+**Der Zeiger steht schon auf der gespeicherten Stelle, wenn der Lauf wartet**
+(`_jump`). Stimmt die Stelle doch, ist es ein Klick; sonst eine Mausbewegung
+von dort aus, statt die alte Stelle als Zahlenpaar auf dem Schirm zu suchen.
 
-Hier stand einmal das Gegenteil („springt **nicht** nach einem echten Klick"),
-und der Grund war nicht falsch: der Hook meldet den **Druck**, das Loslassen
-kommt erst danach — dazwischen die Maus wegzuziehen macht aus dem Klick ein
-Ziehen. Nur war die Antwort darauf falsch. Statt gar nicht zu springen, springt
-er nach `JUMP_DELAY` (0,25 s, `_jump(..., delayed=True)`); die
-alte Fassung liess die Stelle als Zahlenpaar in der Konsole stehen, und man
-musste sie auf dem Schirm suchen, statt sie zu sehen.
+**Was noch stimmt, klickt der Lauf selbst** (gewünscht am 12.12.2026: „alles,
+was noch stimmt, gilt als richtig, nur das, was nicht mehr korrekt ist, braucht
+eine Überprüfung“). Zeigt die gespeicherte Stelle innerhalb von `AUTO_WAIT`
+(1,5 s — die Wartezeit des Blocks ist da schon vorbei, die Frist fängt nur ein
+Menü ab, das gerade noch aufgeht) ihre Farbe innerhalb von `AUTO_TOLERANCE`
+(40), geht der Klick durch. Sonst hält der Lauf an, meldet „[GEÄNDERT]“ mit
+beiden Farben (im Studio als Kasten), und man klickt die neue Stelle. **Ohne
+gespeicherte Farbe wird nie selbst bestätigt**: es gibt nichts, woran man
+„stimmt noch“ sehen könnte.
 
-**Was noch stimmt, bestätigt die Runde selbst** (`_auto_confirm`, gewünscht am
-12.12.2026: „alles, was noch stimmt, gilt als richtig, nur das, was nicht mehr
-korrekt ist, braucht eine Überprüfung“). Vorher kostete jeder Punkt einen Klick
-von Hand, auch nach einem Spiel-Update, das nur drei von vierzig verschoben hat.
-Zeigt die gespeicherte Stelle innerhalb von `AUTO_WAIT` (1,5 s, das Menü muss
-nach dem vorigen Klick erst aufgehen) ihre Farbe, mit `pixel_wait_tolerance`
-gemessen, also derselben Frage wie beim Farb-Trigger im Lauf, klickt die Runde
-sie selbst und geht weiter. Passt sie nicht, hält sie an, meldet „[GEÄNDERT]“
-mit beiden Farben (im Studio als Kasten), und man klickt die neue Stelle wie
-bisher. Fünf Regeln:
+Bis zum Umbau auf den Lauf bestätigte ein eigener Thread neben dem Hook
+(`_auto_confirm`), der seine eigenen Klicks ankündigen musste, damit der Hook
+sie nicht als nächsten Punkt nahm, und der an einer Generationszahl erkannte,
+dass er überholt war. Das alles ist mit dem Lauf entfallen: es gibt nur noch
+einen Thread, der klickt, und der Hook zählt nur, wenn dieser wartet.
 
-- **Ohne gespeicherte Farbe wird nichts selbst bestätigt**: es gibt nichts,
-  woran man „stimmt noch“ sehen könnte.
-- **Geprüft und geklickt wird in einem Thread, nie im Hook**: der Hook muss
-  schnell zurück, und ein Klick aus ihm heraus käme sofort wieder bei ihm an.
-- **Der eigene Klick wird angekündigt** (`reclick_injected`) und vom Hook
-  verschluckt. Sonst setzte die Runde mit ihrem eigenen Klick gleich den
-  NÄCHSTEN Punkt auf diese Stelle. Verbucht wird vor dem Klick, weil der Hook
-  ihn melden kann, bevor `send_click` zurückkommt.
-- **Ein überholter Durchgang klickt nichts** (`reclick_auto_gen`): ein
-  Handklick, Zurück, Überspringen, Pause oder das Ende der Runde zählen die
-  Generation hoch, und `_claim_auto` prüft sie unmittelbar vor dem Klick
-  noch einmal. Pausiert (`CTRL+ALT+H`) bestätigt die Runde nichts.
-- **Zurück heisst „diesen von Hand“** (`reclick_manual`). Sonst bestätigte die
-  Runde den Punkt, auf den man zurückgegangen ist, sofort wieder.
+**Die Toleranz ist nicht `pixel_wait_tolerance` (10)**, auch wenn es dieselbe
+Rechnung ist. Die erste echte Runde hielt damit schon am ersten Punkt an:
+„Raid Menü“ stand am selben Knopf, aber 31,6 von seiner Farbe entfernt,
+„Abrechnung auswahl“ 11,4; der Zeiger darüber änderte nichts. Verschobene
+Stellen derselben Sequenz lagen bei 50 bis 240. Der Farb-Trigger im Lauf
+fragt etwas anderes („ist es jetzt so weit?“) und behält seine Toleranz.
 
-Die Suite startet diesen Thread nie (`no_auto_reclick()` im Harness): unter
-Windows läse er den echten Bildschirm und klickte echt. Geprüft wird
-`_auto_confirm` direkt, mit gestelltem Pixel und gestelltem Klick. Gegen das
-echte Spiel lief es beim Bau nicht.
+**Ein Lebenszeichen hält die Anzeige am Leben** (`reclick_heartbeat`, aus
+`_check_commands` in `main.py`, alle 2 s). Der Stand wurde nur bei einer
+Bewegung geschrieben; wartete die Runde länger als 5 s auf einen Klick, zeigte
+das Studio „KEIN HAUPTPROZESS“ und blendete damit genau den Kasten „Geändert“
+aus, der sagt, worauf sie wartet. Den Lauf selbst zeigt wie immer der
+Live-Run (`.run.json`): Wartezeiten, Phase, letzter Scan.
 
-**Und sonst läuft nichts von selbst.** Ein Start während der Runde wird abgelehnt —
-`handle_toggle()` prüft `reclick_active` genau wie `recording_active`, und
-`prepare_reclick()` lehnt umgekehrt ab, solange ein Countdown gestellt ist. Der Grund ist
-derselbe wie bei der Aufnahme, eine Stufe schlimmer: **der Maus-Hook kann die
-Klicks des Workers nicht von Handgriffen unterscheiden.** Lief eine Sequenz mit,
-verbrauchte sie die Punkte der Runde selbst und schrieb ihre eigenen Ziele
-hinein — von aussen sah das aus, als sei die Sequenz „von allein weitergelaufen",
-und beim nächsten Start standen die Punkte woanders. `_set_point()` ignoriert
-zusätzlich jeden Klick, solange `is_running` steht; die zweite Tür kostet nichts
-und fängt das Rennen zwischen Worker-Ende und Hook.
+**Ein zweiter Lauf neben der Runde startet nicht.** `handle_toggle()` prüft
+`reclick_active` genau wie `recording_active`, und `prepare_reclick()` lehnt
+umgekehrt ab, solange ein Countdown gestellt ist oder ein Lauf läuft. Zwei
+Worker klickten dieselben Punkte, und der Hook könnte keinen von beiden von
+einem Handgriff unterscheiden.
+
+Die Suite spielt die Runde einmal ganz durch — echter Worker, gestellter
+Bildschirm, gestellte Klicks, gestellter Hook (`contract/reclick.py`,
+„ein echter Lauf mit gestelltem Bildschirm“). Gegen das echte Spiel lief es
+beim Bau nicht.
 
 **Einzelne Punkte statt aller**: Punkte-Menü → `walk`, dann `n` (Maus an die richtige
 Stelle) bzw. `f` (nur Farbe neu lesen). Das ist der Weg, wenn nicht alles gleichmässig
