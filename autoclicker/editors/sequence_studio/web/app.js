@@ -7086,6 +7086,7 @@ function marketPaint(answer) {
 }
 
 async function marketStart() {
+  marketLogScroll = null;
   const answer = await ask("market_run", null);
   if (!answer) return;
   if (answer.message)
@@ -7101,6 +7102,23 @@ function mktGold(n) {
 /** Der Trank-Bonus mit Vorzeichen — ohne Wert (Lauf von davor) nur „—“. */
 function mktPlus(n) {
   return n === null || n === undefined ? "—" : "+" + repNumber(n);
+}
+
+/** Die letzten Zeilen der Analyse. Die Spalte wird alle zwei Sekunden neu
+ * gebaut, und eine neue Box stand oben, bei den ältesten Zeilen: das Log
+ * sprang bei jedem Nachladen hoch. Sie klebt deshalb unten, ausser man hat
+ * selbst hochgescrollt — dann bleibt sie, wo man war. */
+let marketLogScroll = null;   // null: unten kleben, sonst gemerkter Abstand von oben
+
+function marketLog(lines) {
+  const old = document.querySelector("#mkt-left .mkt-log");
+  if (old) marketLogScroll =
+    old.scrollTop + old.clientHeight >= old.scrollHeight - 4 ? null : old.scrollTop;
+  const box = el("pre", {class: "mkt-log mono"}, lines.join("\n"));
+  requestAnimationFrame(() => {
+    box.scrollTop = marketLogScroll === null ? box.scrollHeight : marketLogScroll;
+  });
+  return box;
 }
 
 function marketRenderLeft() {
@@ -7130,8 +7148,15 @@ function marketRenderLeft() {
       "Abgebrochen nach " + repDuration(run.seconds) + " — die letzten Zeilen stehen darunter."));
   }
   if (run.hint) head.appendChild(el("p", {class: "hint warning"}, run.hint));
+  // Der Stand steht als eigene Zeile: im Log rutscht er zwischen den
+  // Wartemeldungen des API-Limits aus dem Bild.
+  const p = run.running && run.progress;
+  if (p) head.appendChild(el("div", {class: "mkt-progress"},
+    el("div", {class: "mkt-progress-text"}, el("span", {}, p.what),
+      el("b", {class: "mono"}, p.done + " / " + p.total)),
+    bar(p.done, p.total)));
   if (run.tail && run.tail.length && (run.running || run.ok === false))
-    head.appendChild(el("pre", {class: "mkt-log mono"}, run.tail.join("\n")));
+    head.appendChild(marketLog(run.tail));
   if (M.error) head.appendChild(el("p", {class: "hint warning"}, M.error));
 
   // Die Läufe zum Anklicken — derselbe Baustein wie die Sitzungen im Bericht.
@@ -8686,9 +8711,10 @@ const TOOLS_KEYS = [
  * dreier Absätze: der Ablauf IST die Erklärung. */
 const TOOLS_STEPS = [
   ["Starten", "Der Zeiger springt auf den ersten Punkt der Sequenz."],
-  ["Klicken", "Stimmt die Stelle noch? Dann einfach klicken. Sonst hinfahren und "
-            + "dort klicken — der Klick geht ans Spiel, die Oberfläche öffnet "
-            + "sich wie im Lauf, und der nächste Punkt liegt vor dir."],
+  ["Prüfen", "Zeigt eine Stelle noch ihre gespeicherte Farbe, klickt die Runde "
+           + "sie selbst und geht weiter. Sie hält nur an, wo sich etwas geändert "
+           + "hat: dort hinfahren und die richtige Stelle klicken — der Klick geht "
+           + "ans Spiel, und der nächste Punkt liegt vor dir."],
   ["Übernehmen", "Erst damit werden die Punkte geschrieben. Vorher ändert sich "
                + "nichts — an keiner Datei und in keinem Speicher."],
 ];
@@ -8708,6 +8734,7 @@ function toolsKeyTable(keys = TOOLS_KEYS) {
  * Grund fuer `reclick_history`: beide aendern nichts, aber nur einer heisst
  * „ich habe hingesehen". */
 const TOOLS_RECLICK_KIND = {
+  auto: ["check", "rc-fits", "stimmt noch — selbst bestätigt"],
   fits: ["check", "rc-fits", "bestätigt — bleibt, wo er ist"],
   placed: ["→", "rc-set", "neu gesetzt"],
   skipped: ["↷", "rc-skip", "übersprungen"],
@@ -8755,13 +8782,27 @@ function toolsFillReclickOutput(target) {
       el("span", {class: "rc-now-pos"}, "(" + p.x + ", " + p.y + ")"),
       p.color ? el("span", {class: "tools-output-color",
                             style: "color:rgb(" + p.color.join(",") + ")"}, "█") : null));
+    // Der eine Fall, in dem die Runde auf dich wartet: die Stelle passt nicht
+    // mehr. Er steht als eigener Kasten da, nicht als Satz im Hinweis.
+    if (p.changed && !d.paused)
+      target.appendChild(el("div", {class: "tools-rule rc-changed"},
+        el("span", {}, icon("warn", 14)),
+        el("span", {}, el("b", {}, "Geändert — "),
+          "die Farbe an der alten Stelle passt nicht mehr"
+          + (p.seen ? " (jetzt rgb(" + p.seen.join(", ") + "))" : "")
+          + ". Fahr zur richtigen Stelle und klick dort.")));
     target.appendChild(el("div", {class: "hint rc-hint"}, d.paused
-      ? "Pausiert — Klicks setzen keinen Punkt. CTRL+ALT+H macht weiter."
-      : "Der Zeiger steht schon dort. Stimmt die Stelle — klicken. Sonst "
-        + "hinfahren und dort klicken."));
+      ? "Pausiert — Klicks setzen keinen Punkt, und nichts wird selbst bestätigt. "
+        + "CTRL+ALT+H macht weiter."
+      : p.changed ? "Stimmt sie doch? Dann einfach klicken, wo der Zeiger steht."
+      : p.color ? "Prüft die Farbe … stimmt sie, geht es von selbst weiter."
+      : "Ohne gespeicherte Farbe lässt sich das nicht prüfen: stimmt die Stelle — "
+        + "klicken, sonst hinfahren und dort klicken."));
   } else if (!running && total) {
     target.appendChild(el("div", {class: "hint rc-hint"},
-      countText(d.changed || 0, "Stelle", "Stellen") + " geändert. Was davon geschrieben wurde, "
+      countText(d.changed || 0, "Stelle", "Stellen") + " geändert"
+      + (d.auto ? ", " + countText(d.auto, "Punkt", "Punkte") + " selbst bestätigt" : "")
+      + ". Was davon geschrieben wurde, "
       + "hängt daran, ob übernommen oder verworfen wurde."));
   }
 

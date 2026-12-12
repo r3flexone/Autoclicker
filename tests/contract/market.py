@@ -160,6 +160,22 @@ try:
         check("ein zweiter Klick startet keine zweite", len(_calls) == 1
               and "läuft schon" in _z["message"])
 
+        # Der Stand rutscht zwischen den Wartemeldungen des API-Limits aus den
+        # letzten Zeilen; gemeldet am 12.12.2026 („nicht sichtbar, wo es gerade ist").
+        (_analysis_root / _bm.MARKET_LOG_FILE).write_text(
+            "Lauf-Sanity-Check: unauffaellig (letzter Lauf: 2026-12-09T22:23:59).\n"
+            "Hole Kaufgebot-Stufen fuer 165 von 196 Items (8 Requests parallel)...\n"
+            "  Kaufgebot-Stufen: 20/178\n" + "  Kaufgebot-Stufen: 30/178\n"
+            + "  API-Limit erreicht (50 Abrufe je Minute) - warte 20 s auf das naechste Fenster ...\n"
+            * (_bm.LOG_TAIL + 2), encoding="utf-8")
+        _run = _b.market_data()["run"]
+        check("der Stand steht da, auch wenn er nicht mehr unter den letzten Zeilen ist",
+              _run["progress"] == {"what": "Kaufgebot-Stufen", "done": 30, "total": 178}
+              and not any("30/178" in z for z in _run["tail"]))
+        check("eine Zeile mit Doppelpunkt, aber ohne Zahl ist kein Stand",
+              _bm.market_progress(["Lauf-Sanity-Check: unauffaellig (letzter Lauf: 2026-12-09)."])
+              is None and _bm.market_progress(["  Kaufgebot-Stufen: 0/0"]) is None)
+
         _proc.code = 1
         _file.write_text(json.dumps({"top": _same_minute[:1], "history": _same_minute}),
                          encoding="utf-8")

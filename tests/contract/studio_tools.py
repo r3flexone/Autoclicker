@@ -1,6 +1,6 @@
 """Reiter „Werkzeuge": prüfen, kalibrieren, Klick-Runde starten."""
 
-from ._harness import check, section
+from ._harness import check, no_auto_reclick, section
 
 import json as _js
 import os as _os
@@ -18,6 +18,8 @@ from autoclicker.persistence import (
     list_available_item_scans, list_available_sequences, save_sequence_file, sequence_file, save_item_scan,
 )
 import autoclicker.mailbox as _bf
+
+no_auto_reclick()
 
 
 def _sandbox_dir():

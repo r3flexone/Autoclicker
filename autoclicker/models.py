@@ -1078,3 +1078,18 @@ class AutoClickerState:
     # Die Runde darf aus dem Studio eine andere als die aktive Sequenz erhalten.
     # Ihr eigener Punkt-Pool bleibt deshalb als expliziter Laufzeitkontext hier.
     reclick_sequence: Optional[Sequence] = None
+    # Selbst bestätigen (`editors/reclick.py`, `_auto_confirm`): zeigt der
+    # Bildschirm an einem Punkt noch seine Farbe, klickt die Runde ihn selbst.
+    # Jeder neue Prüf-Durchgang zählt hoch, ein älterer sieht daran, dass er
+    # überholt ist (Zurück, Pause, ein Handklick dazwischen).
+    reclick_auto_gen: int = 0
+    # Eigene Klicks der Runde: (x, y, bis wann). Der Maus-Hook sieht sie wie
+    # jeden anderen Klick — ohne diese Liste setzte die Runde mit ihrem eigenen
+    # Klick gleich den NÄCHSTEN Punkt.
+    reclick_injected: list = field(default_factory=list)
+    # Punkte, die nicht selbst bestätigt werden: wer mit Zurück auf einen geht,
+    # will ihn von Hand setzen — sonst bestätigte die Runde ihn sofort wieder.
+    reclick_manual: set = field(default_factory=set)
+    # (Punkt-ID, gesehene Farbe), wenn der aktuelle Punkt nicht mehr passt —
+    # nur Anzeige: hier muss der Nutzer hinsehen.
+    reclick_check: Optional[tuple] = None

@@ -14,7 +14,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from ._harness import check, section
+from ._harness import check, no_auto_reclick, section
 from autoclicker.editors.reclick import (
     click_points as _klickpunkte,
     reclick_pause as _pause,
@@ -33,6 +33,8 @@ from autoclicker.models import (
     SequenceStep as _STEP,
     WaitCondition as _WAIT,
 )
+
+no_auto_reclick()
 
 
 def _point(pid, x, y, color=None, name=""):
@@ -435,6 +437,135 @@ _click(_s8, 900, 950, None)
 check("eine echte Korrektur wird erfasst und am Ende geschrieben",
       (_s8.points[1].x, _s8.points[1].y) == (900, 950))
 _stop(_s8, "Test")
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: was noch stimmt, bestätigt die Runde selbst")
+
+# **Warum**: nach einem Spiel-Update hat sich meist nur ein Teil verschoben, und
+# jeder andere Punkt kostete trotzdem einen Klick von Hand. Gemessen wird an der
+# gespeicherten Farbe; passt sie, klickt die Runde selbst, sonst hält sie an.
+# `_auto_confirm` läuft hier direkt, mit gestelltem Bildschirm und Klick —
+# einen echten Thread startet die Suite nie (`no_auto_reclick`).
+_screen = {}
+_auto_clicks = []
+_auto_real = (_nk.get_screen_pixel, _nk.send_click, _nk._jump, _nk.AUTO_WAIT,
+              _nk._write_status)
+_nk.get_screen_pixel = lambda x, y: _screen.get((x, y))
+_nk.send_click = lambda x, y, *a, **k: _auto_clicks.append((x, y)) or True
+_nk._jump = lambda x, y, delayed=False: None
+_nk.AUTO_WAIT = 0.0
+
+
+def _auto_round():
+    state = _ST()
+    _active(state, _SEQ(name="Selbst", loop_phases=[_PHASE(name="A", steps=[
+        _STEP(point_id=1), _STEP(point_id=2), _STEP(point_id=3)])]),
+           [_point(1, 100, 100, color=(200, 10, 10)),
+            _point(2, 300, 300, color=(10, 200, 10)),
+            _point(3, 500, 500)])
+    _ruesten(state)
+    return state
+
+
+def _auto_now(state):
+    with state.lock:
+        gen = state.reclick_auto_gen
+    _nk._auto_confirm(state, gen)
+
+
+try:
+    # 1) Die Stelle zeigt noch ihre Farbe (mit kleinem Rauschen).
+    _screen.clear(); _auto_clicks.clear()
+    _screen[(100, 100)] = (203, 12, 9)
+    _sa = _auto_round()
+    _auto_now(_sa)
+    check("eine Stelle, die noch stimmt, klickt die Runde selbst",
+          _auto_clicks == [(100, 100)])
+    check("und geht zum nächsten Punkt weiter", _sa.reclick_index == 1)
+    check("als „selbst bestätigt“ im Verlauf, nicht als Änderung",
+          _sa.reclick_history == [(1, "auto")] and _sa.reclick_set == [])
+
+    # Der eigene Klick kommt über den Hook zurück — und darf NICHT den
+    # nächsten Punkt auf diese Stelle setzen.
+    _click(_sa, 100, 100, (203, 12, 9))
+    check("der eigene Klick der Runde setzt keinen Punkt",
+          _sa.reclick_index == 1 and _sa.reclick_set == [])
+
+    # 2) Punkt 2 hat sich geändert: die Farbe passt nicht mehr.
+    _screen[(300, 300)] = (40, 40, 40)
+    _auto_clicks.clear()
+    _auto_now(_sa)
+    check("eine geänderte Stelle wird NICHT geklickt", _auto_clicks == [])
+    check("die Runde bleibt dort stehen", _sa.reclick_index == 1)
+    check("und meldet sie als geändert, samt gesehener Farbe",
+          _sa.reclick_check == (2, (40, 40, 40)))
+    _status = _nk._status_data(_sa)
+    check("das Studio sieht den geänderten Punkt",
+          _status["point"].get("changed") is True
+          and _status["point"].get("seen") == [40, 40, 40])
+    # Der Nutzer klickt die neue Stelle — wie bisher.
+    _click(_sa, 320, 310, (10, 200, 10))
+    check("die neue Stelle kommt wie bisher auf die Liste",
+          [e[0] for e in _sa.reclick_set] == [2] and _sa.reclick_check is None)
+
+    # 3) Ohne gespeicherte Farbe gibt es nichts zu prüfen.
+    _screen[(500, 500)] = (1, 2, 3)
+    _auto_now(_sa)
+    check("ein Punkt ohne Farbe wird nie selbst bestätigt",
+          _auto_clicks == [] and _sa.reclick_index == 2)
+    _stop(_sa, "Test", apply_result=False)
+
+    # 4) Zurück heisst: diesen Punkt von Hand.
+    _screen.clear(); _auto_clicks.clear()
+    _screen[(100, 100)] = (200, 10, 10)
+    _sb = _auto_round()
+    _auto_now(_sb)
+    _returned(_sb)
+    _auto_clicks.clear()
+    _auto_now(_sb)
+    check("nach Zurück bestätigt die Runde denselben Punkt nicht wieder",
+          _auto_clicks == [] and _sb.reclick_index == 0)
+    _stop(_sb, "Test", apply_result=False)
+
+    # 5) Pausiert wird nichts geklickt.
+    _sc = _auto_round()
+    _sc.reclick_paused = True
+    _auto_now(_sc)
+    check("pausiert klickt die Runde nichts selbst",
+          _auto_clicks == [] and _sc.reclick_index == 0)
+    _stop(_sc, "Test", apply_result=False)
+
+    # 6) Ein überholter Durchgang (Handklick, Zurück) klickt nichts mehr.
+    _sd = _auto_round()
+    with _sd.lock:
+        _old_gen = _sd.reclick_auto_gen
+        _sd.reclick_auto_gen += 1
+    _nk._auto_confirm(_sd, _old_gen)
+    check("ein überholter Prüf-Durchgang klickt nichts",
+          _auto_clicks == [] and _sd.reclick_index == 0)
+    _stop(_sd, "Test", apply_result=False)
+
+    # 7) Alles stimmt: die Runde läuft bis zum Ende und ändert nichts.
+    _screen.clear(); _auto_clicks.clear()
+    _screen[(100, 100)] = (200, 10, 10)
+    _screen[(300, 300)] = (10, 200, 10)
+    _se = _ST()
+    _active(_se, _SEQ(name="Alles", loop_phases=[_PHASE(name="A", steps=[
+        _STEP(point_id=1), _STEP(point_id=2)])]),
+           [_point(1, 100, 100, color=(200, 10, 10)),
+            _point(2, 300, 300, color=(10, 200, 10))])
+    _ruesten(_se)
+    _auto_now(_se)
+    _auto_now(_se)
+    check("stimmt alles, klickt die Runde jeden Punkt selbst",
+          _auto_clicks == [(100, 100), (300, 300)])
+    check("und endet von selbst, ohne etwas zu ändern",
+          not _se.reclick_active
+          and [(p.x, p.y) for p in _se.points] == [(100, 100), (300, 300)])
+finally:
+    (_nk.get_screen_pixel, _nk.send_click, _nk._jump, _nk.AUTO_WAIT,
+     _nk._write_status) = _auto_real
 
 _os.chdir(_cwd_middle)
 

@@ -771,8 +771,11 @@ def preload_orderbooks(item_ids: list, what: str = "Orderbuecher") -> None:
         return
     with ThreadPoolExecutor(max_workers=max(1, ORDERBOOK_PARALLEL)) as pool:
         for n, _ in enumerate(pool.map(fetch_orderbook_depth, remaining), 1):
-            if n % 25 == 0 or n == len(remaining):
-                print(f"  {what}: {n}/{len(remaining)}")
+            # Alle 10, nicht alle 25: mit dem API-Limit (50 je Minute) kam die
+            # Zeile sonst nur alle halbe Minute, und das Studio zeigt aus ihr
+            # den Stand (market_progress in bridge_market.py).
+            if n % 10 == 0 or n == len(remaining):
+                print(f"  {what}: {n}/{len(remaining)}", flush=True)
 
 
 def enrich_with_longterm_averages(df: pd.DataFrame) -> pd.DataFrame:

@@ -485,7 +485,38 @@ er nach `JUMP_DELAY` (0,25 s, `_jump(..., delayed=True)`); die
 alte Fassung liess die Stelle als Zahlenpaar in der Konsole stehen, und man
 musste sie auf dem Schirm suchen, statt sie zu sehen.
 
-**Und es läuft nichts von selbst.** Ein Start während der Runde wird abgelehnt —
+**Was noch stimmt, bestätigt die Runde selbst** (`_auto_confirm`, gewünscht am
+12.12.2026: „alles, was noch stimmt, gilt als richtig, nur das, was nicht mehr
+korrekt ist, braucht eine Überprüfung“). Vorher kostete jeder Punkt einen Klick
+von Hand, auch nach einem Spiel-Update, das nur drei von vierzig verschoben hat.
+Zeigt die gespeicherte Stelle innerhalb von `AUTO_WAIT` (1,5 s, das Menü muss
+nach dem vorigen Klick erst aufgehen) ihre Farbe, mit `pixel_wait_tolerance`
+gemessen, also derselben Frage wie beim Farb-Trigger im Lauf, klickt die Runde
+sie selbst und geht weiter. Passt sie nicht, hält sie an, meldet „[GEÄNDERT]“
+mit beiden Farben (im Studio als Kasten), und man klickt die neue Stelle wie
+bisher. Fünf Regeln:
+
+- **Ohne gespeicherte Farbe wird nichts selbst bestätigt**: es gibt nichts,
+  woran man „stimmt noch“ sehen könnte.
+- **Geprüft und geklickt wird in einem Thread, nie im Hook**: der Hook muss
+  schnell zurück, und ein Klick aus ihm heraus käme sofort wieder bei ihm an.
+- **Der eigene Klick wird angekündigt** (`reclick_injected`) und vom Hook
+  verschluckt. Sonst setzte die Runde mit ihrem eigenen Klick gleich den
+  NÄCHSTEN Punkt auf diese Stelle. Verbucht wird vor dem Klick, weil der Hook
+  ihn melden kann, bevor `send_click` zurückkommt.
+- **Ein überholter Durchgang klickt nichts** (`reclick_auto_gen`): ein
+  Handklick, Zurück, Überspringen, Pause oder das Ende der Runde zählen die
+  Generation hoch, und `_claim_auto` prüft sie unmittelbar vor dem Klick
+  noch einmal. Pausiert (`CTRL+ALT+H`) bestätigt die Runde nichts.
+- **Zurück heisst „diesen von Hand“** (`reclick_manual`). Sonst bestätigte die
+  Runde den Punkt, auf den man zurückgegangen ist, sofort wieder.
+
+Die Suite startet diesen Thread nie (`no_auto_reclick()` im Harness): unter
+Windows läse er den echten Bildschirm und klickte echt. Geprüft wird
+`_auto_confirm` direkt, mit gestelltem Pixel und gestelltem Klick. Gegen das
+echte Spiel lief es beim Bau nicht.
+
+**Und sonst läuft nichts von selbst.** Ein Start während der Runde wird abgelehnt —
 `handle_toggle()` prüft `reclick_active` genau wie `recording_active`, und
 `prepare_reclick()` lehnt umgekehrt ab, solange ein Countdown gestellt ist. Der Grund ist
 derselbe wie bei der Aufnahme, eine Stufe schlimmer: **der Maus-Hook kann die

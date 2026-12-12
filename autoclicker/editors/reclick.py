@@ -43,8 +43,10 @@ from ..utils import (col, err, hint, info, ok, describe_color, warn,
                      atomic_write, compact_json)
 from ..winapi import (
     get_client_rect_by_title,
+    get_screen_pixel,
     install_mouse_hook,
     remove_mouse_hook,
+    send_click,
     set_cursor_pos,
 )
 from ._click_window import clicked_window
@@ -68,6 +70,22 @@ JUMP_DELAY = 0.25
 # Pixel um und zählte als Änderung — Rauschen in genau der Liste, die sagen soll,
 # was sich geändert hat. Absichtlich winzig: eine gewollte Korrektur ist nie 2 px.
 MATCH_TOLERANCE = 2
+
+# **Was noch stimmt, bestätigt die Runde selbst** (`_auto_confirm`). Nach einem
+# Spiel-Update hat sich meist nur ein Teil der Punkte verschoben; vorher kostete
+# jeder andere trotzdem einen Klick von Hand. Erkannt wird das an der Farbe, die
+# der Punkt gespeichert hat — dieselbe Frage, die der Lauf beim Farb-Trigger
+# stellt, mit derselben Toleranz (`pixel_wait_tolerance`). Passt sie, klickt die
+# Runde den Punkt selbst (der Klick öffnet ja das nächste Menü) und geht weiter;
+# passt sie nicht, hält sie an, und man klickt die neue Stelle.
+#
+# Gewartet wird bis `AUTO_WAIT`, weil das Menü nach dem vorigen Klick erst
+# aufgehen muss. Ein Punkt ohne gespeicherte Farbe wird nie selbst bestätigt:
+# ohne Farbe gibt es nichts, woran man „stimmt noch" sehen könnte.
+AUTO_WAIT = 1.5
+AUTO_POLL = 0.05
+# Wie lange ein eigener Klick der Runde im Hook erwartet wird.
+INJECTED_TTL = 1.0
 
 # Welche fremden Fenster schon gemeldet wurden — einmal je Titel. Ohne die Sperre
 # stünde bei jedem Klick in einem Menü dieselbe Zeile.
@@ -97,6 +115,7 @@ def _status_data(state: AutoClickerState) -> dict:
         history = list(state.reclick_history)
         placed = {entry[0]: entry for entry in state.reclick_set}
         seq = state.reclick_sequence
+        check = state.reclick_check
         pool = list(seq.points if seq is not None else state.points)
         data = {"active": active, "paused": state.reclick_paused and active,
                  "name": state.reclick_name, "target": state.reclick_target,
@@ -114,6 +133,11 @@ def _status_data(state: AutoClickerState) -> dict:
          "new": list(placed[pid][2]) if pid in placed else None}
         for pid, kind in history]
     data["changed"] = len(placed)
+    data["auto"] = sum(1 for _pid, kind in history if kind == "auto")
+    # Der Punkt, der nicht mehr passt: hier muss jemand hinsehen.
+    if check is not None and data["point"].get("id") == check[0]:
+        data["point"]["changed"] = True
+        data["point"]["seen"] = list(check[1]) if check[1] else None
     data["stamp"] = time.time()
     return data
 
@@ -234,6 +258,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
         state.reclick_target = target
         state.reclick_name = seq.name
         state.reclick_sequence = seq
+        _reset_auto(state)
     _reported_windows.clear()
     _write_status(state)
     return ids, others
@@ -329,10 +354,12 @@ def _banner(name: str, count: int, target: str, others: list) -> None:
     """Was die Runde tut, was sie nicht tut, und womit man sie bedient."""
     print(f"\n{col('╔══ PUNKTE NACHKLICKEN ══╗', 'cyan')}")
     print(f"  {count} Punkt(e) aus „{name}“, in der Reihenfolge des Laufs.")
-    print(f"  {col('So geht es:', 'cyan')} der Zeiger steht jedes Mal schon auf der "
-          "gespeicherten")
-    print("  Stelle. Stimmt sie noch — klicken. Stimmt sie nicht — hinfahren und "
-          "dort klicken.")
+    print(f"  {col('So geht es:', 'cyan')} zeigt eine Stelle noch ihre gespeicherte "
+          "Farbe, klickt")
+    print("  die Runde sie selbst und geht weiter. Sie hält dort an, wo sich etwas "
+          "geändert hat:")
+    print("  hinfahren und die richtige Stelle klicken. Der Zeiger steht immer schon "
+          "auf der alten.")
     if target:
         print(f"  Gezählt wird nur, was in {col(target, 'cyan')} geklickt wird; in "
               "jedem anderen")
@@ -350,8 +377,8 @@ def _banner(name: str, count: int, target: str, others: list) -> None:
     print("  Studio-Fenster zu, Programm aus oder „Verwerfen“ im Studio = die "
           "Runde ist")
     print("  weg und sequence.json bleibt, wie sie war.")
-    print(hint("  Es läuft nichts von selbst: kein Zeitablauf, keine Wartezeit, "
-               "kein Scan."))
+    print(hint("  Sonst läuft nichts von selbst: kein Zeitablauf, keine Wartezeit, "
+               "kein Scan. CTRL+ALT+H hält auch das Selbst-Bestätigen an."))
     if others:
         print(f"  {info(f'{len(others)} Stelle(n) erreicht die Runde nicht')} "
               f"{hint('(beobachtete Pixel, ELSE) — dafür bleibt walk.')}")
@@ -438,6 +465,7 @@ def _take_round(state: AutoClickerState, apply_result: bool):
         state.reclick_target = ""
         state.reclick_name = ""
         state.reclick_sequence = None
+        _reset_auto(state)
     return placed, remaining, target_sequence
 
 
@@ -523,6 +551,7 @@ def reclick_skip(state: AutoClickerState) -> None:
         point_id = state.reclick_points[state.reclick_index]
         state.reclick_history.append((point_id, "skipped"))
         state.reclick_index += 1
+        state.reclick_check = None
         done = state.reclick_index >= len(state.reclick_points)
     print(f"  {col('[ÜBERSPRUNGEN]', 'yellow')} #{point_id} bleibt, wo er ist.")
     if done:
@@ -553,6 +582,9 @@ def reclick_back(state: AutoClickerState) -> None:
         if state.reclick_history:
             state.reclick_history.pop()
         point_id = state.reclick_points[state.reclick_index]
+        # Wer zurückgeht, will diesen Punkt von Hand setzen — sonst bestätigte
+        # die Runde ihn sofort wieder, und Zurück täte scheinbar nichts.
+        state.reclick_manual.add(point_id)
         discarded = None
         for i, entry in enumerate(state.reclick_set):
             if entry[0] == point_id:
@@ -573,6 +605,8 @@ def _on_click_factory(state: AutoClickerState):
 
 def _set_point(state: AutoClickerState, x: int, y: int, color) -> None:
     """Ein Klick im Spiel: die neue Stelle des aktuellen Punktes."""
+    if _own_click(state, x, y):
+        return
     current = _current_click_target(state)
     if current is None:
         return
@@ -653,6 +687,7 @@ def _record_click(state: AutoClickerState, point_id: int, point, x: int, y: int,
             state.reclick_history.append(
                 (point_id, "fits" if same else "placed"))
         state.reclick_index += 1
+        state.reclick_check = None
         return old, same, state.reclick_index >= len(state.reclick_points)
 
 
@@ -719,3 +754,145 @@ def _show_current(state: AutoClickerState, delayed: bool = False) -> None:
           f"{point.name or '(ohne Name)'}   Zeiger steht auf "
           f"({point.x}, {point.y}){color_text}")
     _jump(point.x, point.y, delayed)
+    _start_auto(state, delayed)
+
+
+def _reset_auto(state: AutoClickerState) -> None:
+    """Selbst-Bestätigen zurücksetzen — unter `state.lock` aufrufen.
+
+    Die Generation zählt hoch statt auf 0: ein noch wartender Prüf-Durchgang
+    der vorigen Runde darf in der neuen nichts mehr klicken.
+    """
+    state.reclick_auto_gen += 1
+    state.reclick_injected = []
+    state.reclick_manual = set()
+    state.reclick_check = None
+
+
+def _own_click(state: AutoClickerState, x: int, y: int) -> bool:
+    """True, wenn dieser Klick der Runde selbst gehört (und verbraucht ihn)."""
+    now = time.monotonic()
+    with state.lock:
+        state.reclick_injected = [e for e in state.reclick_injected if e[2] > now]
+        for i, (ix, iy, _until) in enumerate(state.reclick_injected):
+            if abs(ix - x) <= MATCH_TOLERANCE and abs(iy - y) <= MATCH_TOLERANCE:
+                del state.reclick_injected[i]
+                return True
+    return False
+
+
+def _start_auto(state: AutoClickerState, delayed: bool = False) -> None:
+    """Startet den Prüf-Durchgang für den aktuellen Punkt — in einem Thread.
+
+    **Nicht im Hook**: der muss schnell zurück, und hier wird bis zu
+    `AUTO_WAIT` gewartet und geklickt. Ein Klick aus dem Hook heraus wäre
+    ausserdem ein Klick, den derselbe Hook sofort wieder meldet.
+    """
+    with state.lock:
+        state.reclick_auto_gen += 1
+        gen = state.reclick_auto_gen
+    worker = threading.Thread(target=_auto_confirm,
+                              args=(state, gen, JUMP_DELAY if delayed else 0.0),
+                              daemon=True)
+    worker.start()
+
+
+def _auto_target(state: AutoClickerState, gen: int):
+    """`(Punkt-ID, Punkt, Toleranz)` — None, wenn dieser Durchgang nichts tun darf."""
+    with state.lock:
+        if (gen != state.reclick_auto_gen or not state.reclick_active
+                or state.reclick_paused or state.is_running
+                or state.reclick_index >= len(state.reclick_points)):
+            return None
+        point_id = state.reclick_points[state.reclick_index]
+        if point_id in state.reclick_manual:
+            return None
+        seq = state.reclick_sequence
+        pool = seq.points if seq is not None else state.points
+        point = next((p for p in pool if p.id == point_id), None)
+        tolerance = getattr(state.config, "pixel_wait_tolerance", 10)
+    if point is None or not point.color:
+        return None
+    return point_id, point, tolerance
+
+
+def _wait_for_color(state: AutoClickerState, gen: int, point, tolerance) -> tuple:
+    """Wartet bis `AUTO_WAIT`, bis die Stelle ihre Farbe zeigt.
+
+    `(passt, gesehen)`; `passt` ist None, wenn der Durchgang überholt wurde.
+    """
+    from ..imaging import color_distance
+    deadline = time.monotonic() + AUTO_WAIT
+    seen = None
+    while True:
+        if _auto_target(state, gen) is None:
+            return None, seen
+        try:
+            seen = get_screen_pixel(point.x, point.y)
+        except Exception:
+            seen = None
+        if seen is not None and color_distance(seen, point.color) <= tolerance:
+            return True, seen
+        if time.monotonic() >= deadline:
+            return False, seen
+        time.sleep(AUTO_POLL)
+
+
+def _claim_auto(state: AutoClickerState, gen: int, point_id: int, point):
+    """Den Punkt als bestätigt verbuchen und den eigenen Klick ankündigen.
+
+    `fertig?` — None, wenn die Runde inzwischen weiter ist. Verbucht wird VOR
+    dem Klick: der Hook meldet ihn womöglich, bevor `send_click` zurückkommt.
+    """
+    with state.lock:
+        if (gen != state.reclick_auto_gen or not state.reclick_active
+                or state.reclick_paused
+                or state.reclick_index >= len(state.reclick_points)
+                or state.reclick_points[state.reclick_index] != point_id):
+            return None
+        state.reclick_history.append((point_id, "auto"))
+        state.reclick_index += 1
+        state.reclick_check = None
+        state.reclick_injected.append(
+            (point.x, point.y, time.monotonic() + INJECTED_TTL))
+        return state.reclick_index >= len(state.reclick_points)
+
+
+def _auto_confirm(state: AutoClickerState, gen: int, delay: float = 0.0) -> None:
+    """Ein Punkt, der noch stimmt, wird selbst geklickt; einer, der nicht mehr
+    stimmt, bleibt stehen und wird gemeldet."""
+    if delay:
+        time.sleep(delay)
+    target = _auto_target(state, gen)
+    if target is None:
+        return
+    point_id, point, tolerance = target
+    fits, seen = _wait_for_color(state, gen, point, tolerance)
+    if fits is None:
+        return
+    name = point.name or f"Punkt {point.id}"
+    if not fits:
+        with state.lock:
+            if gen != state.reclick_auto_gen:
+                return
+            state.reclick_check = (point_id, tuple(seen) if seen else None)
+        seen_text = describe_color(seen) if seen else "nicht lesbar"
+        print(f"  {warn('[GEÄNDERT]')} #{point.id} {name} — Farbe passt nicht mehr "
+              f"(gespeichert {describe_color(point.color)}, jetzt {seen_text}).")
+        print(hint("     Klick die richtige Stelle — oder hier, wenn sie doch stimmt."))
+        _write_status(state)
+        return
+    done = _claim_auto(state, gen, point_id, point)
+    if done is None:
+        return
+    if not send_click(point.x, point.y):
+        with state.lock:
+            state.reclick_injected = []
+        print(f"  {warn('[NICHT GEKLICKT]')} #{point.id} {name} — der Klick kam "
+              "nicht an; die Runde geht trotzdem weiter.")
+    else:
+        print(f"  {col('[STIMMT]', 'green')} #{point.id} {name} — selbst bestätigt.")
+    if done:
+        stop_reclick(state, "alle Punkte durch")
+    else:
+        _show_current(state, delayed=True)

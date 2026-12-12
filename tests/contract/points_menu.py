@@ -10,7 +10,7 @@ import io as _io
 import os as _os
 import tempfile as _tmp
 
-from ._harness import check, section
+from ._harness import check, no_auto_reclick, section
 
 import autoclicker.diagnostics as _DIAG
 import autoclicker.editors.import_export_editor as _IEE
@@ -23,6 +23,8 @@ from autoclicker.models import (
     Sequence as _SEQ, SequenceStep as _STEP,
 )
 from autoclicker.persistence import activate_sequence, save_sequence_file, sequence_file
+
+no_auto_reclick()
 
 
 def _points():

@@ -1624,7 +1624,13 @@ Import-Baum getrennt. Vier Regeln:
   `analyse.log` und meldet dem Fenster den Start vor dem ersten API-Abruf.
   Der CLI-Einstieg verwendet dieselbe Sperre. Sie endet mit dem rechnenden
   Prozess, auch wenn das Studio geschlossen wird oder der Lauf abstürzt.
-  Das Fenster zeigt alle zwei Sekunden die letzten Zeilen. Ein fehlgeschlagener
+  Das Fenster zeigt alle zwei Sekunden die letzten Zeilen, **unten angeschlagen**
+  (`marketLog()`): die Spalte wird dabei neu gebaut, und die neue Box stand oben
+  bei den ältesten Zeilen — das Log sprang bei jedem Nachladen hoch. Wer selbst
+  hochscrollt, bleibt dort. **Der Stand steht als eigene Zeile mit Balken
+  darüber** (`market_progress()`, gesucht im ganzen Log, nicht in den letzten
+  Zeilen): mit dem API-Limit von 50 Abrufen je Minute schoben die
+  Wartemeldungen ihn aus dem Bild (gemeldet am 12.12.2026). Ein fehlgeschlagener
   Lauf lässt den ausgewählten historischen Lauf stehen.
   **Die Antwort (`STARTED`/`BUSY`) wird gesucht, nicht als erste Zeile
   erwartet** (`_market_reply`). stderr läuft in dieselbe Leitung, und eine

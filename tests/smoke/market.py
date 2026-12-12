@@ -335,6 +335,30 @@ def run():
             f.image("markt_" + label)
             error.extend(f.error)
 
+    # Während des Laufs: der Stand als eigene Zeile, und das Log steht UNTEN.
+    # Die Spalte wird alle zwei Sekunden neu gebaut, und die neue Box stand oben
+    # bei den ältesten Zeilen (gemeldet am 12.12.2026: „springt immer wieder hoch").
+    b = setup()
+    Path(MARKET_LOG_FILE).write_text(
+        "  Kaufgebot-Stufen: 30/178\n" + "".join(
+            f"  API-Limit erreicht (50 Abrufe je Minute) - warte {s} s auf das naechste Fenster ...\n"
+            for s in range(20, 40)), encoding="utf-8")
+    b._market_proc, b._market_started = _Done(None), time.time() - 30
+    with Window(b) as f:
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.tab("market")
+        text = f.text("#mkt-left .mkt-progress")
+        expect("Kaufgebot-Stufen" in text and "30 / 178" in text,
+               f"der Stand fehlt über dem Log: {text!r}")
+        for round_ in ("nach dem Öffnen", "nach dem Nachladen"):
+            f.page.wait_for_timeout(50)   # scrollt im nächsten Frame (requestAnimationFrame)
+            gap = f.page.eval_on_selector(
+                "#mkt-left .mkt-log", "e => e.scrollHeight - e.clientHeight - e.scrollTop")
+            expect(gap <= 4, f"das Log steht {round_} nicht unten (Abstand {gap} px)")
+            f.page.evaluate("marketRenderLeft()")
+        f.image("markt_laeuft")
+        error.extend(f.error)
+
     # Ohne Datei: ein Leerzustand, der den Start anbietet — kein leerer Reiter.
     with Window(setup(with_file=False)) as f:
         f.tab("market")

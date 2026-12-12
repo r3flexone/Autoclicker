@@ -16,6 +16,7 @@ zeigt die letzten Zeilen und fragt alle zwei Sekunden nach, solange er läuft.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -31,6 +32,11 @@ MARKET_LOG_FILE = "market_analysis/output/analyse.log"
 # Wie viele Zeilen der Ausgabe der Reiter zeigt: genug für die letzte Meldung
 # samt Fortschritt, zu wenig, um ein zweites Konsolenfenster nachzubauen.
 LOG_TAIL = 12
+
+# Eine Fortschrittszeile der Analyse ("  Kaufgebot-Stufen: 25/178"). Sie steht
+# im Log zwischen den Wartemeldungen der API und rutscht aus den letzten Zeilen
+# heraus; der Reiter sucht deshalb im ganzen Log nach der letzten.
+_PROGRESS = re.compile(r"^\s*(?P<what>[^:]{1,60}):\s*(?P<done>\d+)/(?P<total>\d+)\s*$")
 
 # Woran ein fehlendes Paket zu erkennen ist, und was dann zu tun ist. Die Pakete
 # der Analyse stehen bewusst NICHT in der requirements.txt des Autoclickers.
@@ -252,7 +258,8 @@ class BridgeMarketMixin:
             if code == 0:
                 self._market_choice = ""
         end = self._market_finished or time.time()
-        tail = self._market_tail()
+        lines = self._market_log_lines()
+        tail = lines[-LOG_TAIL:]
         hint = _INSTALL_HINT if code and any(_MISSING_PACKAGE in z for z in tail) else ""
         return {
             "running": code is None,
@@ -260,13 +267,28 @@ class BridgeMarketMixin:
             "ok": None if code is None else code == 0,
             "seconds": int(end - (self._market_started or end)),
             "tail": tail,
+            "progress": market_progress(lines) if code is None else None,
             "hint": hint,
         }
 
     @staticmethod
-    def _market_tail() -> list:
+    def _market_log_lines() -> list:
         try:
-            lines = (_repo_root() / MARKET_LOG_FILE).read_text(encoding="utf-8", errors="replace")
+            text = (_repo_root() / MARKET_LOG_FILE).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return []
-        return [z for z in lines.splitlines() if z.strip()][-LOG_TAIL:]
+        return [z for z in text.splitlines() if z.strip()]
+
+
+def market_progress(lines: list) -> Optional[dict]:
+    """Der Stand des laufenden Abschnitts aus der letzten Fortschrittszeile, oder None.
+
+    Die Analyse meldet ihn nur alle paar Abrufe, und dazwischen stehen die
+    Wartemeldungen des API-Limits (50 Abrufe je Minute) - in den letzten Zeilen
+    war der Stand deshalb oft gar nicht mehr zu sehen."""
+    for line in reversed(lines):
+        found = _PROGRESS.match(line)
+        if found and int(found["total"]) > 0:
+            return {"what": found["what"].strip(), "done": int(found["done"]),
+                    "total": int(found["total"])}
+    return None
