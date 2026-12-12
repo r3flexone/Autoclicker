@@ -407,6 +407,14 @@ vollständige Abzüge) stehen in `autoclicker/editors/sequence_studio/CLAUDE.md`
 - **Keine neuen Markdown-Dateien**, ausser explizit gefragt. `IDEAS.md` ist das Backlog für noch nicht gebaute Features mit Nutzen+Tradeoff.
 - **Commit-Messages auf Deutsch**, knapper Imperativ-Stil, mehrzeilig erlaubt für Begründung.
 - **Branch-Konvention**: Feature-Branches `claude/<thema>-<hash>`, Push direkt auf den Branch (kein PR ohne expliziten Auftrag).
+  **Nie direkt auf `main` arbeiten, aber auch nicht für jede Aufgabe einen neuen Branch.**
+  Gibt es einen Arbeits-Branch, geht die nächste Aufgabe dort hinein, auch wenn sein
+  Name nach etwas anderem klingt. Gibt es keinen (man steht auf `main`), wird einer von
+  `main` angelegt, benannt nach dem Problem, das er gerade lösen soll. Ein zweiter Branch
+  nur, wenn es wirklich nötig ist: eine grosse Sache, oder ein Versuch, der sich im
+  Arbeits-Branch nicht gut machen lässt. Grund (Wunsch des Nutzers, 12.12.2026): fünf
+  Branches, die nacheinander nach `main` gemerged werden, sind Verwaltung ohne Nutzen; ein
+  Arbeits-Branch reicht meistens.
 
 ### Bezeichner auf Englisch, Sprache auf Deutsch
 
