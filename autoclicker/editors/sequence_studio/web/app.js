@@ -8760,6 +8760,7 @@ function toolsFillReclickOutput(target) {
   const headText = d.orphaned ? "KEIN HAUPTPROZESS"
     : d.paused ? "PAUSIERT"
     : waiting ? "WARTET AUF DEINEN KLICK"
+    : running && d.point && d.point.wait ? "WARTET AUF FARBE — Punkt #" + d.point.id
     : running ? "LÄUFT — prüft Punkt " + (done + 1)
     : total ? "BEENDET" + (d.reason ? " — " + d.reason : "")
     : "NICHT GESTARTET";
@@ -8801,10 +8802,20 @@ function toolsFillReclickOutput(target) {
           "die Farbe an der alten Stelle passt nicht mehr"
           + (p.seen ? " (jetzt rgb(" + p.seen.join(", ") + "))" : "")
           + ". Fahr zur richtigen Stelle und klick dort.")));
+    // Ein Warte-Punkt: dass die Farbe fehlt, ist normal — der Lauf wartet. Erst
+    // wenn es im Spiel so weit ist und es trotzdem nicht weitergeht, ist die
+    // Stelle verschoben. Geändert werden dann nur Koordinaten und Farbe.
+    if (p.wait && !d.paused)
+      target.appendChild(el("div", {class: "tools-rule rc-changed"},
+        el("span", {}, icon("warn", 14)),
+        el("span", {}, el("b", {}, "Wartet auf Farbe — "),
+          "ist es im Spiel so weit und der Lauf wartet weiter, klick die "
+          + "richtige Stelle. Nur Koordinaten und Farbe des Punkts ändern sich.")));
     target.appendChild(el("div", {class: "hint rc-hint"}, d.paused
       ? "Pausiert — Klicks setzen keinen Punkt, und nichts wird selbst bestätigt. "
         + "CTRL+ALT+H macht weiter."
       : p.changed ? "Stimmt sie doch? Dann einfach klicken, wo der Zeiger steht."
+      : p.wait ? "Kommt die Farbe von selbst, geht es weiter. CTRL+ALT+K: Stelle stimmt."
       : p.color ? "Prüft die Farbe … stimmt sie, geht es von selbst weiter."
       : "Ohne gespeicherte Farbe lässt sich das nicht prüfen: stimmt die Stelle — "
         + "klicken, sonst hinfahren und dort klicken."));
@@ -8837,8 +8848,8 @@ function toolsFillReclickOutput(target) {
   target.appendChild(rows);
   if (d.others)
     target.appendChild(el("div", {class: "hint rc-hint"},
-      countText(d.others, "Stelle", "Stellen") + " erreicht die Runde nicht (beobachtete Pixel, "
-      + "ELSE) — dafür bleibt walk im Punkte-Menü."));
+      countText(d.others, "Stelle", "Stellen") + " erreicht die Runde nicht (Nachprüfung, ELSE, "
+      + "einmalige Farbprüfung) — dafür bleibt walk im Punkte-Menü."));
 }
 
 /* Gepollt wird, solange der Reiter offen ist — nicht nur nach dem eigenen

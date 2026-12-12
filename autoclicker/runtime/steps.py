@@ -40,7 +40,7 @@ from .actions import (
 )
 from . import status
 from .debug import (
-    GATE_RUN, GATE_SKIP, GATE_STOP, color_comparison, color_swatch, describe_step,
+    GATE_HOLD, GATE_RUN, GATE_SKIP, GATE_STOP, color_comparison, color_swatch, describe_step,
     is_detail_debug, is_log_debug, is_step_mode, print_step_detail, show_point, skip_waits,
     step_gate, step_label,
 )
@@ -645,32 +645,25 @@ def _color_loop(state: AutoClickerState, step: SequenceStep, wc, step_num: int,
         if not wait_while_paused(state, "Warte auf Farbe..."):
             break
 
-        img = take_screenshot((wc.pixel[0], wc.pixel[1],
-                               wc.pixel[0]+1, wc.pixel[1]+1))
-        current_color = None
-        dist = None
-        if img:
-            current_color = img.getpixel((0, 0))[:3]
-            dist = color_distance(current_color, wc.color)
-            pixel_tolerance = state.config.pixel_wait_tolerance
-            color_present = dist <= pixel_tolerance
-            # until_gone=True → warte bis Farbe WEG; until_gone=False → warte bis Farbe DA
-            condition_met = (not color_present) if wc.until_gone else color_present
-
-            elapsed = time.time() - start_time
-
-            if condition_met:
-                with state.lock:
-                    state.consecutive_timeouts = 0
-                msg = "Farbe weg!" if wc.until_gone else "Farbe erkannt!"
-                _step_status(debug, phase, step_num, total_steps, msg,
-                             f"{msg} | " + color_comparison(wc.color, current_color, dist, pixel_tolerance))
-                return GATE_RUN
-
+        current_color, dist, condition_met = _measure_wait(state, wc)
+        elapsed = time.time() - start_time
+        timed_out = timeout > 0 and elapsed >= timeout
+        verdict = _round_verdict(state, step, condition_met, timed_out)
+        if verdict in (GATE_RUN, GATE_SKIP, GATE_STOP):
+            return verdict
+        tolerance = state.config.pixel_wait_tolerance
+        if condition_met and verdict != GATE_HOLD:
+            with state.lock:
+                state.consecutive_timeouts = 0
+            msg = "Farbe weg!" if wc.until_gone else "Farbe erkannt!"
+            _step_status(debug, phase, step_num, total_steps, msg,
+                         f"{msg} | " + color_comparison(wc.color, current_color, dist, tolerance))
+            return GATE_RUN
+        if current_color is not None:
             _step_status(debug, phase, step_num, total_steps,
                          f"Warte {wait_verb} {expected_name}... ({elapsed:.0f}s)",
                          f"Warte {wait_verb} ({elapsed:.0f}s) | "
-                         + color_comparison(wc.color, current_color, dist, pixel_tolerance))
+                         + color_comparison(wc.color, current_color, dist, tolerance))
 
         # Zugleich das Lebenszeichen — `waiting_for()` schreibt mit. Die gemessene Farbe
         # gehört dazu: „wartet seit 40 s" beantwortet nicht, ob überhaupt etwas
@@ -682,8 +675,7 @@ def _color_loop(state: AutoClickerState, step: SequenceStep, wc, step_num: int,
         status.waiting_for(state, _color_wait_status(state, step, wc, current_color, dist,
                                                start_time, timeout, image))
 
-        elapsed = time.time() - start_time
-        if timeout > 0 and elapsed >= timeout:
+        if timed_out and verdict != GATE_HOLD:
             return _handle_color_wait_timeout(state, step, phase, step_num, total_steps, timeout)
 
         check_interval = state.config.pixel_check_interval
@@ -691,6 +683,33 @@ def _color_loop(state: AutoClickerState, step: SequenceStep, wc, step_num: int,
             return GATE_STOP
 
     return GATE_STOP
+
+
+def _measure_wait(state: AutoClickerState, wc) -> tuple:
+    """(gemessene Farbe, Abstand, Bedingung erfüllt) am Prüf-Pixel — gelesen je
+    Durchgang, denn die Klick-Runde kann den Punkt mitten im Warten versetzen."""
+    img = take_screenshot((wc.pixel[0], wc.pixel[1], wc.pixel[0] + 1, wc.pixel[1] + 1))
+    if not img:
+        return None, None, False
+    current_color = img.getpixel((0, 0))[:3]
+    dist = color_distance(current_color, wc.color)
+    color_present = dist <= state.config.pixel_wait_tolerance
+    # until_gone=True → warte bis Farbe WEG; until_gone=False → warte bis Farbe DA
+    return current_color, dist, (not color_present) if wc.until_gone else color_present
+
+
+def _round_verdict(state: AutoClickerState, step: SequenceStep, met: bool,
+                   timed_out: bool):
+    """Was die Klick-Runde zum Warte-Punkt sagt — None ausserhalb der Runde.
+
+    GATE_RUN/SKIP/STOP entscheiden den Schritt (der Nutzer hat die Stelle
+    geklickt), GATE_HOLD heisst „weiter warten, Farbe und Zeitgrenze zählen
+    nicht“, None „normal weiter“.
+    """
+    gate = state.color_gate
+    if gate is None:
+        return None
+    return gate(state, step, met, timed_out)
 
 
 def _color_wait_status(state: AutoClickerState, step: SequenceStep, wc,

@@ -242,6 +242,20 @@ def run():
         # Die Randmarke sagt „da liegen noch Phasen“ — hinter der vierten steht
         # nur noch „+ Phase“, und ihretwegen verdeckte sie deren Blockzahl.
         expect(not m["edge"], "die Randmarke steht, obwohl keine Phase ausser Sicht liegt")
+        # **Mit breiterer Schrift auch** — so sieht die Seite unter Linux aus. Ohne
+        # `contain:inline-size` an der Phase zog der Kartentext jede Phase auf
+        # 229 px, und die CI fand drei statt vier Phasen im Board.
+        f.page.add_style_tag(content="*{font-family:Verdana !important;"
+                                     "letter-spacing:.4px}")
+        f.page.wait_for_timeout(100)   # Neuberechnung nach dem Stil, kein Brücken-Aufruf
+        wide = f.page.evaluate("""() => {
+          const r = (e) => e.getBoundingClientRect();
+          const board = document.getElementById('board'), box = r(board);
+          const right = box.left + board.clientWidth;
+          return [...document.querySelectorAll('#phases > .phase[data-phase]')]
+            .filter(p => r(p).left >= box.left - 1 && r(p).right <= right + 1).length;
+        }""")
+        expect(wide == 4, f"mit breiterer Schrift liegen nur {wide} von 4 Phasen im Board")
         # Umbenannt wird im Phasen-Menü, und der Kopf zeigt den neuen Namen.
         f.page.click(".phase-header.loop")
         f.settle()

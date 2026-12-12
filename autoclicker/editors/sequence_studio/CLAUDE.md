@@ -2119,6 +2119,13 @@ Ultrawide zwei Drittel des Boards.
   den Enden eines leeren Balkens, und das Auge verliert die Zeile. Bei 480 px
   liest sich die Karte noch als eine Zeile, wie eine Tabellenzeile. Ein Rest
   rechts ist der kleinere Fehler.
+- **Der Inhalt bestimmt die Breite nicht** (`.phase{contain:inline-size}`).
+  Die Phasenreihe ist `min-content` breit, und ohne Eindämmung zählte der
+  breiteste nicht umbrechende Kartentext mit. Unter Linux (breitere Schrift)
+  wurde so jede Phase 229 px breit, und im Standardfenster passten nur drei:
+  die CI war rot, jeder lokale Lauf unter Windows grün (12.12.2026). Der
+  Rauchtest misst deshalb zusätzlich mit Verdana, das macht ihn auch unter
+  Windows rot.
 - **Erst scrollen, wenn es nicht mehr passt.** Unter 210 px wird nicht
   gestaucht: dann läuft das Board nach rechts weiter, die Randmarke steht, und
   im Standardfenster bleibt alles, wie oben beschrieben.

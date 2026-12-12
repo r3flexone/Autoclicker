@@ -439,7 +439,13 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    sind, als bei 210 px passen, wird gescrollt. Die Spalte „+ Phase“ wächst
    nicht mit. */
 .phases{display:flex;gap:12px;padding:14px 14px 40px;min-width:min-content;align-items:flex-start}
-.phase{flex:1 1 0;min-width:210px;max-width:480px;display:flex;flex-direction:column;gap:6px}
+/* **Der Inhalt einer Phase bestimmt ihre Breite nicht** (`contain:inline-size`).
+   Die Phasenreihe ist `min-content` breit, und ohne Eindämmung zählte dabei der
+   breiteste nicht umbrechende Text einer Karte mit. Unter Linux (breitere
+   Schrift) waren das 229 statt 210 px je Phase, und im Standardfenster passten
+   nur drei von vier ins Board — die CI war rot, Windows grün (12.12.2026). */
+.phase{flex:1 1 0;min-width:210px;max-width:480px;display:flex;flex-direction:column;gap:6px;
+  contain:inline-size}
 .phases-create{flex:none;width:210px;min-width:0}
 /* Der Kopf ist EINE Zeile und als Ganzes ein Knopf: Name, Zusammenfassung,
    Blockzahl. Felder und Sammel-Aktionen stehen im Phasen-Menü rechts. */

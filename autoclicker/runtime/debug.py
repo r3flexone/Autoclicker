@@ -32,6 +32,10 @@ from ..winapi import get_cursor_pos, set_cursor_pos
 GATE_RUN = "run"        # Schritt normal ausführen
 GATE_SKIP = "skip"      # Diesen Schritt überspringen, Sequenz läuft normal weiter
 GATE_STOP = "stop"      # Sequenz abbrechen
+# Nur die Klick-Runde (`state.color_gate`), nur am Farb-Warten: der Warte-Punkt
+# ist noch nicht geprüft, also weiter warten — eine Farbe, die von selbst kommt,
+# und eine abgelaufene Zeitgrenze entscheiden dann nicht, sondern der Nutzer.
+GATE_HOLD = "hold"
 
 # Tasten im manuellen Modus. Buchstabe UND Pfeiltaste, weil beides ankommt und
 # niemand nachschlagen will, welche Variante gerade gilt.

@@ -891,5 +891,142 @@ finally:
     _os.chdir(_cwd_st)
     shutil.rmtree(_sandbox_st, ignore_errors=True)
 
+# ---------------------------------------------------------------------------
+section("Nachklicken: Warte-Punkte werden auch geprüft")
+
+# **Gewünscht am 12.12.2026**: „die Punkte, bei denen auf die Farbe gewartet
+# wird, werden beim Nachklicken nicht abgefragt.“ Ein Block, der nur wartet,
+# klickt nie — `reclick_gate` sah ihn also nicht, und eine verschobene Stelle
+# liess den Lauf in den Timeout laufen. Geändert werden dabei nur Koordinaten
+# und Farbe des Punkts, nichts am Block.
+_wseq = _SEQ(name="Warten", loop_phases=[_PHASE(name="A", steps=[
+    _STEP(point_id=4, wait_only=True, wait_condition=_WAIT(point_id=7)),
+    _STEP(point_id=8, wait_condition=_WAIT(point_id=6, check_only=True)),
+    _STEP(point_id=9),
+])])
+_wk, _wo = _klickpunkte(_wseq)
+check("der Punkt, auf dessen Farbe gewartet wird, wird geprüft", 7 in _wk)
+check("in der Reihenfolge des Laufs: das Warten vor dem Klick danach",
+      _wk.index(7) < _wk.index(9))
+check("eine einmalige Farbprüfung zählt nicht als Warten", 6 not in _wk and 6 in _wo)
+
+import autoclicker.runtime.steps as _steps_w
+from autoclicker.runtime.debug import GATE_HOLD as _HOLD, GATE_RUN as _RUN, \
+    GATE_SKIP as _SKIP
+
+
+class _Img:
+    def __init__(self, color):
+        self.color = color
+
+    def getpixel(self, _xy):
+        return self.color
+
+
+_wscreen = {}
+_real_shot, _real_crop, _real_pil = (_steps_w.take_screenshot, _steps_w.pixel_crop,
+                                     _steps_w.PILLOW_AVAILABLE)
+_steps_w.take_screenshot = lambda region: (
+    _Img(_wscreen[(region[0], region[1])]) if (region[0], region[1]) in _wscreen else None)
+_steps_w.pixel_crop = lambda x, y: None
+_steps_w.PILLOW_AVAILABLE = True
+
+
+def _wait_round(steps, points):
+    """Eine gerüstete Runde samt Kopie, wie sie `_launch_run` anlegt."""
+    st = _ST()
+    st.config.pixel_check_interval = 0.01
+    st.config.pixel_wait_tolerance = 10
+    seq = _SEQ(name="W", loop_phases=[_PHASE(name="A", steps=steps)])
+    _active(st, seq, points)
+    _quiet(_ruesten, st)
+    run = _nk.run_copy(seq)
+    from autoclicker.persistence.sequences import resolve as _res
+    _res({p.id: p for p in run.points}, run, quiet=True)
+    st.reclick_run = run
+    st.color_gate = _nk.reclick_color_gate
+    return st, run
+
+
+def _run_wait(st, step):
+    return _quiet(_steps_w._execute_wait_for_color, st, step, 1, 1, "A")
+
+
+def _later_click(st, x, y, color):
+    """Klickt, sobald der Lauf am Warte-Punkt wartet — aus einem Thread."""
+    def go():
+        for _ in range(500):
+            with st.lock:
+                if st.reclick_check is not None:
+                    break
+            _time.sleep(0.01)
+        _time.sleep(0.05)
+        _click(st, x, y, color)
+    t = _th.Thread(target=go, daemon=True)
+    t.start()
+    return t
+
+
+try:
+    # 1. Die Farbe kommt von selbst: der Punkt gilt als bestätigt.
+    _wscreen.clear()
+    _wscreen[(100, 100)] = (200, 0, 0)
+    _st1, _run1 = _wait_round([_STEP(wait_only=True, wait_condition=_WAIT(point_id=1))],
+                              [_point(1, 100, 100, (200, 0, 0))])
+    _g1 = _run_wait(_st1, _run1.loop_phases[0].steps[0])
+    check("kommt die Farbe, läuft das Warten normal durch", _g1 == _RUN)
+    check("und der Punkt zählt als selbst bestätigt", 1 in _st1.reclick_done
+          and ("auto" in [k for i, k in _st1.reclick_history if i == 1]))
+    check("geschrieben ist nichts", _st1.reclick_set == [])
+
+    # 2. Die Farbe kommt nicht, die Zeitgrenze ist längst um: kein Timeout,
+    #    der Lauf wartet auf den Klick — und der setzt nur die Stelle.
+    _wscreen.clear()
+    _wscreen[(300, 310)] = (200, 0, 0)
+    _wc2 = _WAIT(point_id=1, timeout=0.01)
+    _blk2 = _STEP(wait_only=True, wait_condition=_wc2, delay_before=0.0)
+    _st2, _run2 = _wait_round([_blk2], [_point(1, 100, 100, (200, 0, 0))])
+    _timeouts = []
+    _real_to = _steps_w._handle_color_wait_timeout
+    _steps_w._handle_color_wait_timeout = lambda *a, **k: _timeouts.append(1) or _SKIP
+    try:
+        _t2 = _later_click(_st2, 300, 310, (200, 0, 0))
+        _g2 = _run_wait(_st2, _run2.loop_phases[0].steps[0])
+        _t2.join(5)
+    finally:
+        _steps_w._handle_color_wait_timeout = _real_to
+    check("eine abgelaufene Zeitgrenze löst in der Runde keinen Timeout aus",
+          _timeouts == [])
+    check("nach dem Klick ist das Warten erfüllt", _g2 == _RUN)
+    check("die neue Stelle steht in der Liste der Runde",
+          [(e[0], e[2]) for e in _st2.reclick_set] == [(1, (300, 310))])
+    _rw = _run2.loop_phases[0].steps[0].wait_condition
+    check("der Lauf wartet ab jetzt an der neuen Stelle", tuple(_rw.pixel) == (300, 310))
+    check("Zeitgrenze und Typ des Blocks bleiben", _rw.timeout == 0.01
+          and _run2.loop_phases[0].steps[0].wait_only)
+
+    # 3. Farbe + Klick auf demselben Punkt: der Klick des Nutzers IST der Klick.
+    _wscreen.clear()
+    _st3, _run3 = _wait_round([_STEP(point_id=1, wait_condition=_WAIT(point_id=1))],
+                              [_point(1, 100, 100, (200, 0, 0))])
+    _t3 = _later_click(_st3, 400, 400, (200, 0, 0))
+    _g3 = _run_wait(_st3, _run3.loop_phases[0].steps[0])
+    _t3.join(5)
+    check("bei Farbe + Klick auf dem Punkt wird nicht noch einmal geklickt", _g3 == _SKIP)
+
+    # 4. Ausserhalb der Runde fragt die Warte-Schleife niemanden.
+    _st4 = _ST()
+    check("ohne Runde kein Urteil", _steps_w._round_verdict(_st4, _blk2, False, True) is None)
+    # 5. Solange niemand klickt: weiter warten.
+    _wscreen.clear()
+    _st5, _run5 = _wait_round([_STEP(wait_only=True, wait_condition=_WAIT(point_id=1))],
+                              [_point(1, 100, 100, (200, 0, 0))])
+    _v5 = _quiet(_nk.reclick_color_gate, _st5, _run5.loop_phases[0].steps[0], False, True)
+    check("ohne Klick wartet der Lauf weiter, auch nach der Zeitgrenze", _v5 == _HOLD)
+    check("und der Zeiger steht auf der gespeicherten Stelle", _jumped[-1] == (100, 100))
+finally:
+    _steps_w.take_screenshot, _steps_w.pixel_crop, _steps_w.PILLOW_AVAILABLE = (
+        _real_shot, _real_crop, _real_pil)
+
 _os.chdir(_cwd)
 shutil.rmtree(_sandbox, ignore_errors=True)

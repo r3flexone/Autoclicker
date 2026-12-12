@@ -401,10 +401,26 @@ Ist der Lauf durch, ist die Runde es auch (`_run_round` → `stop_reclick(...,
 "Lauf durch")`, übernommen); danach ist wieder geladen, was vorher geladen
 war (`reclick_previous`).
 
-**Eine Grenze, die man kennen muss**: ein Block „Farbe + Klick“, dessen
-Prüf-Pixel auf demselben, inzwischen verschobenen Punkt liegt, läuft erst in
-seinen Farb-Timeout, bevor die Runde gefragt wird — die Farbe kommt dort ja
-nie. Ein reiner Warte-Block auf einem anderen Punkt ist kein Problem.
+**Auch Warte-Punkte werden geprüft** (gemeldet am 12.12.2026: „die Punkte,
+bei denen auf die Farbe gewartet wird, werden beim Nachklicken nicht
+abgefragt“). Ein Block, der nur wartet, klickt nie — `reclick_gate` sah ihn
+also nicht, und eine verschobene Stelle lief in den Farb-Timeout. Jetzt fragt
+die Warte-Schleife (`_color_loop` → `_round_verdict` → `state.color_gate` =
+`reclick_color_gate`) in jedem Durchgang:
+
+- Kommt die Farbe von selbst, ist der Punkt bestätigt, und der Lauf geht weiter.
+- Kommt sie nicht, wartet der Lauf weiter, **auch über die Zeitgrenze des
+  Blocks hinaus** (`GATE_HOLD`): ein Timeout mit seiner ELSE-Aktion wäre
+  in der Runde genau der Fehler, den sie finden soll. Nach der Zeitgrenze sagt
+  die Konsole einmal „[GEÄNDERT?]“.
+- Klickt man vorher eine Stelle, wird sie der Punkt, und das Warten gilt als
+  erfüllt. Klickt der Block denselben Punkt auch (Farbe + Klick), war der Klick
+  des Nutzers sein Klick (`GATE_SKIP`), sonst folgt die Aktion des Blocks.
+- **Geändert werden nur Koordinaten und Farbe des Punkts** (Wunsch des
+  Nutzers) — Zeitgrenze, Typ, Klickart und alles andere am Block bleiben.
+
+Einmalige Farbprüfungen (`check_only`) bleiben draussen: sie warten nicht, und
+„Farbe fehlt“ ist dort ein erwartetes Ergebnis, kein verschobener Punkt.
 
 **Die geladene Sequenz wechselt nur für die Dauer der Runde.** Der Worker
 spielt `state.active_sequence`, also wird die Kopie dafür aktiviert; am Ende
@@ -444,11 +460,11 @@ Fünf Regeln, an denen die Klick-Runde hängt:
   wieder zu verwerfen. `click_points()` liefert die Reihenfolge des Laufs
   (INIT → Loop-Phasen → END) für die Anzeige „N von M“.
 - **Was sie nicht erreicht, sagt sie** (`click_points()` gibt zwei Listen
-  zurück): beobachtete Pixel, ELSE-Klicks und Nachprüfungen kommen
-  in einem normalen Durchlauf nicht vor. Dafür bleibt `walk`. Wer beides ist —
-  erst beobachtet, später geklickt — zählt als Klick; deshalb sammelt die
-  Funktion **erst alle Klicks und dann den Rest**, in einem Durchgang fiel so
-  ein Punkt aus der Runde heraus.
+  zurück): Nachprüfungen, ELSE-Klicks und einmalige Farbprüfungen kommen
+  in einem normalen Durchlauf nicht als Klick oder Warten vor. Dafür bleibt
+  `walk`. Wer beides ist — erst beobachtet, später geklickt — wird geprüft;
+  deshalb sammelt die Funktion **erst alle Klick- und Warte-Punkte und dann
+  den Rest**, in einem Durchgang fiel so ein Punkt aus der Runde heraus.
 - **Nur Klicks im Zielfenster zählen** (`window_focus_title`, unabhängig von
   `window_focus_check` — das Flag entscheidet über das Verhalten des *Workers*).
   Der Hook ist systemweit: ohne den Filter zählte auch der Klick auf das
