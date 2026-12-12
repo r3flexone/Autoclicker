@@ -8760,14 +8760,16 @@ function toolsFillReclickOutput(target) {
   const headText = d.orphaned ? "KEIN HAUPTPROZESS"
     : d.paused ? "PAUSIERT"
     : waiting ? "WARTET AUF DEINEN KLICK"
-    : running && d.point && d.point.wait ? "WARTET AUF FARBE — Punkt #" + d.point.id
+    : running && d.point && d.point.wait ? "WARTET AUF DEINEN KLICK — Punkt #" + d.point.id
+    : running && d.point && d.point.watch ? "WARTET AUF FARBE — Punkt #" + d.point.id
     : running ? "LÄUFT — prüft Punkt " + (done + 1)
     : total ? "BEENDET" + (d.reason ? " — " + d.reason : "")
     : "NICHT GESTARTET";
   target.replaceChildren(el("div", {class: "tools-output-header"},
     el("span", {}, headText),
     el("span", {class: "tools-output-counter"},
-      total ? done + " von " + countText(total, "Punkt", "Punkten") : "—")));
+      total ? done + " von " + countText(total, "Punkt", "Punkten")
+              + (running ? "" : " geprüft") : "—")));
 
   if (!total) {
     target.appendChild(el("div", {class: "tools-output-rows"},
@@ -8802,20 +8804,22 @@ function toolsFillReclickOutput(target) {
           "die Farbe an der alten Stelle passt nicht mehr"
           + (p.seen ? " (jetzt rgb(" + p.seen.join(", ") + "))" : "")
           + ". Fahr zur richtigen Stelle und klick dort.")));
-    // Ein Warte-Punkt: dass die Farbe fehlt, ist normal — der Lauf wartet. Erst
-    // wenn es im Spiel so weit ist und es trotzdem nicht weitergeht, ist die
-    // Stelle verschoben. Geändert werden dann nur Koordinaten und Farbe.
+    // Ein Warte-Punkt nach seiner Zeitgrenze: die Farbe kam nicht, jetzt wird
+    // der nächste Klick der Punkt. Vorher (`watch`) gehen Klicks ans Spiel —
+    // ein Warten kann ein ganzer Kampf sein.
     if (p.wait && !d.paused)
       target.appendChild(el("div", {class: "tools-rule rc-changed"},
         el("span", {}, icon("warn", 14)),
-        el("span", {}, el("b", {}, "Wartet auf Farbe — "),
-          "ist es im Spiel so weit und der Lauf wartet weiter, klick die "
-          + "richtige Stelle. Nur Koordinaten und Farbe des Punkts ändern sich.")));
+        el("span", {}, el("b", {}, "Farbe kam nicht — "),
+          "klick die richtige Stelle. Nur Koordinaten und Farbe des Punkts "
+          + "ändern sich, der Block bleibt, wie er ist.")));
     target.appendChild(el("div", {class: "hint rc-hint"}, d.paused
       ? "Pausiert — Klicks setzen keinen Punkt, und nichts wird selbst bestätigt. "
         + "CTRL+ALT+H macht weiter."
       : p.changed ? "Stimmt sie doch? Dann einfach klicken, wo der Zeiger steht."
-      : p.wait ? "Kommt die Farbe von selbst, geht es weiter. CTRL+ALT+K: Stelle stimmt."
+      : p.wait ? "Stimmt die Stelle doch? CTRL+ALT+K — der Lauf wartet dann weiter."
+      : p.watch ? "Der Lauf wartet auf die Farbe. Klicks gehen solange ans Spiel; "
+        + "kommt sie in der Wartezeit des Blocks nicht, fragt die Runde."
       : p.color ? "Prüft die Farbe … stimmt sie, geht es von selbst weiter."
       : "Ohne gespeicherte Farbe lässt sich das nicht prüfen: stimmt die Stelle — "
         + "klicken, sonst hinfahren und dort klicken."));
@@ -8823,8 +8827,8 @@ function toolsFillReclickOutput(target) {
     target.appendChild(el("div", {class: "hint rc-hint"},
       countText(d.changed || 0, "Stelle", "Stellen") + " geändert"
       + (d.auto ? ", " + countText(d.auto, "Punkt", "Punkte") + " selbst bestätigt" : "")
-      + ". Was davon geschrieben wurde, "
-      + "hängt daran, ob übernommen oder verworfen wurde."));
+      + (d.applied ? ". Übernommen und gespeichert." : ". Verworfen — nichts geschrieben.")
+      + " Der Lauf der Runde ist gestoppt; eine neue Runde fängt immer von vorn an."));
   }
 
   // Der Verlauf laeuft rueckwaerts: das Letzte ist das, was man sucht.

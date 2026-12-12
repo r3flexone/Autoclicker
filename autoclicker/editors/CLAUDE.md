@@ -408,14 +408,19 @@ also nicht, und eine verschobene Stelle lief in den Farb-Timeout. Jetzt fragt
 die Warte-Schleife (`_color_loop` → `_round_verdict` → `state.color_gate` =
 `reclick_color_gate`) in jedem Durchgang:
 
-- Kommt die Farbe von selbst, ist der Punkt bestätigt, und der Lauf geht weiter.
-- Kommt sie nicht, wartet der Lauf weiter, **auch über die Zeitgrenze des
-  Blocks hinaus** (`GATE_HOLD`): ein Timeout mit seiner ELSE-Aktion wäre
-  in der Runde genau der Fehler, den sie finden soll. Nach der Zeitgrenze sagt
-  die Konsole einmal „[GEÄNDERT?]“.
-- Klickt man vorher eine Stelle, wird sie der Punkt, und das Warten gilt als
-  erfüllt. Klickt der Block denselben Punkt auch (Farbe + Klick), war der Klick
-  des Nutzers sein Klick (`GATE_SKIP`), sonst folgt die Aktion des Blocks.
+- Kommt die Farbe, ist der Punkt bestätigt, und der Lauf geht weiter.
+- **Solange die Zeitgrenze des Blocks läuft, fragt die Runde nicht** und fasst
+  die Maus nicht an; Klicks gehen ans Spiel (`reclick_watch`, Studio:
+  „WARTET AUF FARBE“). Die erste Fassung fragte vom ersten Augenblick an und
+  setzte den Zeiger auf den Punkt — gemeldet noch am selben Tag: „ich darf
+  nicht klicken … dann sterbe ich“. Ein Warten kann ein ganzer Kampf sein, und
+  jeder Klick darin versetzte den Punkt.
+- Ist die Zeitgrenze um (ohne eigene Grenze nach `UNLIMITED_ASK`, 120 s),
+  wartet der Lauf weiter, statt in den Timeout zu laufen (`GATE_HOLD`, keine
+  ELSE-Aktion), der Zeiger springt auf die Stelle, und der nächste Klick wird
+  der Punkt. Klickt der Block denselben Punkt auch (Farbe + Klick), war der
+  Klick des Nutzers sein Klick (`GATE_SKIP`), sonst folgt die Aktion des
+  Blocks. Nach CTRL+ALT+U fragt die Runde sofort.
 - **Geändert werden nur Koordinaten und Farbe des Punkts** (Wunsch des
   Nutzers) — Zeitgrenze, Typ, Klickart und alles andere am Block bleiben.
 

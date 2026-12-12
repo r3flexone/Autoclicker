@@ -1007,7 +1007,7 @@ try:
 
     # 3. Farbe + Klick auf demselben Punkt: der Klick des Nutzers IST der Klick.
     _wscreen.clear()
-    _st3, _run3 = _wait_round([_STEP(point_id=1, wait_condition=_WAIT(point_id=1))],
+    _st3, _run3 = _wait_round([_STEP(point_id=1, wait_condition=_WAIT(point_id=1, timeout=0.01))],
                               [_point(1, 100, 100, (200, 0, 0))])
     _t3 = _later_click(_st3, 400, 400, (200, 0, 0))
     _g3 = _run_wait(_st3, _run3.loop_phases[0].steps[0])
@@ -1016,14 +1016,44 @@ try:
 
     # 4. Ausserhalb der Runde fragt die Warte-Schleife niemanden.
     _st4 = _ST()
-    check("ohne Runde kein Urteil", _steps_w._round_verdict(_st4, _blk2, False, True) is None)
+    check("ohne Runde kein Urteil", _steps_w._round_verdict(_st4, _blk2, False, 5.0, 1.0) is None)
     # 5. Solange niemand klickt: weiter warten.
     _wscreen.clear()
     _st5, _run5 = _wait_round([_STEP(wait_only=True, wait_condition=_WAIT(point_id=1))],
                               [_point(1, 100, 100, (200, 0, 0))])
-    _v5 = _quiet(_nk.reclick_color_gate, _st5, _run5.loop_phases[0].steps[0], False, True)
-    check("ohne Klick wartet der Lauf weiter, auch nach der Zeitgrenze", _v5 == _HOLD)
-    check("und der Zeiger steht auf der gespeicherten Stelle", _jumped[-1] == (100, 100))
+    _blk5 = _run5.loop_phases[0].steps[0]
+
+    # **In der Wartezeit fragt die Runde nicht** (gemeldet am 12.12.2026: „ich
+    # darf nicht klicken … dann sterbe ich“). Ein Warten kann ein ganzer Kampf
+    # sein; ein Klick ins Spiel darf dort den Punkt nicht versetzen, und die
+    # Maus gehört dem Spieler.
+    _jumped.clear()
+    _v5a = _quiet(_nk.reclick_color_gate, _st5, _blk5, False, 30.0, 600.0)
+    check("innerhalb der Zeitgrenze wartet der Lauf ganz normal", _v5a is None)
+    check("die Maus wird dabei nicht bewegt", _jumped == [])
+    _click(_st5, 555, 555, (1, 2, 3))
+    check("ein Klick in der Wartezeit geht ans Spiel, nicht in den Punkt",
+          _st5.reclick_set == [] and _st5.reclick_answer is None)
+    check("das Studio sieht: wartet auf Farbe, Klicks frei",
+          _nk._status_data(_st5)["point"].get("watch") is True
+          and not _nk._status_data(_st5)["point"].get("wait"))
+    _v5b = _quiet(_nk.reclick_color_gate, _st5, _blk5, False, 600.0, 600.0)
+    check("ist die Zeitgrenze um, hält der Lauf an und fragt", _v5b == _HOLD
+          and _st5.reclick_check is not None)
+    check("erst dann springt der Zeiger auf die gespeicherte Stelle",
+          _jumped == [(100, 100)])
+    check("und das Studio zeigt: wartet auf deinen Klick",
+          _nk._status_data(_st5)["point"].get("wait") is True)
+
+    # Ohne eigene Zeitgrenze fragt die Runde nach UNLIMITED_ASK.
+    _st6, _run6 = _wait_round([_STEP(wait_only=True, wait_condition=_WAIT(point_id=1))],
+                              [_point(1, 100, 100, (200, 0, 0))])
+    _blk6 = _run6.loop_phases[0].steps[0]
+    _limit = _nk.UNLIMITED_ASK
+    check("ohne Zeitgrenze: davor kein Halt",
+          _quiet(_nk.reclick_color_gate, _st6, _blk6, False, _limit - 1, 0.0) is None)
+    check("ohne Zeitgrenze: danach fragt die Runde",
+          _quiet(_nk.reclick_color_gate, _st6, _blk6, False, _limit, 0.0) == _HOLD)
 finally:
     _steps_w.take_screenshot, _steps_w.pixel_crop, _steps_w.PILLOW_AVAILABLE = (
         _real_shot, _real_crop, _real_pil)

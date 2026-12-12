@@ -648,7 +648,7 @@ def _color_loop(state: AutoClickerState, step: SequenceStep, wc, step_num: int,
         current_color, dist, condition_met = _measure_wait(state, wc)
         elapsed = time.time() - start_time
         timed_out = timeout > 0 and elapsed >= timeout
-        verdict = _round_verdict(state, step, condition_met, timed_out)
+        verdict = _round_verdict(state, step, condition_met, elapsed, timeout)
         if verdict in (GATE_RUN, GATE_SKIP, GATE_STOP):
             return verdict
         tolerance = state.config.pixel_wait_tolerance
@@ -699,7 +699,7 @@ def _measure_wait(state: AutoClickerState, wc) -> tuple:
 
 
 def _round_verdict(state: AutoClickerState, step: SequenceStep, met: bool,
-                   timed_out: bool):
+                   elapsed: float, timeout: float):
     """Was die Klick-Runde zum Warte-Punkt sagt — None ausserhalb der Runde.
 
     GATE_RUN/SKIP/STOP entscheiden den Schritt (der Nutzer hat die Stelle
@@ -709,7 +709,7 @@ def _round_verdict(state: AutoClickerState, step: SequenceStep, met: bool,
     gate = state.color_gate
     if gate is None:
         return None
-    return gate(state, step, met, timed_out)
+    return gate(state, step, met, elapsed, timeout)
 
 
 def _color_wait_status(state: AutoClickerState, step: SequenceStep, wc,

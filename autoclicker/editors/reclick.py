@@ -122,6 +122,7 @@ def _status_data(state: AutoClickerState) -> dict:
         # schon eingetragen, in der Sequenz erst beim Übernehmen.
         seq = state.reclick_run or state.reclick_sequence
         check = state.reclick_check
+        watch = state.reclick_watch
         current = state.reclick_current
         pool = list(seq.points if seq is not None else state.points)
         data = {"active": active, "paused": state.reclick_paused and active,
@@ -142,10 +143,12 @@ def _status_data(state: AutoClickerState) -> dict:
     data["changed"] = len(placed)
     data["auto"] = sum(1 for _pid, kind in history if kind == "auto")
     # Der Punkt, der nicht mehr passt: hier muss jemand hinsehen.
+    if watch is not None and data["point"].get("id") == watch:
+        # Ein Warte-Punkt in seiner Wartezeit: Klicks gehen ans Spiel.
+        data["point"]["watch"] = True
     if check is not None and data["point"].get("id") == check[0]:
         if len(check) > 2:
-            # Ein Warte-Punkt: dass die Farbe fehlt, ist dort normal — der
-            # Lauf wartet, und ein Klick setzt die Stelle neu.
+            # Ein Warte-Punkt nach seiner Zeitgrenze: ein Klick setzt ihn neu.
             data["point"]["wait"] = True
         else:
             data["point"]["changed"] = True
@@ -563,6 +566,7 @@ def _take_round(state: AutoClickerState):
         state.click_gate = None
         state.color_gate = None
         state.reclick_points = []
+        state.reclick_watch = None
         state.reclick_index = 0
         state.reclick_set = []
         state.reclick_history = []
@@ -660,6 +664,9 @@ def _print_round_result(reason: str, placed: list, remaining: int,
         print(hint("  Wartezeiten und Bedingungen sind unverändert."))
     if remaining > 0 and apply_result:
         print(hint(f"  {remaining} Punkt(e) standen noch aus — sie blieben, wo sie waren."))
+    # Gemeldet am 12.12.2026: nach dem Beenden war nicht zu sehen, ob ein
+    # neuer Start mittendrin weitermacht. Er tut es nie.
+    print(hint("  Der Lauf der Runde ist gestoppt — eine neue Runde fängt von vorn an."))
 
 
 
@@ -797,6 +804,7 @@ def reclick_gate(state: AutoClickerState, step) -> str:
         if point_id in state.reclick_done and not manual:
             return "click"
         state.reclick_current = point_id
+        state.reclick_watch = None
     _write_status(state)
     seen = None
     if point.color and not manual:
@@ -811,37 +819,43 @@ def reclick_gate(state: AutoClickerState, step) -> str:
     return _ask_user(state, point, seen, manual)
 
 
-def reclick_color_gate(state: AutoClickerState, step, met: bool, timed_out: bool):
+# Wie lange ein Block ohne eigene Zeitgrenze wartet, bevor die Runde fragt.
+UNLIMITED_ASK = 120.0
+
+
+def reclick_color_gate(state: AutoClickerState, step, met: bool, elapsed: float,
+                       timeout: float):
     """Während ein Block auf eine Farbe wartet: ist sein Warte-Punkt noch richtig?
 
     Gerufen aus jedem Durchgang der Warte-Schleife (`_round_verdict` in
     `runtime/steps.py`). **Geändert werden nur Koordinaten und Farbe des
     Punkts** — Wartezeit, Typ, Klickart und alles andere am Block bleiben.
 
-    - Kommt die Farbe von selbst, ist der Punkt bestätigt (None: normal weiter).
-    - Klickt der Nutzer vorher eine Stelle, wird sie der Punkt, und das Warten
-      ist erfüllt: GATE_RUN — oder GATE_SKIP, wenn der Block genau diesen Punkt
-      auch klickt; dann war der Klick des Nutzers sein Klick.
-    - Sonst GATE_HOLD: weiter warten, eine abgelaufene Zeitgrenze löst nichts
-      aus, sondern die Runde fragt.
+    - Kommt die Farbe, ist der Punkt bestätigt (None: normal weiter).
+    - **Solange die Zeitgrenze des Blocks läuft, fragt die Runde nicht** und
+      fasst die Maus nicht an: ein Warten kann ein ganzer Kampf sein, und
+      in dem klickt man im Spiel (gemeldet am 12.12.2026: „ich darf nicht
+      klicken … dann sterbe ich“). Klicks gehen in der Zeit ans Spiel.
+    - Ist sie um (ohne Grenze: nach `UNLIMITED_ASK`), hält der Lauf an
+      (GATE_HOLD, kein Timeout, keine ELSE-Aktion), der Zeiger springt auf
+      die Stelle, und der nächste Klick wird der Punkt: GATE_RUN — oder
+      GATE_SKIP, wenn der Block genau diesen Punkt auch klickt.
+    - Nach CTRL+ALT+U (`reclick_manual`) fragt sie sofort.
     """
     from ..runtime.debug import GATE_HOLD, GATE_RUN, GATE_SKIP, GATE_STOP
-    wc = step.wait_condition
     if not _waits_on_point(step):
         return None
-    point_id = wc.point_id
+    point_id = step.wait_condition.point_id
     with state.lock:
         if not state.reclick_active:
             return GATE_STOP
         run = state.reclick_run
         point = next((p for p in (run.points if run else []) if p.id == point_id), None)
         manual = point_id in state.reclick_manual
-        pending = state.reclick_check is not None and state.reclick_check[0] == point_id
-        if point is None or (point_id in state.reclick_done and not manual and not pending):
+        asking = state.reclick_check is not None and state.reclick_check[0] == point_id
+        if point is None or (point_id in state.reclick_done and not manual and not asking):
             return None
-        answered = pending and state.reclick_answer is not None
-    if not pending:
-        _wait_begin(state, point, manual)
+        answered = asking and state.reclick_answer is not None
     if answered:
         verdict = _take_answer(state, point)
         if verdict == "stop":
@@ -851,51 +865,56 @@ def reclick_color_gate(state: AutoClickerState, step, met: bool, timed_out: bool
         if step.point_id == point_id and block_type(step) == BLOCK_WAIT_CLICK:
             return GATE_SKIP
         return GATE_RUN
+    if asking:
+        return GATE_HOLD
     if met and not manual:
         with state.lock:
-            state.reclick_check = None
-            state.reclick_answer = None
+            state.reclick_watch = None
         _mark(state, point_id, "auto")
         print(f"  {col('[STIMMT]', 'green')} #{point.id} {point.name or f'Punkt {point.id}'} "
               "— Farbe ist gekommen.")
         return None
-    if timed_out:
-        _wait_overdue(state, point)
-    return GATE_HOLD
+    limit = timeout if timeout > 0 else UNLIMITED_ASK
+    if manual or elapsed >= limit:
+        _wait_ask(state, point, manual)
+        return GATE_HOLD
+    _wait_watch(state, point, limit)
+    return None
 
 
-def _wait_begin(state: AutoClickerState, point, manual: bool) -> None:
-    """Ein Block fängt an, auf den Punkt zu warten: ab jetzt zählt ein Klick."""
+def _wait_watch(state: AutoClickerState, point, limit: float) -> None:
+    """Der Lauf wartet am Punkt, die Runde schaut nur zu — einmal melden."""
     with state.lock:
+        if state.reclick_watch == point.id:
+            return
+        state.reclick_watch = point.id
         state.reclick_current = point.id
-        state.reclick_check = (point.id, None, "wait")
-        state.reclick_answer = None
-        state.reclick_wait_prompted = False
-    state.reclick_answered.clear()
     name = point.name or f"Punkt {point.id}"
-    if manual:
-        print(f"  {warn('[VON HAND]')} #{point.id} {name} — wartet auf Farbe; "
-              "klick die richtige Stelle.")
-    else:
-        print(f"  {col('[WARTET]', 'cyan')} #{point.id} {name} — wartet auf "
-              f"{describe_color(point.color) if point.color else 'Farbe'}.")
-        print(hint("     Ist es im Spiel so weit und der Lauf wartet weiter: "
-                   "die richtige Stelle klicken (CTRL+ALT+K = Stelle stimmt)."))
-    _jump(point.x, point.y)
+    print(f"  {col('[WARTET]', 'cyan')} #{point.id} {name} — wartet auf "
+          f"{describe_color(point.color) if point.color else 'Farbe'} "
+          f"(höchstens {limit:.0f} s).")
+    print(hint("     Klicks gehen solange ans Spiel. Kommt die Farbe nicht, "
+               "fragt die Runde danach."))
     _write_status(state)
 
 
-def _wait_overdue(state: AutoClickerState, point) -> None:
-    """Die Zeitgrenze ist um — einmal sagen, dass die Runde jetzt auf dich wartet."""
+def _wait_ask(state: AutoClickerState, point, manual: bool) -> None:
+    """Die Farbe kam nicht: ab jetzt wird der nächste Klick der Punkt."""
     with state.lock:
-        if state.reclick_wait_prompted:
-            return
-        state.reclick_wait_prompted = True
+        state.reclick_watch = None
+        state.reclick_current = point.id
+        state.reclick_check = (point.id, None, "wait")
+        state.reclick_answer = None
+    state.reclick_answered.clear()
     name = point.name or f"Punkt {point.id}"
-    print(f"  {warn('[GEÄNDERT?]')} #{point.id} {name} — die Farbe kam in der "
-          "Wartezeit nicht.")
-    print(hint("     Klick die richtige Stelle — oder CTRL+ALT+K, wenn sie stimmt und "
-               "der Lauf weiter warten soll."))
+    if manual:
+        print(f"  {warn('[VON HAND]')} #{point.id} {name} — klick die richtige Stelle.")
+    else:
+        print(f"  {warn('[GEÄNDERT?]')} #{point.id} {name} — die Farbe kam in der "
+              "Wartezeit nicht.")
+    print(hint("     Klick die richtige Stelle — oder CTRL+ALT+K, wenn sie stimmt "
+               "und der Lauf weiter warten soll."))
+    _jump(point.x, point.y)
     _write_status(state)
 
 

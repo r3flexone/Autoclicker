@@ -1108,9 +1108,11 @@ class AutoClickerState:
     # `gate(state, step)` → "click" (klicken), "done" (schon geklickt), "stop".
     # Gesetzt nur von der Klick-Runde; sonst None und ohne jede Wirkung.
     click_gate: Optional[Callable] = None
-    # Dasselbe für das Farb-Warten: `gate(state, step, erfüllt, abgelaufen)` →
-    # None (normal), GATE_HOLD (weiter warten) oder ein Gate, das den Schritt
-    # entscheidet. Prüft die Warte-Punkte, die die Runde sonst nie erreicht.
+    # Dasselbe für das Farb-Warten: `gate(state, step, erfüllt, Sekunden,
+    # Zeitgrenze)` → None (normal), GATE_HOLD (weiter warten) oder ein Gate,
+    # das den Schritt entscheidet. Prüft die Warte-Punkte, die die Runde sonst
+    # nie erreicht.
     color_gate: Optional[Callable] = None
-    # Ob die Runde am aktuellen Warte-Punkt schon gesagt hat, dass die Zeit um ist.
-    reclick_wait_prompted: bool = False
+    # Der Warte-Punkt, an dem der Lauf gerade wartet, OHNE dass die Runde fragt:
+    # Klicks gehen in dieser Zeit ans Spiel (s. `reclick_color_gate`).
+    reclick_watch: Optional[int] = None
