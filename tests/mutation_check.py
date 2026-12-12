@@ -183,12 +183,16 @@ CASES = {
         "test_market_analysis.RitualPowerTest.test_zu_wenig_angebote_sind_kein_sofortpreis"),
     "ritual-best-first": (
         "market_analysis.ritual", "evaluate",
-        "-(row[\"order_rp_per_gold\"] or", "(row[\"order_rp_per_gold\"] or",
+        "-(row[\"now_rp_per_gold\"] or", "(row[\"now_rp_per_gold\"] or",
         "test_market_analysis.RitualPowerTest.test_mehr_rp_pro_gold_steht_oben"),
     "ritual-thin-average": (
         "market_analysis.ritual", "_item_row",
         "if average and day_power >= min_day_power else None", "if average else None",
         "test_market_analysis.RitualPowerTest.test_kaufgebot_braucht_handel_am_tag"),
+    "ritual-outbid": (
+        "market_analysis.ritual", "_item_row",
+        "max(average, best_bid + 1)", "average",
+        "test_market_analysis.RitualPowerTest.test_kaufgebot_stellt_sich_vorne_an"),
     "auto-learn-active-variant": (
         "autoclicker.runtime.item_scan", "_learn_against_known",
         "    if known_active:", "    if False:",
@@ -297,10 +301,11 @@ CASES = {
         "market_analysis.recipes", "normalize_recipe",
         '        multiplier *= _upgrade_factor(skill_name, cost.get("Item"))\n', "",
         "test_market_analysis.RecipeTest.test_plank_bargain_streicht_das_gold_der_carpentry"),
-    "delicate-not-astronomical": (
+    "delicate-only-three-flax": (
         "market_analysis.recipes", "apply_flax_saving",
-        ' or "astronomical" in str(r["name"])', "",
-        "test_market_analysis.RecipeTest.test_delicate_manufacturing_spart_flachs_ausser_astronomical"),
+        'item_info_map.get(c.get("Item"), {}).get("name") in DELICATE_MANUFACTURING_FLAX',
+        '"flax" in str(item_info_map.get(c.get("Item"), {}).get("name", ""))',
+        "test_market_analysis.RecipeTest.test_delicate_manufacturing_spart_nur_drei_flachsarten"),
     # Die Gegenstuecke in analysis.py (build_reason_df, build_chain_df) stehen nicht
     # hier: ihre Tests brauchen pandas, das die CI nicht installiert - uebersprungen
     # zaehlt als nicht erkannt.

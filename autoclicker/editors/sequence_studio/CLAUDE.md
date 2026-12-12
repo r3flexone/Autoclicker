@@ -1714,7 +1714,9 @@ Datum eines alten Laufs stünden sonst die Preise von heute (`ritual` ist dann l
 Umschalter weg). Die Rangliste ist eine Tabelle und kein Balkendiagramm, weil die Werte
 dicht beieinander liegen (meist 0,9 bis 1,7 RP je Gold) und als Balken alle gleich
 aussähen. Gezählt wird RP pro Gold und nicht umgekehrt (Wunsch des Nutzers): mehr ist
-besser, wie beim Gold/h nebenan. Unter 1100 px fällt ihre Mengenspalte weg und steht nur noch im Tooltip der
+besser, wie beim Gold/h nebenan. Standard ist „Sofort", also was gerade wirklich im
+Angebot steht; „Kaufgebot" ist der Zusatz dahinter. Grün ist ein Preis unter dem, was der
+NPC zahlt. Unter 1100 px fällt ihre Mengenspalte weg und steht nur noch im Tooltip der
 Zeile: mit allen fünf Spalten blieb bei 960 px für den Itemnamen **keine** Breite übrig.
 
 Mit dem zehnten Reiter lief der Kopf bei 960 px in eine zweite Zeile; die

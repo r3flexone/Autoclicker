@@ -1701,7 +1701,7 @@ SORT_COLUMN_PER_SHEET = {
     "Nach_Skill_Level": "Level",
     "Ketten": "Gold/h (Eigenherstellung)",
     "Realistisch_Farmbar": "Gold/h (Eigenherstellung)",
-    "Ritual_Power": "RP/Gold Kaufgebot",
+    "Ritual_Power": "RP/Gold sofort",
 }
 
 HIGHLIGHT_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
@@ -2152,8 +2152,9 @@ def print_ritual_power(power: dict, top: int = 5):
     if not power.get("items"):
         return
     print("\n=== RITUAL POWER: RP PRO GOLD ===")
-    for label, key, price in (("Kaufgebot (Ø Tag)", "order_rp_per_gold", "avg_day"),
-                              ("Sofort kaufen", "now_rp_per_gold", "now_price")):
+    for label, key, price in (
+            ("Sofort kaufen", "now_rp_per_gold", "now_price"),
+            ("Zusatz: mit eigenem Kaufgebot warten", "order_rp_per_gold", "order_price")):
         ranked = sorted((row for row in power["items"] if row[key] is not None),
                         key=lambda row: -row[key])
         print(f"  {label}:")
@@ -2166,10 +2167,11 @@ def print_ritual_power(power: dict, top: int = 5):
 
 
 RITUAL_ITEM_COLUMNS = {
-    "Item": "item", "RP pro Stück": "power", "RP/Gold Kaufgebot": "order_rp_per_gold",
-    "Ø Tag": "avg_day", "Bestes Gebot": "bid", "Stück am Tag": "traded_day",
-    "RP am Tag": "power_day", "RP/Gold sofort": "now_rp_per_gold", "Preis sofort": "now_price",
-    "RP sofort": "power_now", "Grundwert": "base_value", "Modifier": "modifier",
+    "Item": "item", "RP pro Stück": "power", "RP/Gold sofort": "now_rp_per_gold",
+    "Preis sofort": "now_price", "RP sofort": "power_now",
+    "RP/Gold Kaufgebot": "order_rp_per_gold", "Kaufgebot": "order_price", "Bestes Gebot": "bid",
+    "Ø Tag": "avg_day", "Stück am Tag": "traded_day", "RP am Tag": "power_day",
+    "NPC zahlt": "npc_price", "Grundwert": "base_value", "Modifier": "modifier",
 }
 RITUAL_PURCHASE_COLUMNS = ["Ritual", "Benötigte RP", "Gold gesamt", "RP/Gold", "Item", "Stück",
                            "Preis bis", "Gold", "RP"]

@@ -6,7 +6,8 @@ try:  # Paketimport (`python -m market_analysis.analysis`)
     from .config import (
         CLAN_GATHERERS_SPEED_BOOST, COST_MULTIPLIER_WITHOUT_STORAGE,
         COST_MULTIPLIER_WITHOUT_TOOLS, DAILY_XP_BOOST,
-        DELICATE_MANUFACTURING_SAVE, EXTRA_YIELD_XP_SHARE, GLOVES_DOUBLE_CHANCE,
+        DELICATE_MANUFACTURING_FLAX, DELICATE_MANUFACTURING_SAVE,
+        EXTRA_YIELD_XP_SHARE, GLOVES_DOUBLE_CHANCE,
         GOLD_ITEM_ID, PLANK_BARGAIN_SAVE,
         ORE_STORAGE_COST_MULTIPLIER, SKILLS, SMELTING_ONLY_COST_MULTIPLIER,
         SMITHING_SMELTING_COST_MULTIPLIER, XP_BOOST_TOTAL, skill_cfg,
@@ -15,7 +16,8 @@ except ImportError:  # Direkter Skriptstart (`python market_analysis/analysis.py
     from config import (  # type: ignore
         CLAN_GATHERERS_SPEED_BOOST, COST_MULTIPLIER_WITHOUT_STORAGE,
         COST_MULTIPLIER_WITHOUT_TOOLS, DAILY_XP_BOOST,
-        DELICATE_MANUFACTURING_SAVE, EXTRA_YIELD_XP_SHARE, GLOVES_DOUBLE_CHANCE,
+        DELICATE_MANUFACTURING_FLAX, DELICATE_MANUFACTURING_SAVE,
+        EXTRA_YIELD_XP_SHARE, GLOVES_DOUBLE_CHANCE,
         GOLD_ITEM_ID, PLANK_BARGAIN_SAVE,
         ORE_STORAGE_COST_MULTIPLIER, SKILLS, SMELTING_ONLY_COST_MULTIPLIER,
         SMITHING_SMELTING_COST_MULTIPLIER, XP_BOOST_TOTAL, skill_cfg,
@@ -50,19 +52,20 @@ def _upgrade_factor(skill_name: str, item_id) -> float:
 
 def apply_flax_saving(recipes: list, item_info_map: dict,
                       save: float = DELICATE_MANUFACTURING_SAVE) -> list:
-    """Delicate manufacturing: 20 % weniger Flachs fuer Stoffe, ausser Astronomical.
+    """Delicate manufacturing: 20 % weniger magical, enchanted und cursed flax.
 
-    Nach Namen, weil `normalize_recipe` die Namen der Zutaten nicht kennt:
-    Crafting-Rezepte, die nicht "astronomical" heissen, sparen an jeder Zeile,
-    deren Zutat "flax" im Namen traegt. Veraendert die Rezepte und gibt sie zurueck.
+    Nach dem Namen der ZUTAT (DELICATE_MANUFACTURING_FLAX), weil `normalize_recipe`
+    die Namen der Zutaten nicht kennt: in Crafting-Rezepten spart jede Zeile mit
+    einer dieser Flachsarten. Andere Flachsarten (Astronomical, Mystical Plume,
+    Otherworldly …) zahlen voll. Veraendert die Rezepte und gibt sie zurueck.
     """
     if save <= 0:
         return recipes
     for r in recipes:
-        if r["skill"] != "Crafting" or "astronomical" in str(r["name"]):
+        if r["skill"] != "Crafting":
             continue
         for c in r["costs"]:
-            if "flax" in str(item_info_map.get(c.get("Item"), {}).get("name", "")):
+            if item_info_map.get(c.get("Item"), {}).get("name") in DELICATE_MANUFACTURING_FLAX:
                 c["Amount"] = c["Amount"] * (1.0 - save)
     return recipes
 

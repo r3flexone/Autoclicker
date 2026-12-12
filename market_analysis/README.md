@@ -64,7 +64,7 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 | **Verlauf** | Die besten `SUMMARY_TOP_N` (15) der Stundenrangliste je Lauf, für die letzten `SUMMARY_HISTORY_RUNS` (30) Läufe. Der neueste steht oben. |
 | **Empfehlung** | Vergleich aller Kandidaten mit Verkaufsweg, Zukauf und Verlässlichkeit. Die Sortierung berücksichtigt auch die eingestellte Verkaufsstrategie. |
 | **Begruendung** | Erlös beim Verkauf einer Stunde Produktion durch die echten Kaufgebote, dazu Preisvergleiche und 24-h-Rechnung |
-| **Ritual_Power** | Welches Item gibt am meisten Ritual Power für das wenigste Gold – per Kaufgebot und sofort gekauft |
+| **Ritual_Power** | Welches Item gibt am meisten Ritual Power für das wenigste Gold – sofort gekauft, dazu per Kaufgebot |
 | **Ritual_Einkauf** | Je Ritual der billigste Sofortkauf: welche Items, wie viele, bis zu welchem Preis |
 | **Ketten** | Zeit, Produktion, Nebenprodukte und nötiger Zukauf je Herstellungskette |
 | **Realistisch_Farmbar** | Nur Ketten mit `FullySelfSufficient` – keine Zutat muss gekauft werden |
@@ -277,12 +277,20 @@ noch ohne die 0,75) und am Tooltip im Spiel (Enchanted Robe, Grundwert 95 → **
 09.12.2026). Nicht handelbare Items geben laut Wiki das Fünffache; ohne Marktpreis
 stehen sie nicht in der Liste.
 
-**Zwei Wege, zwei Preise.** *Kaufgebot* rechnet mit dem Schnitt des Tages, nicht mit dem
-besten Gebot: zum Schnitt wurde wirklich gehandelt. Er zählt erst, wenn am Tag Items für
-`RITUAL_MIN_DAY_POWER` (100.000) RP umgesetzt wurden – `bronze_platebody` stand am
-09.12.2026 bei 5,6 RP pro Gold, getragen von 66 Stück. *Sofort* kauft die Angebote von
+**Der Standard ist, was gerade wirklich zu kaufen ist.** *Sofort* kauft die Angebote von
 unten durchs Buch, bis das kleinste Ritual (20.000 RP) bezahlt ist; das beste Angebot
-allein täuscht, davon liegen oft nur ein paar Stück da.
+allein täuscht, davon liegen oft nur ein paar Stück da. Danach ist die Liste sortiert.
+
+**Das Kaufgebot ist der Zusatz**: billiger, aber man wartet auf Verkäufer. Gerechnet wird
+mit dem Gebot, das vorne steht – 1 g über dem besten, mindestens der Tagesschnitt. Der
+Schnitt allein war zu schön: `green_leather_trousers` standen am 09.12.2026 bei 111 g,
+und vor einem Gebot zu 111 g warteten schon 32.000 Stück bei 1.000 verkauften am Tag.
+Gezeigt wird ein Kaufgebot erst, wenn am Tag Items für `RITUAL_MIN_DAY_POWER` (100.000)
+RP umgesetzt wurden – `bronze_platebody` stand bei 5,6 RP pro Gold, getragen von 66 Stück.
+
+**NPC zahlt** steht dabei, weil ein Preis darunter auffällt: wer zu 113 g kauft, was der
+NPC für 250 g nimmt, verdient auch ohne Ritual daran. Verkauft wird trotzdem zu dem Preis
+(die `green_leather_trousers` lagen auch im 30-Tage-Schnitt bei 131 g).
 
 **Ritual_Einkauf** geht über alle Items hinweg: immer das billigste Angebot zuerst, bis
 die RP eines Rituals zusammen sind. Reichen die Angebote nicht, steht dort kein Preis.
@@ -347,7 +355,7 @@ wäre kürzer und liesse sich für den eigenen Account nicht mehr richtig einste
 |---|---|---|---|
 | Farming trickery (Konto-Upgrade) | `FARMING_TRICKERY_ACTIVE` | 50 % | Saatgut beim Farming – stand bis 02.12.2026 als „Potion of Trickery 25 %“ falsch da |
 | Plank bargain | `PLANK_BARGAIN_SAVE` | 100 % | Gold in allen Carpentry-Rezepten |
-| Delicate manufacturing | `DELICATE_MANUFACTURING_SAVE` | 20 % | Flachs in Stoff-Rezepten (Crafting), ausser Astronomical |
+| Delicate manufacturing | `DELICATE_MANUFACTURING_SAVE` | 20 % | magical, enchanted und cursed flax in Crafting-Rezepten (`DELICATE_MANUFACTURING_FLAX`, Spieltext 12.12.2026); Astronomical, Mystical Plume und Otherworldly zahlen voll |
 | Potion of Trickery | `TRICKERY_GOLD_IN_GOLD_H` (aus) | 25 % Chance | Verkaufspreis (Grundwert) obendrauf beim Sammeln – immer als `Trank-Bonus/h` sichtbar |
 | Seed Storage | `SEED_STORAGE_ACTIVE` | 10 % | Saatgut beim Farming |
 | Material Storage (intern Ore Storage) | `ORE_STORAGE_ACTIVE` | 10 % | Erz-Zeilen der `*_bar`-Rezepte **und** die Stämme beim Planken-Schneiden (Carpentry-Block `planks`); Gold, Barren und Planken nie |

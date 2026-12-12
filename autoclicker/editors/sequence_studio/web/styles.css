@@ -1888,6 +1888,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-ritual-row > :first-child{text-align:left}
 .mkt-ritual-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .mkt-ritual-row b{color:var(--text)}
+.below-npc{color:var(--ok)}
 /* Im Viertelbildschirm bleiben der Tabelle 340 px: die Menge weicht dem Namen
    und steht nur noch im Tooltip der Zeile. */
 @media (max-width:1099px){

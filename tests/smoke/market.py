@@ -23,20 +23,21 @@ def _row(date, place, item, gear, standard=None, potion=None, sold_to="Spieler")
 
 
 def _ritual():
-    """Zwei Items, zwei Rituale - Zahlen vom 09.12.2026."""
-    def item(name, power, order, now, avg, price):
+    """Vier Items, zwei Rituale - Zahlen vom 09.12.2026."""
+    def item(name, power, order, bid, now, price, npc):
         return {"item": name, "power": power, "order_rp_per_gold": order, "now_rp_per_gold": now,
-                "avg_day": avg, "now_price": price, "bid": avg, "power_day": 2178675,
-                "power_now": 69688}
+                "avg_day": bid, "now_price": price, "bid": bid, "power_day": 2178675,
+                "order_price": bid + 1 if bid else None, "npc_price": npc, "power_now": 69688}
 
     def purchase(name, required, gold, *buy):
         return {"ritual": name, "required": required, "gold": gold,
                 "rp_per_gold": required / gold if gold else None,
                 "buy": [dict(zip(("item", "pieces", "up_to", "gold", "power"), z)) for z in buy]}
     return {"lot": 20000,
-            "items": [item("leather_trousers", 75, 1.596, 0.886, 47, 84.6),
-                      item("enchanted_trousers", 124, 1.305, 1.204, 95, 103),
-                      item("cursed_robe", 234, None, 1.005, None, 232.9)],
+            "items": [item("leather_trousers", 75, 1.563, 47, 0.886, 84.6, 40),
+                      item("green_leather_trousers", 274, 2.425, 112, 0.858, 319.3, 250),
+                      item("enchanted_trousers", 124, 1.292, 95, 1.204, 103, 80),
+                      item("cursed_robe", 234, None, None, 1.005, 232.9, None)],
             "rituals": [purchase("marked_skull", 20000, 16579,
                                  ("enchanted_trousers", 156, 103, 16068, 19344),
                                  ("wizards_hat", 7, 73, 511, 672)),
@@ -271,15 +272,22 @@ def run():
         f.click_text("#mkt-middle .mkt-topic button", "Ritual Power")
         names = ("els => els.map(e => e.textContent)")
         listed = f.page.eval_on_selector_all(".mkt-ritual-name", names)
-        expect(listed == ["leather_trousers", "enchanted_trousers"],
-               f"Kaufgebot: die meisten RP pro Gold zuerst, ohne Preis keine Zeile: {listed!r}")
-        expect("1,60" in f.text(".mkt-ritual-row:nth-of-type(2)"),
+        expect(listed == ["enchanted_trousers", "cursed_robe", "leather_trousers",
+                          "green_leather_trousers"],
+               f"der Standard ist, was man sofort kaufen kann, das Beste oben: {listed!r}")
+        expect("1,20" in f.text(".mkt-ritual-row:nth-of-type(2)"),
                f"RP pro Gold fehlt: {f.text('.mkt-ritual-row:nth-of-type(2)')!r}")
+        expect(f.count("#mkt-middle .below-npc") == 0, "sofort ist hier nichts billiger als beim NPC")
         f.image("markt_ritual")
-        f.click_text("#mkt-middle .segment button", "Sofort")
+        f.click_text("#mkt-middle .segment button", "Kaufgebot")
         listed = f.page.eval_on_selector_all(".mkt-ritual-name", names)
-        expect(listed == ["enchanted_trousers", "cursed_robe", "leather_trousers"],
-               f"Sofort sortiert nach seinem eigenen Preis: {listed!r}")
+        expect(listed == ["green_leather_trousers", "leather_trousers", "enchanted_trousers"],
+               f"Kaufgebot sortiert nach seinem eigenen Preis, ohne Preis keine Zeile: {listed!r}")
+        expect("113 g" in f.text(".mkt-ritual-row:nth-of-type(2)"),
+               f"gezeigt wird das Gebot, das vorne steht: {f.text('.mkt-ritual-row:nth-of-type(2)')!r}")
+        expect(f.count(".mkt-ritual .below-npc") == 1 and "NPC" in f.text("#mkt-middle .hint .below-npc"),
+               "113 g liegen unter den 250 g des NPC - markiert und erklärt")
+        f.image("markt_ritual_gebot")
         right = f.text("#mkt-right")
         expect("EINKAUF FÜR EIN RITUAL" in right and "156 Stück" in right,
                f"rechts fehlt die Einkaufsliste: {right[:200]!r}")

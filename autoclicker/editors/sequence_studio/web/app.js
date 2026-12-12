@@ -7419,7 +7419,7 @@ function mktChart(top) {
  * zweites Thema im selben Reiter, mit derselben Aufteilung: Mitte die Rangliste,
  * rechts der Einkauf fuer ein Ritual statt des Verlaufs. Reiner Ansichtszustand. */
 let marketTopic = "farm";
-let marketRitualBasis = "order";
+let marketRitualBasis = "now";
 let marketRitual = "";
 
 function mktHasRitual() {
@@ -7442,15 +7442,25 @@ function mktTopicSwitch() {
 /* [Schlüssel, Beschriftung, RP-je-Gold-Feld, Preis-Feld, Spaltenkopf Preis,
  *  RP-Mengen-Feld, Spaltenkopf Menge, Hinweis] */
 const MKT_RITUAL_BASES = [
-  ["order", "Kaufgebot", "order_rp_per_gold", "avg_day", "Ø Tag", "power_day", "RP am Tag",
-   "Zum Tagesschnitt: so viel kostet es mit eigenem Kaufgebot und etwas Geduld."],
   ["now", "Sofort", "now_rp_per_gold", "now_price", "Preis", "power_now", "RP im Angebot",
-   "Sofort aus den Angeboten gekauft, gerechnet für das kleinste Ritual."],
+   "Was gerade wirklich im Angebot steht, gerechnet für das kleinste Ritual."],
+  ["order", "Kaufgebot", "order_rp_per_gold", "order_price", "Gebot", "power_day", "RP am Tag",
+   "Billiger, aber du wartest auf Verkäufer: 1 g über dem besten Gebot, mindestens der Tagesschnitt."],
 ];
+
+/** Billiger, als der NPC das Item ankauft: dann lohnt es sich auch ohne Ritual. */
+function mktBelowNpc(z, price) {
+  return z.npc_price && z[price] < z.npc_price;
+}
 
 function mktRitualTable(rows, basis) {
   const [, , perGold, price, priceLabel, amount, amountLabel] = basis;
-  const cell = (text, title) => el("span", {class: "mono", title: title || null}, text);
+  const cell = (text, title, kind) =>
+    el("span", {class: "mono" + (kind ? " " + kind : ""), title: title || null}, text);
+  const about = (z) => [
+    marketRitualBasis === "order" ? "Bestes Gebot gerade: " + repNumber(z.bid || 0) + " g, Ø Tag: "
+      + repNumber(z.avg_day || 0) + " g" : "",
+    z.npc_price ? "Der NPC zahlt " + repNumber(z.npc_price) + " g" : ""].filter(Boolean).join(" · ");
   const table = el("div", {class: "mkt-ritual"},
     el("div", {class: "mkt-ritual-row head"}, ...["Item", "RP", priceLabel, amountLabel, "RP pro Gold"]
       .map((text) => el("span", {}, text))));
@@ -7459,8 +7469,7 @@ function mktRitualTable(rows, basis) {
       title: z.item + " · " + amountLabel + ": " + repNumber(z[amount])},
       el("span", {class: "mkt-ritual-name"}, z.item),
       cell(repNumber(z.power), "RP je geopfertem Stück"),
-      cell(repNumber(z[price]) + " g", marketRitualBasis === "order" && z.bid
-        ? "Bestes Gebot gerade: " + repNumber(z.bid) + " g" : ""),
+      cell(repNumber(z[price]) + " g", about(z), mktBelowNpc(z, price) ? "below-npc" : ""),
       cell(mktShort(z[amount])),
       el("b", {class: "mono"}, mktRpPerGold(z[perGold]))));
   return table;
@@ -7477,8 +7486,8 @@ function marketRenderRitual(target) {
     .sort((a, b) => b[key] - a[key]);
   const order = ranked("order_rp_per_gold")[0], now = ranked("now_rp_per_gold")[0];
   target.appendChild(el("div", {class: "mkt-tiles"},
-    order ? mktTile("Bestes per Kaufgebot", mktRpPerGold(order.order_rp_per_gold) + " RP/g", order.item) : null,
-    now ? mktTile("Bestes sofort gekauft", mktRpPerGold(now.now_rp_per_gold) + " RP/g", now.item) : null));
+    now ? mktTile("Bestes sofort gekauft", mktRpPerGold(now.now_rp_per_gold) + " RP/g", now.item) : null,
+    order ? mktTile("Bestes per Kaufgebot", mktRpPerGold(order.order_rp_per_gold) + " RP/g", order.item) : null));
   const rows = ranked(basis[2]).slice(0, 20);
   target.appendChild(el("div", {class: "share-card mkt-card"},
     heading("RITUAL POWER — RP PRO GOLD",
@@ -7489,7 +7498,8 @@ function marketRenderRitual(target) {
     el("div", {class: "mkt-basis"}, segment(
       MKT_RITUAL_BASES.map(([key, label]) => ({value: key, text: label})), marketRitualBasis,
       (key) => { marketRitualBasis = key; marketRenderMiddle(); })),
-    el("p", {class: "hint mkt-which"}, basis[7]),
+    el("p", {class: "hint mkt-which"}, basis[7], rows.some((z) => mktBelowNpc(z, basis[3]))
+      ? el("span", {class: "below-npc"}, " Grün: billiger, als der NPC dafür zahlt.") : null),
     rows.length ? mktRitualTable(rows, basis)
                 : el("p", {class: "hint"}, "Dafür gab es in diesem Lauf keinen Preis.")));
 }

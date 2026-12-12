@@ -177,19 +177,37 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(cfg.PLANK_BARGAIN_SAVE, 1.0)
         self.assertEqual(normalize_recipe("Crafting", raw)["costs"][0]["Amount"], 100)
 
-    def test_delicate_manufacturing_spart_flachs_ausser_astronomical(self):
+    def test_delicate_manufacturing_spart_nur_drei_flachsarten(self):
+        """Spieltext: "Use 20% less magical, enchanted and cursed flax when crafting".
+        Mystical Plume und Otherworldly (Update Dezember 2026) bekamen den Rabatt, als
+        die Regel noch "alles ausser Astronomical" hiess."""
         from market_analysis.recipes import apply_flax_saving
-        info = {1: {"name": "cursed_flax"}, 2: {"name": "astronomical_flax"}, 3: {"name": "thread"}}
+        info = {1: {"name": "cursed_flax"}, 2: {"name": "astronomical_flax"}, 3: {"name": "thread"},
+                4: {"name": "mystical_plume_flax"}, 5: {"name": "otherworldly_flax"}}
         def fabric(name, item):
             return normalize_recipe("Crafting", {"Name": name, "BaseTime": 4000, "ItemReward": 9,
                                                  "ItemAmount": 1, "ExpReward": 0,
                                                  "Costs": [{"Item": item, "Amount": 15},
                                                            {"Item": 3, "Amount": 2}]})
         cursed, astro = fabric("cursed_robe", 1), fabric("astronomical_robe", 2)
-        apply_flax_saving([cursed, astro], info, save=0.20)
+        plume, other = fabric("mystical_plume_robe", 4), fabric("otherworldly_trousers", 5)
+        apply_flax_saving([cursed, astro, plume, other], info, save=0.20)
         self.assertAlmostEqual(cursed["costs"][0]["Amount"], 12)
         self.assertEqual(cursed["costs"][1]["Amount"], 2)         # kein Flachs
         self.assertEqual(astro["costs"][0]["Amount"], 15)         # Astronomical: nein
+        self.assertEqual(plume["costs"][0]["Amount"], 15)         # Mystical Plume: nein
+        self.assertEqual(other["costs"][0]["Amount"], 15)         # Otherworldly: nein
+        # Der Rabatt haengt an der Flachsart, nicht am Rezept: ein Rezept, das nicht
+        # "robe" heisst, spart trotzdem, und ein Nicht-Crafting-Rezept nie.
+        bow = fabric("magical_bowstring", 1)
+        info[1] = {"name": "magical_flax"}
+        potion = normalize_recipe("Brewing", {"Name": "potion_x", "BaseTime": 4000, "ItemReward": 9,
+                                              "ItemAmount": 1, "ExpReward": 0,
+                                              "Costs": [{"Item": 1, "Amount": 15}]})
+        before = potion["costs"][0]["Amount"]                     # schon mit Braulöffel
+        apply_flax_saving([bow, potion], info, save=0.20)
+        self.assertAlmostEqual(bow["costs"][0]["Amount"], 12)
+        self.assertEqual(potion["costs"][0]["Amount"], before)    # Brewing: nein
 
     def test_brewing_spoon_spart_zutaten(self):
         """Guardian's brewing spoon: "Use 10% less ingredients when making potions"."""
@@ -1196,7 +1214,7 @@ RITUAL_GAME = {
         "RitualPowerExponentK": 0.36800000071525574, "GlobalRitualPowerMultiplier": 0.75}}},
     "Items": {"Items": [
         _ritual_item(1, "enchanted_robe", 95),
-        _ritual_item(2, "silver_symbol", 200, modifier=30.0),
+        _ritual_item(2, "silver_symbol", 200, modifier=30.0, CanNotBeSoldToGameShop=True),
         _ritual_item(3, "pet", 200_000, CanNotBeTraded=True),
         _ritual_item(4, "unopferbar", 95, sacrifice=False),
         {"ItemId": 5, "Name": "alte_fassung", "BaseValue": 95}]},
@@ -1275,13 +1293,29 @@ class RitualPowerTest(unittest.TestCase):
 
     def test_mehr_rp_pro_gold_steht_oben(self):
         """Robe 139 RP zu 100 g, Symbol 7.045 RP zu 4.000 g: das teurere Item gibt mehr
-        fuers Gold. Ohne Kaufgebot rutscht es nach unten, auch wenn es sofort besser ist."""
+        fuers Gold. Massstab ist der Sofortkauf - was gerade niemand anbietet, steht
+        hinten, auch wenn es per Kaufgebot das Beste waere."""
         robe = _ritual_book([(100, 1_000)], 100)
         order = [row["item"] for row in self._evaluate(robe, _ritual_book([(4_000, 9)], 4_000))["items"]]
         self.assertEqual(order, ["silver_symbol", "enchanted_robe"])
-        quiet = self._evaluate(robe, _ritual_book([(4_000, 9)], 4_000, traded=3))["items"]
-        self.assertEqual([row["item"] for row in quiet], ["enchanted_robe", "silver_symbol"])
-        self.assertGreater(quiet[1]["now_rp_per_gold"], quiet[0]["now_rp_per_gold"])
+        sold_out = self._evaluate(robe, _ritual_book([], 4_000))["items"]
+        self.assertEqual([row["item"] for row in sold_out], ["enchanted_robe", "silver_symbol"])
+        self.assertGreater(sold_out[1]["order_rp_per_gold"], sold_out[0]["order_rp_per_gold"])
+
+    def test_kaufgebot_stellt_sich_vorne_an(self):
+        """green_leather_trousers, 09.12.2026: Schnitt 111 g, aber vor einem Gebot zu
+        111 g standen 32.000 Stueck bei 1.000 am Tag. Erst 1 g ueber dem besten zaehlt."""
+        outbid = self._evaluate(_ritual_book([(289, 8)], 111, bid=112))["items"][0]
+        self.assertEqual(outbid["order_price"], 113)
+        self.assertAlmostEqual(outbid["order_rp_per_gold"], 139 / 113)
+        # Liegt das beste Gebot unter dem Schnitt, zaehlt der: dort wird verkauft.
+        low = self._evaluate(_ritual_book([(289, 8)], 111, bid=50))["items"][0]
+        self.assertEqual(low["order_price"], 111)
+
+    def test_npc_preis_nur_wenn_der_npc_kauft(self):
+        rows = self._evaluate(_ritual_book([(100, 100)]), _ritual_book([(7_045, 2)], 7_000))["items"]
+        self.assertEqual({row["item"]: row["npc_price"] for row in rows},
+                         {"enchanted_robe": 95, "silver_symbol": None})
 
     def test_fehlendes_buch_heisst_unbekannt(self):
         out = self._evaluate(None, _ritual_book([(7_045, 2)], 7_000))
@@ -2419,7 +2453,9 @@ class MeasurementRankingTest(unittest.TestCase):
             rows = list(book["Ritual_Power"].iter_rows(values_only=True))
             first = dict(zip(rows[0], rows[1]))
             self.assertEqual((first["Item"], first["RP pro Stück"]), ("enchanted_robe", 139))
-            self.assertAlmostEqual(first["RP/Gold Kaufgebot"], 139 / 100)
+            self.assertAlmostEqual(first["RP/Gold sofort"], 139 / 100)
+            self.assertEqual((first["Kaufgebot"], first["NPC zahlt"]), (100, 95))
+            self.assertLess(rows[0].index("RP/Gold sofort"), rows[0].index("RP/Gold Kaufgebot"))
             bought = [row[:2] + row[4:6] for row in book["Ritual_Einkauf"].iter_rows(min_row=2, values_only=True)]
             self.assertEqual(bought, [("klein", 1_390, "enchanted_robe", 10),
                                       ("gross", 40_000, "enchanted_robe", 288)])

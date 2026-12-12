@@ -8,10 +8,13 @@ welches Item gerade das billigste ist, entscheidet trotzdem der Markt.
 
 Zwei Wege, zwei Preise:
 
-- **Kaufgebot**: der Tagesschnitt. Nicht das beste Gebot - zu dem muss erst
-  jemand verkaufen; zum Schnitt wurde heute wirklich gehandelt.
-- **Sofort**: die Angebote im Buch, von unten gekauft. Nicht das beste Angebot
-  allein: davon liegen oft nur ein paar Stueck da.
+- **Sofort** (der Standard): was gerade wirklich zu kaufen ist - die Angebote im
+  Buch, von unten gekauft. Nicht das beste Angebot allein: davon liegen oft nur
+  ein paar Stueck da.
+- **Kaufgebot** (der Zusatz): billiger, aber man wartet auf einen Verkaeufer.
+  Gerechnet mit dem Gebot, das vorne steht: 1 g ueber dem besten, mindestens der
+  Tagesschnitt. Der Schnitt allein war zu schoen - die green_leather_trousers
+  standen bei 111 g, und davor warteten schon 32.000 Stueck bei 1.000 am Tag.
 
 Nur Standardbibliothek, kein Netz: die Buecher holt `analysis.py`.
 """
@@ -77,6 +80,7 @@ class SacrificeItem:
     base_value: float
     modifier: float
     power: int
+    npc_price: float | None = None      # None: der NPC nimmt es nicht
 
 
 def sacrificial_items(game: dict) -> dict[int, SacrificeItem]:
@@ -94,7 +98,8 @@ def sacrificial_items(game: dict) -> dict[int, SacrificeItem]:
         power = ritual_power(base, modifier, curve)
         if power > 0:
             out[item_id] = SacrificeItem(item_id, raw.get("Name", f"item_{item_id}"),
-                                         base, modifier, power)
+                                         base, modifier, power,
+                                         None if raw.get("CanNotBeSoldToGameShop") else base)
     return out
 
 
@@ -161,19 +166,22 @@ def _item_row(item: SacrificeItem, depth: dict, lot: int, min_day_power: int) ->
     average = depth.get(COMPREHENSIVE_AVG_FIELDS["Avg1D"]) or 0
     traded = depth.get(COMPREHENSIVE_VOLUME_FIELD) or 0
     bids = buy_levels_from_depth(depth)
+    best_bid = max(bids)[0] if bids else 0
     day_power = int(traded * item.power)
+    # Ein Schnitt aus ein paar Stueck am Tag ist kein Preis, zu dem man sich
+    # eindecken kann: bronze_platebody stand am 09.12.2026 bei 5,6 RP je Gold,
+    # getragen von 66 Stueck.
+    order_price = max(average, best_bid + 1) if average and day_power >= min_day_power else None
     offers = _offers(item, depth)
     now = cheapest_purchase(offers, lot)
     up_to = now["buy"][0]["up_to"] if now else None
     return {
         "item": item.name, "power": item.power, "base_value": item.base_value,
-        "modifier": round(item.modifier, 2),
-        "bid": max(bids)[0] if bids else None,
+        "modifier": round(item.modifier, 2), "npc_price": item.npc_price,
+        "bid": best_bid or None,
         "avg_day": average or None, "traded_day": int(traded), "power_day": day_power,
-        # Ein Schnitt aus ein paar Stueck am Tag ist kein Preis, zu dem man sich
-        # eindecken kann: bronze_platebody stand am 09.12.2026 bei 5,6 RP je Gold,
-        # getragen von 66 Stueck.
-        "order_rp_per_gold": item.power / average if average and day_power >= min_day_power else None,
+        "order_price": order_price,
+        "order_rp_per_gold": item.power / order_price if order_price else None,
         "now_price": now["gold"] / now["buy"][0]["pieces"] if now else None,
         "now_rp_per_gold": now["rp_per_gold"] if now else None,
         # Wie viel RP zum hoechsten dabei bezahlten Preis oder billiger im Buch steht.
@@ -187,7 +195,8 @@ def evaluate(items: dict[int, SacrificeItem], depths: dict, rituals: list,
     """Die Rangliste der Items und je Ritual der billigste Sofortkauf.
 
     Der Sofortpreis eines Items gilt fuer das kleinste Ritual: fuer ein einzelnes
-    Stueck saehe ein Angebot von sieben Hueten aus wie ein Schnaeppchen. Ein Item
+    Stueck saehe ein Angebot von sieben Hueten aus wie ein Schnaeppchen. Sortiert
+    wird nach ihm; was sofort nicht zu haben ist, steht hinten. Ein Item
     ohne Preis auf beiden Wegen faellt heraus. Ein fehlendes Buch heisst
     "unbekannt" und fehlt ebenfalls.
     """
@@ -202,8 +211,8 @@ def evaluate(items: dict[int, SacrificeItem], depths: dict, rituals: list,
         offers += _offers(items[item_id], depth)
         if row["order_rp_per_gold"] is not None or row["now_rp_per_gold"] is not None:
             rows.append(row)
-    rows.sort(key=lambda row: (row["order_rp_per_gold"] is None,
-                               -(row["order_rp_per_gold"] or row["now_rp_per_gold"]), row["item"]))
+    rows.sort(key=lambda row: (row["now_rp_per_gold"] is None,
+                               -(row["now_rp_per_gold"] or row["order_rp_per_gold"]), row["item"]))
     purchases = []
     for name, required in rituals:
         purchase = cheapest_purchase(offers, required)

@@ -110,8 +110,13 @@ FARMING_TRICKERY_SAVE = 0.50
 # by 100%" - Naegel und Leim kosten dann nichts mehr.
 PLANK_BARGAIN_SAVE = 1.00
 
-# Delicate manufacturing: "Use 20% less flax when crafting non-Astronomical fabrics".
+# Delicate manufacturing, Spieltext 12.12.2026: "Use 20% less magical, enchanted and
+# cursed flax when crafting". Die Flachsarten, fuer die er gilt, stehen in der Liste -
+# NICHT die ausgenommenen: hier stand vorher die Wiki-Fassung "non-Astronomical fabrics"
+# als Ausnahme, und die neuen Stoffe aus dem Update vom Dezember 2026 (Mystical Plume,
+# Otherworldly) bekamen den Rabatt, den das Spiel ihnen nicht gibt.
 DELICATE_MANUFACTURING_SAVE = 0.20
+DELICATE_MANUFACTURING_FLAX = ("magical_flax", "enchanted_flax", "cursed_flax")  # Tupel: geht in den Config-Hash (JSON)
 
 # Seed Storage (18.08.2026; im Spiel "Farming storage"): 10% Samen gespart. Wirkt auf dieselben Kosten wie
 # Trickery, also multiplikativ dazu -> mit beiden bleiben 67,5% der Samen uebrig.
@@ -536,7 +541,7 @@ CONFIG_HASH_KEYS = [
     "CLAN_GATHERERS_SPEED_BOOST", "XP_BOOST_TOTAL", "DAILY_XP_BOOST",
     "NPC_SELL_BOOST_MULTIPLIER", "PLAYER_MARKET_TAX", "PLAYER_MARKET_TAX_MIN_TOTAL",
     "FARMING_TRICKERY_ACTIVE", "FARMING_TRICKERY_SAVE", "PLANK_BARGAIN_SAVE",
-    "DELICATE_MANUFACTURING_SAVE",
+    "DELICATE_MANUFACTURING_SAVE", "DELICATE_MANUFACTURING_FLAX",
     "SEED_STORAGE_ACTIVE", "SEED_STORAGE_SAVE",
     "ORE_STORAGE_ACTIVE", "ORE_STORAGE_SAVE",
     "SMELTING_MAGIC_ACTIVE", "SMELTING_MAGIC_SAVE",
