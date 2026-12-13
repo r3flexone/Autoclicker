@@ -112,7 +112,31 @@ def measure_grid(regions: list) -> SlotGrid | None:
                     cells=tuple(cells), misfits=misfits)
 
 
-def regrid_centers(old_regions: list, found_regions: list):
+def _room_outside(grid: SlotGrid, area) -> str:
+    """Welche Seite des Suchbereichs noch Platz für eine ganze Zelle hat — oder "".
+
+    Das Raster kennt nur, was gefunden wurde: fehlt eine Randspalte in JEDER
+    Reihe (belegte Slots, die die Suche nicht als Hintergrund erkennt),
+    beginnt es eine Spalte zu spät oder zählt eine zu wenig — und im
+    Lesefluss rückte jeder Slot um eine Stelle. Ob dort etwas fehlt, sagt nur
+    der Bereich, den man um das Inventar gezogen hat. Die rechte Seite zählt
+    erst ab zwei Reihen (eine einzelne Reihe darf kürzer sein), die untere nie
+    (die letzte Reihe darf es auch).
+    """
+    if area is None:
+        return ""
+    left, top, right, _bottom = area
+    half_w = grid.step_x / 2
+    if grid.x - grid.step_x - half_w >= left:
+        return "links"
+    if grid.rows > 1 and grid.x + grid.columns * grid.step_x + half_w <= right:
+        return "rechts"
+    if grid.step_y and grid.y - grid.step_y - grid.step_y / 2 >= top:
+        return "oben"
+    return ""
+
+
+def regrid_centers(old_regions: list, found_regions: list, area=None):
     """Neue Mitten für `old_regions` auf dem Raster von `found_regions`.
 
     `(Mitten, altes Raster, neues Raster, Spalten, Hinweis)` — oder ein Text,
@@ -137,6 +161,12 @@ def regrid_centers(old_regions: list, found_regions: list):
         return (f"{new.misfits} der {len(found_regions)} gefundenen Slots liegen "
                 "nicht auf einem Raster — ist ausser dem Inventar etwas in "
                 "derselben Farbe im Bild?")
+    side = _room_outside(new, area)
+    if side:
+        return (f"Im Bereich ist {side} Platz für eine weitere Spalte bzw. Reihe, "
+                "aber dort wurde kein Slot gefunden — fehlt sie, rückte jeder Slot "
+                "um eine Stelle. Bereich enger um das Inventar ziehen, oder die "
+                "Slots dort leeren und neu aufnehmen.")
     hint = ""
     columns = new.columns
     if new.rows < 2:
@@ -172,7 +202,7 @@ class RegridPlan:
     hint: str
 
 
-def regrid_slots(slots: list, found_regions: list):
+def regrid_slots(slots: list, found_regions: list, area=None):
     """Zieht `slots` (ItemSlot) auf das Raster von `found_regions` — oder ein Text.
 
     Nach einem Umbau (anderes Fenster, Spiel-Update) stimmt keine Stelle mehr,
@@ -180,10 +210,12 @@ def regrid_slots(slots: list, found_regions: list):
     Reihe, rückt jeder um eine andere Strecke. Gerechnet wird über
     `regrid_centers()`; jeder Slot behält seine Grösse (bei anderer Rasterweite
     mitskaliert) und seinen Klickpunkt relativ zur Mitte — der ist womöglich
-    bewusst aus der Mitte gesetzt.
+    bewusst aus der Mitte gesetzt. `area` ist der Suchbereich (x1, y1, x2, y2);
+    hat er neben dem Gefundenen Platz für eine ganze Zelle, wird abgesagt
+    (`_room_outside()`).
     """
     slots = [slot for slot in slots if slot.scan_region]
-    result = regrid_centers([slot.scan_region for slot in slots], found_regions)
+    result = regrid_centers([slot.scan_region for slot in slots], found_regions, area)
     if isinstance(result, str):
         return result
     centers, old, new, columns, hint = result

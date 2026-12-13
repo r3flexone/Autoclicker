@@ -647,6 +647,7 @@ def launch_worker(state: AutoClickerState, from_studio: bool | None = None,
             print(warn("Die vorherige Boss-Erkennung wird noch beendet — bitte danach erneut starten."))
             return None
         state.is_running = True
+        state.run_end = None
         if from_studio is not None:
             state.run_from_studio = bool(from_studio)
         state.gate_waiting = False

@@ -161,6 +161,7 @@ def sequence_worker(state: AutoClickerState) -> None:
         # Grund vor dem internen Stop festhalten: ein reguläres Ende bleibt ein
         # reguläres Ende. Auch ein noch wartender Async-Scan darf danach nicht klicken.
         reason = error or _end_reason(state)
+        regular = sequence is not None and not error and _ended_regularly(state)
         follow_up = _follow_up(state, sequence) if not error else None
         schedule_shutdown.set()
         state.stop_event.set()
@@ -196,6 +197,9 @@ def sequence_worker(state: AutoClickerState) -> None:
                     # sieht beides zugleich — nie einen freien Hauptprozess
                     # ohne die Folgesequenz, die schon feststeht.
                     state.next_start = None if state.stop_requested.is_set() else follow_up
+                    # Ein Stopp während des Aufräumens macht das Ende irregulär.
+                    state.run_end = (regular and not state.stop_requested.is_set(),
+                                     reason)
                     state.is_running = False
                 set_console_title("Autoclicker - bereit")
 

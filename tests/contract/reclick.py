@@ -504,6 +504,86 @@ finally:
      _nk.remove_mouse_hook, _act_g.send_click) = _real_l
 
 
+section("Nachklicken: ein gestoppter oder abgestürzter Lauf wird verworfen")
+
+# Übernommen wird nur nach einem regulären Ende. Bis zum 13.12.2026 schrieb
+# JEDES Ende des Laufs die Runde als „Lauf durch“ in die Sequenz — auch eines
+# über „Stoppen“, das man gerade wegen falsch gesetzter Punkte gedrückt hatte.
+
+
+def _aborted_round(how):
+    """Spielt eine Runde, bis P1 von Hand gesetzt ist, und bricht sie dann ab.
+
+    `how`: "stop" = Stopp wie der Studio-Knopf, während der Lauf an P2 wartet;
+    "error" = der Klick auf P2 wirft. Gibt (Zustand, Datei, Ausgabe) zurück.
+    """
+    screen = {(300, 300): (10, 200, 10)}
+    real = (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook,
+            _nk.remove_mouse_hook, _act_g.send_click)
+    _nk.get_screen_pixel = lambda x, y: screen.get((x, y))
+    _nk.AUTO_WAIT = 0.0
+    _nk.install_mouse_hook = lambda *a, **k: True
+    _nk.remove_mouse_hook = lambda *a, **k: None
+
+    def boom(*a, **k):
+        raise RuntimeError("Klick kaputt")
+    _act_g.send_click = boom if how == "error" else (lambda *a, **k: True)
+    from autoclicker.persistence import (
+        load_sequence_file as load, save_sequence_file as save, sequence_file)
+    state = _ST()
+    state.config.failsafe_enabled = False
+    state.config.window_focus_title = ""
+    before = _SEQ(name="Vorher", loop_phases=[_PHASE(name="A", steps=[_STEP(point_id=1)])],
+                  points=[_point(1, 1, 1)])
+    state.active_sequence, state.points = before, before.points
+    # P1 ohne Farbe: wird von Hand gefragt. P2 stimmt (Farbe passt) — beim
+    # Stopp-Fall wird sie deshalb ohne Farbe angelegt, damit der Lauf dort wartet.
+    p2_color = (10, 200, 10) if how == "error" else None
+    seq = _SEQ(name=f"Abbruch {how}", loop_phases=[_PHASE(name="A", steps=[
+        _STEP(point_id=1), _STEP(point_id=2)])],
+        points=[_point(1, 100, 100), _point(2, 300, 300, p2_color)])
+    path = sequence_file(seq.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _quiet(save, seq, path)
+    seq = load(path)
+    try:
+        with _cl.redirect_stdout(_io.StringIO()) as out:
+            _nk.start_reclick(state, seq)
+            thread = state.reclick_thread
+            helper = _answer(state, (150, 160, None))
+            helper.join(5)
+            if how == "stop":
+                for _ in range(500):            # bis der Lauf an P2 wartet
+                    with state.lock:
+                        if state.reclick_current == 2 and state.reclick_check:
+                            break
+                    _time.sleep(0.01)
+                _hd._request_stop(state)
+            if thread is not None:
+                thread.join(15)
+        return state, path, out.getvalue(), before, load
+    finally:
+        if state.reclick_active:
+            _quiet(_stop, state, "Test", apply_result=False)
+        (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook,
+         _nk.remove_mouse_hook, _act_g.send_click) = real
+
+
+for _how, _label in (("stop", "Stoppen"), ("error", "ein Fehler")):
+    _sa, _path_a, _out_a, _before_a, _load_a = _aborted_round(_how)
+    _disk_a = {p.id: p for p in _load_a(_path_a).points}
+    check(f"nach {_label} ist die Runde vorbei",
+          not _sa.reclick_active and _sa.click_gate is None and not _sa.is_running)
+    check(f"nach {_label} bleibt die von Hand gesetzte Stelle draussen",
+          (_disk_a[1].x, _disk_a[1].y) == (100, 100))
+    check(f"nach {_label} sagt die Runde, dass sie verworfen ist",
+          "verworfen" in _out_a and "Lauf durch" not in _out_a)
+    check(f"nach {_label} ist wieder geladen, was vorher geladen war",
+          _sa.active_sequence is _before_a)
+    check(f"nach {_label} meldet der Lauf ein irreguläres Ende",
+          _sa.run_end is not None and _sa.run_end[0] is False)
+
+
 # ---------------------------------------------------------------------------
 section("Nachklicken: kein zweiter Lauf neben der Runde")
 

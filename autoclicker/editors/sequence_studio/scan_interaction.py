@@ -236,10 +236,11 @@ class ScanInteractionMixin:
         sx1, sy1 = self._search_area[0], self._search_area[1]
         found = [(sx1 + rx, sy1 + ry, sx1 + rx + rw, sy1 + ry + rh)
                  for rx, ry, rw, rh in rects]
+        area = self._search_area
         # Wie beim Finden: der Durchgang ist vorbei, was immer herauskommt.
         self._search_area = None
         self.scan_mode = MODE_CHOICE
-        plan = regrid_slots(self._scan_slots(), found)
+        plan = regrid_slots(self._scan_slots(), found, area)
         if isinstance(plan, str):
             return self._scan_report(plan, "warn")
         if all(region == tuple(slot.scan_region) and click == tuple(slot.click_pos)

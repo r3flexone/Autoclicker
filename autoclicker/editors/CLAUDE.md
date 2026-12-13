@@ -396,6 +396,14 @@ Drei Regeln:
   selbst nicht auf einem Raster, oder liegt mehr als jeder zehnte Fund daneben
   (ein Menü in derselben Farbe), passiert nichts. Ein Durchgang ohne Änderung
   legt keinen Rückgängig-Schritt ab; sonst nimmt STRG+Z das Ganze zurück.
+- **Eine fehlende Randspalte ist eine Absage** (`_room_outside()`). Das Raster
+  kennt nur, was gefunden wurde: fehlt links oder rechts eine Spalte in JEDER
+  Reihe (dort belegte Slots, die die Suche nicht als Hintergrund sieht), fängt
+  es eine Spalte zu spät an oder zählt eine zu wenig, und im Lesefluss rückte
+  jeder Slot um eine Stelle. Ob dort etwas fehlt, sagt nur der Suchbereich:
+  hat er links, rechts (ab zwei Reihen) oder oben Platz für eine ganze Zelle,
+  in der nichts gefunden wurde, passiert nichts, und die Meldung sagt, den
+  Bereich enger zu ziehen. Unten zählt nicht — die letzte Reihe darf kurz sein.
 
 **Der Unterschied ist der Klick, und er entscheidet.** `walk` fasst nichts an —
 also bleibt das Spiel stehen, wo es steht, und ein Punkt im dritten Untermenü
@@ -424,6 +432,15 @@ samt `resolve()`). In die Sequenz kommt sie trotzdem erst beim Übernehmen.
 Ist der Lauf durch, ist die Runde es auch (`_run_round` → `stop_reclick(...,
 "Lauf durch")`, übernommen); danach ist wieder geladen, was vorher geladen
 war (`reclick_previous`).
+
+**Übernommen wird nur nach einem REGULÄREN Ende** (`state.run_end`, vom
+Worker beim Aufräumen gesetzt, von `launch_worker()` geleert — dieselbe Regel
+wie `_ended_regularly()` bei der Folgesequenz). Ein Stopp (Studio-Knopf,
+Notbremse, Fensterwechsel mit Stopp, `click_max_total`) oder ein Fehler im
+Lauf ist ein Abbruch, und die Runde wird verworfen. Bis zum 13.12.2026
+schrieb jedes Ende des Workers die Runde als „Lauf durch“ in die Sequenz —
+auch das Stoppen, das man gerade wegen falsch gesetzter Punkte gedrückt
+hatte. Wer die Stellen behalten will, beendet mit `CTRL+ALT+J`.
 
 **Auch Warte-Punkte werden geprüft** (gemeldet am 12.12.2026: „die Punkte,
 bei denen auf die Farbe gewartet wird, werden beim Nachklicken nicht

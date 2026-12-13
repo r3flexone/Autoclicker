@@ -75,6 +75,37 @@ check("Gefundenes neben dem Raster ist eine Absage",
 check("ein Scan, dessen Slots kein Raster bilden, wird nicht gezogen",
       "neben dem Raster" in regrid_centers(_odd, _grid(4, 2)))
 
+section("Slots nachziehen: eine fehlende Randspalte ist eine Absage")
+
+# Das Raster kennt nur, was gefunden wurde. Fehlt eine Randspalte in JEDER
+# Reihe (die Slots dort waren belegt und wurden nicht als Hintergrund
+# erkannt), zählte es eine Spalte zu wenig oder finge eine zu spät an — und
+# im Lesefluss rückte jeder Slot um eine Stelle. Ob dort etwas fehlt, sagt nur
+# der Suchbereich.
+_tight = (35, 195, 1015, 335)               # eng um 14 × 2 Zellen
+check("ein volles Raster in einem engen Bereich geht durch",
+      not isinstance(regrid_centers(_grid(13, 2), _grid(14, 2, x0=40, y0=200, step=70),
+                                    _tight), str))
+_res = regrid_centers(_grid(13, 2), _grid(13, 2, x0=40, y0=200, step=70), _tight)
+check("fehlt rechts eine ganze Spalte, wird abgesagt",
+      isinstance(_res, str) and "rechts" in _res)
+_res = regrid_centers(_grid(13, 2), _grid(13, 2, x0=110, y0=200, step=70), _tight)
+check("fehlt links eine ganze Spalte, wird abgesagt",
+      isinstance(_res, str) and "links" in _res)
+_res = regrid_centers(_grid(13, 2), _grid(14, 2, x0=40, y0=270, step=70),
+                      (35, 195, 1015, 405))
+check("fehlt oben eine ganze Reihe, wird abgesagt",
+      isinstance(_res, str) and "oben" in _res)
+check("unten darf etwas fehlen — die letzte Reihe ist oft nicht voll",
+      not isinstance(regrid_centers(_grid(13, 2), _grid(14, 2, x0=40, y0=200, step=70),
+                                    (35, 195, 1015, 600)), str))
+check("eine einzelne Reihe darf rechts kürzer sein",
+      not isinstance(regrid_centers(_grid(13, 2), _grid(5, 1, x0=40, y0=200, step=70),
+                                    _tight), str))
+check("ohne Bereich bleibt es bei der bisherigen Rechnung",
+      not isinstance(regrid_centers(_grid(13, 2), _grid(13, 2, x0=40, y0=200, step=70)),
+                     str))
+
 section("Slots nachziehen: Grösse und Klickpunkt gehen mit")
 
 

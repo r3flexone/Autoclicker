@@ -454,13 +454,28 @@ def _launch_run(state: AutoClickerState) -> bool:
 
 
 def _run_round(state: AutoClickerState) -> None:
-    """Der Lauf der Runde — ist er durch, ist es die Runde auch."""
+    """Der Lauf der Runde — ist er durch, ist es die Runde auch.
+
+    **Übernommen wird nur nach einem regulären Ende** (`state.run_end`, gesetzt
+    vom Worker). Ein Stopp — Studio-Knopf, Notbremse, Fensterwechsel mit
+    Stopp, `click_max_total` — oder ein Fehler ist ein Abbruch, und ein
+    Abbruch ist folgenlos: die gesetzten Stellen werden verworfen, wie beim
+    Schliessen des Studios. Bis zum 13.12.2026 schrieb jedes Ende die Runde
+    als „Lauf durch“ in die Sequenz, auch eine, die man gerade wegen falsch
+    gesetzter Punkte gestoppt hatte.
+    """
     from ..runtime.worker import sequence_worker
     try:
         sequence_worker(state)
     finally:
         if reclick_running(state):
-            stop_reclick(state, "Lauf durch")
+            with state.lock:
+                regular, why = state.run_end or (False, "Lauf abgebrochen")
+            if regular:
+                stop_reclick(state, "Lauf durch")
+            else:
+                stop_reclick(state, f"Lauf beendet ({why}) — Runde verworfen",
+                             apply_result=False)
 
 
 def _restore_previous(state: AutoClickerState) -> None:
@@ -510,8 +525,8 @@ def _banner(name: str, count: int, target: str, others: list) -> None:
     # gespeichert oder umgekehrt.
     print(f"  {warn('Geschrieben wird erst am Ende des Laufs')} oder beim Übernehmen "
           f"({col('CTRL+ALT+J', 'yellow')}).")
-    print("  Studio-Fenster zu, Programm aus oder „Verwerfen“ im Studio = die "
-          "Runde ist")
+    print("  Lauf gestoppt, Studio-Fenster zu, Programm aus oder „Verwerfen“ "
+          "im Studio = die Runde ist")
     print("  weg und sequence.json bleibt, wie sie war.")
     print("  Wartet ein Block auf eine Farbe, die nicht kommt: die richtige Stelle "
           "klicken.")

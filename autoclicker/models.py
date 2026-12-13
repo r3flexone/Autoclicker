@@ -1117,3 +1117,7 @@ class AutoClickerState:
     color_gate: Optional[Callable] = None
     # Ob die Runde am aktuellen Warte-Punkt schon gesagt hat, dass die Zeit um ist.
     reclick_wait_prompted: bool = False
+    # Wie der letzte Lauf endete: (regulär?, Grund) — gesetzt vom Worker beim
+    # Aufräumen, geleert von `launch_worker()`. Die Klick-Runde übernimmt nur
+    # nach einem regulären Ende; ein Stopp oder Fehler ist ein Abbruch.
+    run_end: Optional[tuple] = None
