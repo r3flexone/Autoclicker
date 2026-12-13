@@ -13,6 +13,7 @@ from .scan_contract import (
     MODE_ACTION,
     MODE_AREA,
     MODE_FIND,
+    MODE_REGRID,
     MODE_CLICK,
     MODE_MEASURE,
     MODE_REGION,
@@ -70,6 +71,9 @@ class ScanInteractionMixin:
             MODE_AREA: "Bereich: zwei Ecken um den Teil, der zählt.",
             MODE_FIND: "Slots finden: zwei Ecken um das Inventar, dann auf "
                           "einen leeren Slot-Hintergrund darin klicken.",
+            MODE_REGRID: "Nachziehen: zwei Ecken um das Inventar, dann auf einen "
+                         "Slot-Hintergrund klicken — die Slots des Scans rücken "
+                         "aufs gefundene Raster.",
             MODE_REGION: "Region: zwei Ecken um das, was erkannt werden soll.",
             MODE_ACTION: "Klickpunkt: die Stelle anklicken, die bei einem "
                           "Treffer geklickt wird.",
@@ -125,7 +129,8 @@ class ScanInteractionMixin:
         handler = {
             MODE_SLOT: self._click_slot, MODE_MEASURE: self._click_measure,
             MODE_CLICK: self._click_clickpoint, MODE_AREA: self._click_area,
-            MODE_FIND: self._click_find, MODE_REGION: self._click_region,
+            MODE_FIND: self._click_find, MODE_REGRID: self._click_find,
+            MODE_REGION: self._click_region,
             MODE_ACTION: self._click_action,
         }.get(self.scan_mode)
         if handler is not None:
@@ -197,6 +202,8 @@ class ScanInteractionMixin:
             return self._scan_report(
                 f"Nichts gefunden zu {hex_color(color)} — auf eine LEERE Stelle im "
                 "Slot klicken, nicht auf ein Item.", "warn")
+        if self.scan_mode == MODE_REGRID:
+            return self._regrid_found(rects)
 
         self._remember("Slots gesucht")
         new, already = self._place_found_slots(rects, color)
@@ -215,6 +222,49 @@ class ScanInteractionMixin:
         return self._scan_changed(f"{', '.join(parts)} · Hintergrund {hex_color(color)}"
                                     f"{self._inset_hint()}"
                                     f"{self._detect_immediately()}")
+
+    def _regrid_found(self, rects: list) -> dict:
+        """Die Slots des Scans aufs gefundene Raster ziehen — Modus `regrid`.
+
+        Nach einem Umbau des Spielfensters stimmt keine Stelle mehr, und ein
+        gemeinsamer Versatz hilft nicht, sobald eine andere Zahl Slots in eine
+        Reihe passt (`regrid_slots()` in `scan_services.py`). Angelegt wird
+        nichts: dieselben Slots behalten Namen, Items und Vorlagen, nur ihre
+        Stelle ändert sich. STRG+Z nimmt das Ganze zurück.
+        """
+        from ..scan_services import regrid_slots
+        sx1, sy1 = self._search_area[0], self._search_area[1]
+        found = [(sx1 + rx, sy1 + ry, sx1 + rx + rw, sy1 + ry + rh)
+                 for rx, ry, rw, rh in rects]
+        # Wie beim Finden: der Durchgang ist vorbei, was immer herauskommt.
+        self._search_area = None
+        self.scan_mode = MODE_CHOICE
+        plan = regrid_slots(self._scan_slots(), found)
+        if isinstance(plan, str):
+            return self._scan_report(plan, "warn")
+        if all(region == tuple(slot.scan_region) and click == tuple(slot.click_pos)
+               for slot, region, click in plan.moves):
+            return self._scan_report(
+                f"Die {len(plan.moves)} Slots sitzen schon auf dem Raster — nichts "
+                f"zu tun.{self._detect_immediately()}", "info")
+        self._remember("Slots nachgezogen")
+        for slot, region, click in plan.moves:
+            slot.scan_region = region
+            slot.click_pos = click
+        self._sync_objects()
+        return self._scan_changed(self._regrid_text(plan) + self._detect_immediately())
+
+    @staticmethod
+    def _regrid_text(plan) -> str:
+        """Was das Nachziehen getan hat — in den Grössen, an denen man es prüft."""
+        dx, dy = round(plan.new.x - plan.old.x), round(plan.new.y - plan.old.y)
+        text = f"{len(plan.moves)} Slot(s) aufs Raster gezogen · erste Zelle {dx:+}, {dy:+} px"
+        if plan.columns != plan.old.columns:
+            text += f" · {plan.old.columns} → {plan.columns} Slots je Reihe"
+        if plan.scale != 1.0:
+            text += (f" · Slots jetzt {plan.scale:.0%} so gross — Items einmal "
+                     "ergänzend lernen")
+        return text + (" ·" + plan.hint if plan.hint else "")
 
     def _find_inputs(self, x: int, y: int):
         """Hintergrundfarbe und Ausschnitt des Suchbereichs — oder die Absage als Meldung."""

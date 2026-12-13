@@ -3537,7 +3537,15 @@ const SCAN_MODES = [
   {key: "measure", text: "Hintergrundfarbe", shortcut: "F", help: "Stelle im Slot anklicken"},
   {key: "click", text: "Klickpunkt", shortcut: "K", help: "wohin geklickt wird"},
   {key: "area", text: "Bereich", shortcut: "B", help: "zwei Ecken um den Teil, der zählt"},
+  {key: "regrid", text: "Nachziehen", shortcut: "N",
+   help: "vorhandene Slots aufs neue Raster — nach einem Fenster-Umbau"},
 ];
+
+/* Beide suchen mit derselben Geste (Bereich, dann Hintergrund): „finden" legt
+ * neue Slots an, „nachziehen" rueckt die vorhandenen aufs gefundene Raster. */
+function scanSearching() {
+  return !!SC && (SC.mode === "find" || SC.mode === "regrid");
+}
 
 async function renderScans(fresh) {
   // Nach Laden oder Umbenennen einer Sequenz darf die Scan-Aufnahme der zuvor
@@ -3589,7 +3597,7 @@ async function callScan(name, data) {
   else if (name === "scan_learn_preview" || name === "scan_recognize")
     scanWizardStep = 3;
   else if (name === "scan_mode_set" && data &&
-           (data.mode === "find" || data.mode === "slot"))
+           (data.mode === "find" || data.mode === "slot" || data.mode === "regrid"))
     scanWizardStep = 2;
   await renderScans();
   scanScheduleAutosave(name);
@@ -3854,7 +3862,7 @@ function scanTools() {
   }
   const open = SC.scans.find((c) => c.name === SC.open);
   const ready = scanConfigOpen();
-  $("scan-stage").classList.toggle("search-active", SC.mode === "find");
+  $("scan-stage").classList.toggle("search-active", scanSearching());
   const nameField = $("scan-name");
   nameField.value = open ? open.name : "";
   nameField.disabled = !open;
@@ -3975,6 +3983,9 @@ function scanSteps() {
   const ready = !!(SC.recording_ready && SC.recording_ready.item);
   $("scan-slots-find").disabled = !ready || !photoPresent() || !SC.pillow;
   $("scan-slot-new").disabled = !ready || !photoPresent() || !SC.pillow;
+  // Nachziehen gibt es erst, wenn es etwas nachzuziehen gibt.
+  $("scan-slots-regrid").hidden = slots < 2;
+  $("scan-slots-regrid").disabled = !ready || !photoPresent() || !SC.pillow;
   $("scan-test").disabled = !ready || !photoPresent() || !slots;
   $("scan-learn").disabled = !ready || !photoPresent() || !slots;
 }
@@ -4859,7 +4870,7 @@ function scanPositionFromEvent(e, atImageEdge = false) {
  * Werkzeugleiste und Ergebnisboxen sind keine Zeichenflaeche. */
 function scanSearchPositionFromStage(e) {
   const surface = $("scan-surface");
-  if (!SC || SC.mode !== "find" || surface.contains(e.target)) return null;
+  if (!scanSearching() || surface.contains(e.target)) return null;
   if (e.target.closest("#scan-canvas-bar, #scan-result, #scan-library")) return null;
   return scanPositionFromEvent(e, true);
 }
@@ -9979,6 +9990,8 @@ function wire() {
     callScan("scan_mode_set", {mode: "find", kind: scanKind}));
   $("scan-slot-new").addEventListener("click", () =>
     callScan("scan_mode_set", {mode: "slot", kind: scanKind}));
+  $("scan-slots-regrid").addEventListener("click", () =>
+    callScan("scan_mode_set", {mode: "regrid", kind: scanKind}));
   $("scan-test").addEventListener("click", () => callScan("scan_recognize"));
   $("scan-learn").addEventListener("click", () =>
     callScan("scan_learn_preview", {scope: "all"}));
@@ -10091,7 +10104,7 @@ function wire() {
     if (scanHover !== null) { scanHover = null; scanOverlay(); }
   });
   stage.addEventListener("mousemove", (e) => {
-    if (!SC || !SC.corner || SC.mode !== "find") return;
+    if (!SC || !SC.corner || !scanSearching()) return;
     const position = scanSearchPositionFromStage(e);
     if (!position) return;
     scanPointer = position;

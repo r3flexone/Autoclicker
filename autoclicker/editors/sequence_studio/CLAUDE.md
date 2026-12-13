@@ -1142,6 +1142,8 @@ einmal einen eigenen deutschen Namen — eine reine Weiterleitung, gelöscht). M
 leeren Slot-Hintergrund, und alle liegen da; ein volles Inventar von Hand wären
 90 Klicks. Zwei Erkennungen wären zwei Ergebnisse.
 
+**Modus `regrid` („Nachziehen“, Taste N) sucht mit derselben Geste, legt aber nichts an:** die vorhandenen Slots rücken aufs Raster der gefundenen (`_regrid_found()`, Rechnung `regrid_slots()` in `scan_services.py`). Er ist die letzte Kachel, weil man ihn nur nach einem Umbau des Spielfensters braucht, und steht zusätzlich als Knopf in Schritt 2 des Assistenten — dort erst ab zwei Slots, denn vorher gibt es nichts nachzuziehen. Die Seite kennt beide Suchmodi über `scanSearching()`; eine Stelle, die nur `"find"` prüft, liesse beim Nachziehen keine Ecke neben dem Bild zu. Warum ein Raster und kein Versatz: `editors/CLAUDE.md`, „Koordinaten nach einem Bildschirm-Umbau“.
+
 **Gesucht wird in einem Bereich, nicht im ganzen Bild.** Eine Farbe ist kein Ort:
 liegt neben dem Inventar ein Menü in genau demselben Grau, wird es mitgefunden,
 und heraus kommen zwanzig Slots, von denen acht keine sind — was erst beim

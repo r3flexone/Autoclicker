@@ -722,8 +722,12 @@ check("der Quellenstand wird nicht neben dem Vollbild-Knopf eingequetscht",
       and 'id="scan-source-name"' in _html18)
 check("die Slot-Suche nimmt Ecken in der mittleren Buehne an",
       'function scanSearchPositionFromStage(e)' in _html18
-      and 'SC.mode !== "find"' in _html18
+      and 'if (!scanSearching() || surface.contains(e.target)) return null;' in _html18
       and 'stage.addEventListener("click"' in _html18)
+# Nachziehen sucht mit derselben Geste — eine Ecke neben dem Bild muss dort
+# genauso ankommen wie beim Finden.
+check("Finden und Nachziehen gelten beide als Suche",
+      'return !!SC && (SC.mode === "find" || SC.mode === "regrid");' in _html18)
 check("und begrenzt sie auf die vorhandenen Bildpixel",
       'bx = Math.max(0, Math.min(SC.photo.width, bx));' in _html18
       and 'by = Math.max(0, Math.min(SC.photo.height, by));' in _html18)

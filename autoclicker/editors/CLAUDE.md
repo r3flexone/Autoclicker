@@ -373,6 +373,30 @@ gehen:
 | `walk` | Punkte-Menü | Zeiger springt hin, `n` setzt auf die Mausposition — **ohne Klick** |
 | `reclick` | Punkte-Menü **oder** Studio → Werkzeuge | die Sequenz einmal **als Lauf** abspielen, nur geänderte Stellen von Hand (`editors/reclick.py`) |
 
+**Für die Slots eines Item-Scans gibt es einen dritten Weg, und er braucht keine
+Runde: „Nachziehen“ im Scans-Reiter** (Modus `regrid`, Taste N; gebaut am
+13.12.2026). Nach einem Umbau passen oft mehr oder weniger Slots in eine Reihe —
+dann rückt jeder Slot um eine andere Strecke, und `repair` lehnt ab (es verlangt
+einen durchgängigen Versatz). Nachziehen ist dieselbe Geste wie „Slots finden“
+(Bereich, dann Hintergrund), misst aber das Raster der gefundenen Slots
+(`measure_grid` in `scan_services.py`) und setzt die vorhandenen Slots darauf
+(`regrid_slots`) — angelegt wird nichts, Namen, Items und Vorlagen bleiben.
+Drei Regeln:
+
+- **Gezählt wird im Lesefluss**, nicht nach (Reihe, Spalte): ein Inventar füllt
+  sich zeilenweise, also liegt bei 14 statt 13 Spalten der 14. Platz am Ende der
+  ersten Reihe. Wie viele in eine Reihe passen, zeigt nur eine volle Reihe; ist
+  nur eine zu sehen, gelten die alten Spalten, und die Meldung sagt das.
+- **Jeder Slot behält seine Grösse und den Abstand seines Klickpunkts zur Mitte**;
+  beides wird nur mitskaliert, wenn sich die Rasterweite um mehr als 5 % ändert
+  (`REGRID_SAME_SCALE`) — die Weite wird an ganzen Pixeln gemessen, und ein Slot,
+  der bei 79 statt 80 jedes Mal einen Pixel wüchse, verlöre die Passung zu seinen
+  Vorlagen.
+- **Lieber eine Absage als ein schiefes Raster**: liegen die Slots des Scans
+  selbst nicht auf einem Raster, oder liegt mehr als jeder zehnte Fund daneben
+  (ein Menü in derselben Farbe), passiert nichts. Ein Durchgang ohne Änderung
+  legt keinen Rückgängig-Schritt ab; sonst nimmt STRG+Z das Ganze zurück.
+
 **Der Unterschied ist der Klick, und er entscheidet.** `walk` fasst nichts an —
 also bleibt das Spiel stehen, wo es steht, und ein Punkt im dritten Untermenü
 ist gar nicht sichtbar: man sieht den Desktop und rät. Bei `reclick` geht jeder

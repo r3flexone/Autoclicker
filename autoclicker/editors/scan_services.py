@@ -151,6 +151,62 @@ def regrid_centers(old_regions: list, found_regions: list):
     return centers, old, new, columns, hint
 
 
+# Unter dieser Abweichung der Rasterweite bleibt die Slot-Grösse, wie sie ist:
+# die Weite wird an ganzen Pixeln gemessen (79 oder 80), und ein Slot, der
+# davon jedes Mal um einen Pixel wüchse, verlöre die Passung zu seinen Vorlagen.
+REGRID_SAME_SCALE = 0.05
+
+
+@dataclass(frozen=True)
+class RegridPlan:
+    """Was das Nachziehen mit den Slots täte — gerechnet, noch nicht angewandt.
+
+    `moves` sind `(Slot, neue Region, neuer Klickpunkt)` in der Reihenfolge der
+    Eingabe; `scale` ist 1.0, solange die Rasterweite gleich geblieben ist.
+    """
+    moves: tuple
+    old: SlotGrid
+    new: SlotGrid
+    columns: int
+    scale: float
+    hint: str
+
+
+def regrid_slots(slots: list, found_regions: list):
+    """Zieht `slots` (ItemSlot) auf das Raster von `found_regions` — oder ein Text.
+
+    Nach einem Umbau (anderes Fenster, Spiel-Update) stimmt keine Stelle mehr,
+    und ein gemeinsamer Versatz hilft nicht: passen 14 statt 13 Slots in eine
+    Reihe, rückt jeder um eine andere Strecke. Gerechnet wird über
+    `regrid_centers()`; jeder Slot behält seine Grösse (bei anderer Rasterweite
+    mitskaliert) und seinen Klickpunkt relativ zur Mitte — der ist womöglich
+    bewusst aus der Mitte gesetzt.
+    """
+    slots = [slot for slot in slots if slot.scan_region]
+    result = regrid_centers([slot.scan_region for slot in slots], found_regions)
+    if isinstance(result, str):
+        return result
+    centers, old, new, columns, hint = result
+    scale = new.step_x / old.step_x
+    if abs(scale - 1) < REGRID_SAME_SCALE:
+        scale = 1.0
+    moves = []
+    for slot, (cx, cy) in zip(slots, centers):
+        x1, y1, x2, y2 = slot.scan_region
+        width, height = round((x2 - x1) * scale), round((y2 - y1) * scale)
+        left, top = cx - width // 2, cy - height // 2
+        region = (left, top, left + width, top + height)
+        if slot.click_pos:
+            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+            click = (round(cx + (slot.click_pos[0] - mx) * scale),
+                     round(cy + (slot.click_pos[1] - my) * scale))
+        else:
+            click = (cx, cy)
+        moves.append((slot, region, click))
+    return RegridPlan(moves=tuple(moves), old=old, new=new, columns=columns,
+                      scale=scale, hint=hint)
+
+
 def crop_screen_region(source_img, region: tuple[int, int, int, int],
                        origin: tuple[int, int]):
     """Schneidet eine Bildschirmregion sicher aus einem aufgenommenen Bild."""

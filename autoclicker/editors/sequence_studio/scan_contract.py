@@ -8,6 +8,9 @@ MODE_MEASURE = "measure"
 MODE_CLICK = "click"
 MODE_AREA = "area"
 MODE_FIND = "find"
+# Wie `MODE_FIND`, nur werden die vorhandenen Slots aufs gefundene Raster
+# gezogen, statt neue anzulegen (nach einem Umbau des Spielfensters).
+MODE_REGRID = "regrid"
 MODES = (
     MODE_CHOICE,
     MODE_FIND,
@@ -15,6 +18,7 @@ MODES = (
     MODE_MEASURE,
     MODE_CLICK,
     MODE_AREA,
+    MODE_REGRID,
 )
 
 # Die beiden Werkzeuge der Erkennungs-Scans (Boss, Icon). Sie stehen NEBEN
