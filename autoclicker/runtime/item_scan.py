@@ -320,7 +320,10 @@ def _plan_scan(state: AutoClickerState, scan_name: str) -> _ScanPlan | None:
             slots=[slot for slot in config.slots if slot.enabled],
             items=[item for item in config.items if item.enabled],
             color_tolerance=config.color_tolerance,
-            learn_unknown=config.learn_unknown,
+            # Die Klick-Runde schreibt erst beim Übernehmen, und nur Punkte.
+            # Gelernt hätte sie in die Scan-Datei — am 12.12.2026 aus Slots,
+            # die nach einem Umbau neben dem Inventar lagen: Halbbilder als Items.
+            learn_unknown=config.learn_unknown and not state.reclick_active,
             backwards=config.reverse,
             window_title=config.capture_window_title,
             window_index=config.capture_window_index,

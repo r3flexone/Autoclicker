@@ -4,6 +4,9 @@ Konsolen-Editor und Sequence Studio dürfen unterschiedliche Oberflächen haben,
 aber Geometrie und Bilderkennung müssen dieselben Ergebnisse liefern.
 """
 
+from dataclasses import dataclass
+from statistics import median
+
 from ..persistence import active_templates_dir
 
 
@@ -47,6 +50,105 @@ def map_region_between_rects(region: tuple[int, int, int, int], source_rect: tup
     right, bottom = map_point_between_rects((region[2], region[3]), source_rect, target_rect)
     return (min(left, right), min(top, bottom),
             max(left, right), max(top, bottom))
+
+
+@dataclass(frozen=True)
+class SlotGrid:
+    """Ein Inventar-Raster, gemessen an Slot-Rechtecken.
+
+    `x`/`y` sind die Mitte der ersten Zelle, `cells` die (Reihe, Spalte) jedes
+    Rechtecks in der Reihenfolge der Eingabe, `misfits` wie viele nicht auf
+    einem Knoten liegen. `step_y` ist None, wenn nur eine Reihe zu sehen war.
+    """
+    x: float
+    y: float
+    step_x: float
+    step_y: float | None
+    columns: int
+    rows: int
+    cells: tuple
+    misfits: int
+
+
+def measure_grid(regions: list) -> SlotGrid | None:
+    """Misst das Raster, auf dem `regions` (x1, y1, x2, y2) liegen — oder None.
+
+    None, wenn kein Abstand zu messen ist: es braucht zwei Slots nebeneinander.
+    Zwei Slots, die eine Lücke trennt, zählen nicht als Abstand (alles über
+    dem 1,5-Fachen des kleinsten).
+    """
+    if len(regions) < 2:
+        return None
+    centers = [((r[0] + r[2]) / 2, (r[1] + r[3]) / 2) for r in regions]
+    width = median(r[2] - r[0] for r in regions)
+    height = median(r[3] - r[1] for r in regions)
+    rows: list = []
+    for index in sorted(range(len(centers)), key=lambda i: centers[i][1]):
+        if rows and centers[index][1] - centers[rows[-1][0]][1] <= height / 2:
+            rows[-1].append(index)
+        else:
+            rows.append([index])
+    gaps = []
+    for row in rows:
+        xs = sorted(centers[i][0] for i in row)
+        gaps += [b - a for a, b in zip(xs, xs[1:]) if b - a > width / 2]
+    if not gaps:
+        return None
+    step_x = median(g for g in gaps if g <= 1.5 * min(gaps))
+    row_y = [median(centers[i][1] for i in row) for row in rows]
+    step_y = median(b - a for a, b in zip(row_y, row_y[1:])) if len(rows) > 1 else None
+    x0 = min(c[0] for c in centers)
+    cells, misfits = [], 0
+    for cx, cy in centers:
+        col = round((cx - x0) / step_x)
+        row = round((cy - row_y[0]) / step_y) if step_y else 0
+        if (abs(cx - (x0 + col * step_x)) > step_x / 4
+                or (step_y and abs(cy - (row_y[0] + row * step_y)) > step_y / 4)):
+            misfits += 1
+        cells.append((row, col))
+    return SlotGrid(x=x0, y=row_y[0], step_x=step_x, step_y=step_y,
+                    columns=max(c for _, c in cells) + 1,
+                    rows=max(r for r, _ in cells) + 1,
+                    cells=tuple(cells), misfits=misfits)
+
+
+def regrid_centers(old_regions: list, found_regions: list):
+    """Neue Mitten für `old_regions` auf dem Raster von `found_regions`.
+
+    `(Mitten, altes Raster, neues Raster, Spalten, Hinweis)` — oder ein Text,
+    warum es nicht geht. Ein Inventar füllt sich zeilenweise: passen nach
+    einem Umbau 14 statt 13 Slots in eine Reihe, liegt der 14. Platz am Ende
+    der ersten Reihe statt vorn in der zweiten. Gezählt wird deshalb die
+    Stelle im Lesefluss (Reihe × Spalten + Spalte), nicht (Reihe, Spalte).
+    Wie viele Slots in eine Reihe passen, zeigt nur eine VOLLE Reihe — und
+    voll ist jede, unter der noch eine belegt ist.
+    """
+    old = measure_grid(old_regions)
+    if old is None:
+        return "Die Slots des Scans bilden kein Raster (es braucht zwei nebeneinander)."
+    if old.misfits:
+        return (f"{old.misfits} Slot(s) des Scans liegen neben dem Raster — "
+                "nachziehen geht nur bei gleichmässigen Abständen.")
+    new = measure_grid(found_regions)
+    if new is None:
+        return ("Zu wenige belegte Slots gefunden — es braucht mindestens zwei "
+                "nebeneinander. Inventar füllen und neu aufnehmen.")
+    if new.misfits > max(1, len(found_regions) // 10):
+        return (f"{new.misfits} der {len(found_regions)} gefundenen Slots liegen "
+                "nicht auf einem Raster — ist ausser dem Inventar etwas in "
+                "derselben Farbe im Bild?")
+    hint = ""
+    columns = new.columns
+    if new.rows < 2:
+        columns = max(new.columns, old.columns)
+        hint = (f" Nur eine Reihe belegt: wie viele Slots in eine Reihe passen, "
+                f"ist nicht zu sehen — {columns} angenommen.")
+    step_y = new.step_y or (old.step_y * new.step_x / old.step_x if old.step_y else 0)
+    centers = []
+    for row, col in old.cells:
+        r, c = divmod(row * old.columns + col, columns)
+        centers.append((round(new.x + c * new.step_x), round(new.y + r * step_y)))
+    return centers, old, new, columns, hint
 
 
 def crop_screen_region(source_img, region: tuple[int, int, int, int],

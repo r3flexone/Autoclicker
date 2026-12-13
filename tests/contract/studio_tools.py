@@ -654,6 +654,13 @@ try:
     check("und der Knopf sagt, welche er meint",
           "Farm" in _b.reclick_start()["message"])
     _bf.fetch_command()
+    check("ohne Wahl bestätigt die Runde stimmende Punkte selbst",
+          _job["arguments"].get("by_hand") == "0")
+    # „jeden von Hand“ (gewünscht am 13.12.2026): die Wahl reist im Befehl mit.
+    _b.reclick_start({"by_hand": True})
+    _job_h = _bf.fetch_command()
+    check("die Wahl „jeden von Hand“ kommt mit",
+          _job_h is not None and _job_h["arguments"].get("by_hand") == "1")
 
     # Ungespeichertes zuerst: die Runde klickt die Sequenz von PLATTE nach.
     _b._dirty = True
@@ -686,8 +693,9 @@ try:
     import autoclicker.editors.reclick as _nk
     _started = {}
 
-    def _fake_start(state, seq=None):
+    def _fake_start(state, seq=None, by_hand=False):
         _started["name"] = seq.name if seq is not None else None
+        _started["by_hand"] = by_hand
         return True
 
     _real = _nk.start_reclick
@@ -697,6 +705,9 @@ try:
         _bn(_st2, {"file": _farm_path})
         check("die Reihenfolge kommt aus der mitgeschickten Datei",
               _started.get("name") == "Farm")
+        check("ohne Wahl selbst bestätigen", _started.get("by_hand") is False)
+        _bn(_st2, {"file": _farm_path, "by_hand": "1"})
+        check("„jeden von Hand“ kommt bei der Runde an", _started.get("by_hand") is True)
         # **Die geladene Sequenz wechselt dabei NICHT.** Die Runde arbeitet auf
         # Punkten; welche Sequenz der Hauptprozess scharf hat, geht sie nichts
         # an - sonst startete CTRL+ALT+S danach etwas anderes als vorher.

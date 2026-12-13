@@ -1,5 +1,6 @@
 """Rauchtest Werkzeuge-Reiter: prüfen, kalibrieren, Farbfrage, Klick-Runde."""
 
+import json
 import re
 from pathlib import Path
 
@@ -193,9 +194,15 @@ def run():
         expect("die offene Sequenz" in f.text("#tools-middle"), "Bezug fehlt")
         expect("Farm" in f.text("#tools-middle"), "Sequenzname fehlt")
         buttons = [k.inner_text() for k in
-                   f.page.query_selector_all("#tools-middle button")]
+                   f.page.query_selector_all("#tools-middle button.btn")]
         expect(len(buttons) == 3,
                f"starten + uebernehmen + verwerfen erwartet, da: {buttons}")
+        # Was mit stimmenden Punkten passiert, ist eine Wahl aus zwei Kacheln
+        # (gewünscht am 13.12.2026: auch stimmende Punkte besser setzen).
+        tiles = [k.inner_text() for k in
+                 f.page.query_selector_all("#tools-middle .segment button")]
+        expect(tiles == ["selbst bestätigen", "jeden von Hand"],
+               f"Wahl fuer stimmende Punkte fehlt: {tiles}")
         # Die vier Griffe stehen als TABELLE da, nicht als Absatz - man schlaegt
         # sie mitten im Klicken nach.
         keys_list = [z.inner_text() for z in
@@ -204,8 +211,16 @@ def run():
         expect("CTRL+ALT+J" in keys_list, f"Uebernehmen-Taste fehlt: {keys_list}")
         expect("übernimmst" in f.text("#tools-middle .tools-rule"),
                "die Regel 'nichts wird geschrieben' fehlt")
+        f.click_text("#tools-middle .segment button", "jeden von Hand")
+        expect(f.page.evaluate("toolsReclickByHand") is True,
+               "die Kachel setzt die Wahl nicht")
         f.click_text("#tools-middle button", "Runde starten")
         expect("Farm" in f.status(), f"Start nennt die Sequenz nicht: {f.status()!r}")
+        from autoclicker.mailbox import COMMAND_PATH
+        sent = json.loads(Path(COMMAND_PATH).read_text(encoding="utf-8"))
+        expect(sent["arguments"].get("by_hand") == "1",
+               f"die Wahl kommt nicht im Befehl an: {sent}")
+        expect("jedem Punkt" in f.status(), f"Start sagt die Wahl nicht: {f.status()!r}")
         # Verwerfen ist der Ausgang, der NICHTS schreibt - und er muss es sagen.
         f.click_text("#tools-middle button", "Verwerfen")
         expect("sequence.json" in f.status(), f"Verwerfen: {f.status()!r}")

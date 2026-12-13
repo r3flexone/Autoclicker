@@ -1095,6 +1095,9 @@ class AutoClickerState:
     # Punkte, die von Hand gesetzt werden müssen: wer mit Zurück auf einen geht,
     # will ihn nicht von der Runde bestätigt sehen.
     reclick_manual: set = field(default_factory=set)
+    # Ob die Runde JEDEN Punkt von Hand fragt, auch einen, dessen Farbe noch
+    # stimmt — zum Feinjustieren (gewünscht am 13.12.2026).
+    reclick_by_hand: bool = False
     # Der Punkt, den der Lauf gerade prüft (Anzeige).
     reclick_current: Optional[int] = None
     # (Punkt-ID, gesehene Farbe), solange der Lauf auf einen Klick von Hand
@@ -1108,11 +1111,9 @@ class AutoClickerState:
     # `gate(state, step)` → "click" (klicken), "done" (schon geklickt), "stop".
     # Gesetzt nur von der Klick-Runde; sonst None und ohne jede Wirkung.
     click_gate: Optional[Callable] = None
-    # Dasselbe für das Farb-Warten: `gate(state, step, erfüllt, Sekunden,
-    # Zeitgrenze)` → None (normal), GATE_HOLD (weiter warten) oder ein Gate,
-    # das den Schritt entscheidet. Prüft die Warte-Punkte, die die Runde sonst
-    # nie erreicht.
+    # Dasselbe für das Farb-Warten: `gate(state, step, erfüllt, abgelaufen)` →
+    # None (normal), GATE_HOLD (weiter warten) oder ein Gate, das den Schritt
+    # entscheidet. Prüft die Warte-Punkte, die die Runde sonst nie erreicht.
     color_gate: Optional[Callable] = None
-    # Der Warte-Punkt, an dem der Lauf gerade wartet, OHNE dass die Runde fragt:
-    # Klicks gehen in dieser Zeit ans Spiel (s. `reclick_color_gate`).
-    reclick_watch: Optional[int] = None
+    # Ob die Runde am aktuellen Warte-Punkt schon gesagt hat, dass die Zeit um ist.
+    reclick_wait_prompted: bool = False

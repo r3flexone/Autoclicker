@@ -408,21 +408,22 @@ also nicht, und eine verschobene Stelle lief in den Farb-Timeout. Jetzt fragt
 die Warte-Schleife (`_color_loop` → `_round_verdict` → `state.color_gate` =
 `reclick_color_gate`) in jedem Durchgang:
 
-- Kommt die Farbe, ist der Punkt bestätigt, und der Lauf geht weiter.
-- **Solange die Zeitgrenze des Blocks läuft, fragt die Runde nicht** und fasst
-  die Maus nicht an; Klicks gehen ans Spiel (`reclick_watch`, Studio:
-  „WARTET AUF FARBE“). Die erste Fassung fragte vom ersten Augenblick an und
-  setzte den Zeiger auf den Punkt — gemeldet noch am selben Tag: „ich darf
-  nicht klicken … dann sterbe ich“. Ein Warten kann ein ganzer Kampf sein, und
-  jeder Klick darin versetzte den Punkt.
-- Ist die Zeitgrenze um (ohne eigene Grenze nach `UNLIMITED_ASK`, 120 s),
-  wartet der Lauf weiter, statt in den Timeout zu laufen (`GATE_HOLD`, keine
-  ELSE-Aktion), der Zeiger springt auf die Stelle, und der nächste Klick wird
-  der Punkt. Klickt der Block denselben Punkt auch (Farbe + Klick), war der
-  Klick des Nutzers sein Klick (`GATE_SKIP`), sonst folgt die Aktion des
-  Blocks. Nach CTRL+ALT+U fragt die Runde sofort.
+- Kommt die Farbe von selbst, ist der Punkt bestätigt, und der Lauf geht weiter.
+- Kommt sie nicht, wartet der Lauf weiter, **auch über die Zeitgrenze des
+  Blocks hinaus** (`GATE_HOLD`): ein Timeout mit seiner ELSE-Aktion wäre
+  in der Runde genau der Fehler, den sie finden soll. Nach der Zeitgrenze sagt
+  die Konsole einmal „[GEÄNDERT?]“.
+- Klickt man vorher eine Stelle, wird sie der Punkt, und das Warten gilt als
+  erfüllt. Klickt der Block denselben Punkt auch (Farbe + Klick), war der Klick
+  des Nutzers sein Klick (`GATE_SKIP`), sonst folgt die Aktion des Blocks.
 - **Geändert werden nur Koordinaten und Farbe des Punkts** (Wunsch des
   Nutzers) — Zeitgrenze, Typ, Klickart und alles andere am Block bleiben.
+- **Ein Klick zählt vom ersten Augenblick an, auch wenn die Stelle stimmt.**
+  Eine Fassung, die erst nach der Zeitgrenze fragte und Klicks davor ans Spiel
+  gab, wurde noch am selben Tag zurückgenommen (12.12.2026): „das war
+  eigentlich super, dass ich, auch wenn es stimmt, die Punkte an eine
+  optimalere Stelle bewegen konnte.“ Wer im Spiel klicken muss, ohne einen
+  Punkt zu setzen, pausiert (CTRL+ALT+H) — das steht im Hinweis des Studios.
 
 Einmalige Farbprüfungen (`check_only`) bleiben draussen: sie warten nicht, und
 „Farbe fehlt“ ist dort ein erwartetes Ergebnis, kein verschobener Punkt.
@@ -540,6 +541,19 @@ Menü ab, das gerade noch aufgeht) ihre Farbe innerhalb von `AUTO_TOLERANCE`
 beiden Farben (im Studio als Kasten), und man klickt die neue Stelle. **Ohne
 gespeicherte Farbe wird nie selbst bestätigt**: es gibt nichts, woran man
 „stimmt noch“ sehen könnte.
+
+**Wer will, lässt sich trotzdem jeden Punkt zeigen** (Studio: Kacheln
+„selbst bestätigen | jeden von Hand“, Briefkasten `by_hand`,
+`prepare_reclick(…, by_hand=True)`). Gemeldet am 13.12.2026: „die Punkte, die
+automatisch geprüft worden sind … konnte ich nicht ändern, ich wollte sie noch
+ein wenig besser platzieren“. Selbst bestätigt heisst kein Halt, also auch keine
+Gelegenheit. Gebaut ist es als `reclick_manual` für alle Punkte, derselbe Weg
+wie nach CTRL+ALT+U: der Lauf hält an jedem Punkt an, der Zeiger steht auf der
+alten Stelle, ein Klick dort bestätigt, ein Klick daneben setzt neu. Ein
+Warte-Punkt wartet dabei auch dann auf den Klick, wenn die Farbe kommt. Das
+Studio sagt an solchen Punkten „Von Hand“ statt „Geändert“ (`hand` im Stand),
+denn geändert muss nichts sein. Die Wahl merkt sich die Seite
+(`localStorage`), sie ist kein Teil der Config.
 
 Bis zum Umbau auf den Lauf bestätigte ein eigener Thread neben dem Hook
 (`_auto_confirm`), der seine eigenen Klicks ankündigen musste, damit der Hook

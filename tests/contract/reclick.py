@@ -1007,7 +1007,7 @@ try:
 
     # 3. Farbe + Klick auf demselben Punkt: der Klick des Nutzers IST der Klick.
     _wscreen.clear()
-    _st3, _run3 = _wait_round([_STEP(point_id=1, wait_condition=_WAIT(point_id=1, timeout=0.01))],
+    _st3, _run3 = _wait_round([_STEP(point_id=1, wait_condition=_WAIT(point_id=1))],
                               [_point(1, 100, 100, (200, 0, 0))])
     _t3 = _later_click(_st3, 400, 400, (200, 0, 0))
     _g3 = _run_wait(_st3, _run3.loop_phases[0].steps[0])
@@ -1016,47 +1016,118 @@ try:
 
     # 4. Ausserhalb der Runde fragt die Warte-Schleife niemanden.
     _st4 = _ST()
-    check("ohne Runde kein Urteil", _steps_w._round_verdict(_st4, _blk2, False, 5.0, 1.0) is None)
+    check("ohne Runde kein Urteil", _steps_w._round_verdict(_st4, _blk2, False, True) is None)
     # 5. Solange niemand klickt: weiter warten.
     _wscreen.clear()
     _st5, _run5 = _wait_round([_STEP(wait_only=True, wait_condition=_WAIT(point_id=1))],
                               [_point(1, 100, 100, (200, 0, 0))])
-    _blk5 = _run5.loop_phases[0].steps[0]
-
-    # **In der Wartezeit fragt die Runde nicht** (gemeldet am 12.12.2026: „ich
-    # darf nicht klicken … dann sterbe ich“). Ein Warten kann ein ganzer Kampf
-    # sein; ein Klick ins Spiel darf dort den Punkt nicht versetzen, und die
-    # Maus gehört dem Spieler.
-    _jumped.clear()
-    _v5a = _quiet(_nk.reclick_color_gate, _st5, _blk5, False, 30.0, 600.0)
-    check("innerhalb der Zeitgrenze wartet der Lauf ganz normal", _v5a is None)
-    check("die Maus wird dabei nicht bewegt", _jumped == [])
-    _click(_st5, 555, 555, (1, 2, 3))
-    check("ein Klick in der Wartezeit geht ans Spiel, nicht in den Punkt",
-          _st5.reclick_set == [] and _st5.reclick_answer is None)
-    check("das Studio sieht: wartet auf Farbe, Klicks frei",
-          _nk._status_data(_st5)["point"].get("watch") is True
-          and not _nk._status_data(_st5)["point"].get("wait"))
-    _v5b = _quiet(_nk.reclick_color_gate, _st5, _blk5, False, 600.0, 600.0)
-    check("ist die Zeitgrenze um, hält der Lauf an und fragt", _v5b == _HOLD
-          and _st5.reclick_check is not None)
-    check("erst dann springt der Zeiger auf die gespeicherte Stelle",
-          _jumped == [(100, 100)])
-    check("und das Studio zeigt: wartet auf deinen Klick",
-          _nk._status_data(_st5)["point"].get("wait") is True)
-
-    # Ohne eigene Zeitgrenze fragt die Runde nach UNLIMITED_ASK.
-    _st6, _run6 = _wait_round([_STEP(wait_only=True, wait_condition=_WAIT(point_id=1))],
-                              [_point(1, 100, 100, (200, 0, 0))])
-    _blk6 = _run6.loop_phases[0].steps[0]
-    _limit = _nk.UNLIMITED_ASK
-    check("ohne Zeitgrenze: davor kein Halt",
-          _quiet(_nk.reclick_color_gate, _st6, _blk6, False, _limit - 1, 0.0) is None)
-    check("ohne Zeitgrenze: danach fragt die Runde",
-          _quiet(_nk.reclick_color_gate, _st6, _blk6, False, _limit, 0.0) == _HOLD)
+    _v5 = _quiet(_nk.reclick_color_gate, _st5, _run5.loop_phases[0].steps[0], False, True)
+    check("ohne Klick wartet der Lauf weiter, auch nach der Zeitgrenze", _v5 == _HOLD)
+    check("und der Zeiger steht auf der gespeicherten Stelle", _jumped[-1] == (100, 100))
 finally:
     _steps_w.take_screenshot, _steps_w.pixel_crop, _steps_w.PILLOW_AVAILABLE = (
         _real_shot, _real_crop, _real_pil)
 
 _os.chdir(_cwd)
 shutil.rmtree(_sandbox, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: die Runde lernt keine Items")
+
+# Die Runde schreibt erst beim Übernehmen, und nur Punkte. Ein Item-Scan mit
+# „Unbekannte lernen“ schrieb in der Runde trotzdem neue Items in seine Datei —
+# am 12.12.2026 aus Slots, die nach einem Umbau neben dem Inventar lagen.
+from autoclicker.runtime import item_scan as _scan_l
+from autoclicker.models import ItemScanConfig as _ISC, ItemSlot as _ISL
+
+_st_l = _ST()
+_st_l.item_scans["S"] = _ISC(name="S", slots=[_ISL(name="A", scan_region=(0, 0, 10, 10),
+                                                    click_pos=(5, 5))],
+                             items=[], learn_unknown=True)
+_plan_l = _quiet(_scan_l._plan_scan, _st_l, "S")
+check("ausserhalb der Runde lernt der Scan wie eingestellt",
+      _plan_l is not None and _plan_l.learn_unknown is True)
+_st_l.reclick_active = True
+_plan_l = _quiet(_scan_l._plan_scan, _st_l, "S")
+check("in der Runde lernt er nicht", _plan_l is not None and _plan_l.learn_unknown is False)
+check("und die Einstellung des Scans bleibt, wie sie ist",
+      _st_l.item_scans["S"].learn_unknown is True)
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: jeden Punkt von Hand")
+
+# Gemeldet am 13.12.2026: „die Punkte, die automatisch geprüft worden sind …
+# konnte ich nicht ändern, ich wollte sie noch ein wenig besser platzieren.“
+# Selbst bestätigt hiess: kein Halt, also auch keine Gelegenheit. Die Wahl
+# „jeden von Hand“ fragt jeden Punkt — auch einen, dessen Farbe stimmt.
+_real_px_h, _real_wait_h = _nk.get_screen_pixel, _nk.AUTO_WAIT
+_nk.get_screen_pixel = lambda x, y: (200, 10, 10)     # jede Stelle stimmt
+_nk.AUTO_WAIT = 0.0
+try:
+    def _hand_state(by_hand):
+        st = _ST()
+        seq = _SEQ(name="Hand", loop_phases=[_PHASE(name="A", steps=[
+            _STEP(point_id=1), _STEP(point_id=2)])])
+        _active(st, seq, [_point(1, 100, 100, (200, 10, 10)),
+                          _point(2, 300, 300, (200, 10, 10))])
+        _quiet(_ruesten, st, seq, by_hand)
+        st.reclick_run = _nk.run_copy(seq)
+        return st
+
+    _sh0 = _hand_state(False)
+    check("ohne die Wahl fragt die Runde keinen Punkt von Hand",
+          _sh0.reclick_manual == set() and _sh0.reclick_by_hand is False)
+    check("und eine stimmende Stelle bestätigt sie selbst",
+          _gate(_sh0, 1) == "click" and _sh0.reclick_history == [(1, "auto")])
+
+    _sh = _hand_state(True)
+    check("mit der Wahl ist jeder Punkt von Hand", _sh.reclick_manual == {1, 2})
+    check("und der Stand sagt es dem Studio", _nk._status_data(_sh)["by_hand"] is True)
+    # Eine stimmende Stelle: der Lauf hält trotzdem an, und der Klick daneben
+    # setzt sie neu.
+    _jumped.clear()
+    _th1 = _answer(_sh, (104, 98, (201, 11, 9)))
+    check("auch eine stimmende Stelle klickt der Lauf nicht selbst",
+          _gate(_sh, 1) == "done")
+    _th1.join(5)
+    check("der Zeiger stand auf der alten Stelle", _jumped == [(100, 100)])
+    check("die bessere Stelle ist gesetzt",
+          [(e[0], e[2]) for e in _sh.reclick_set] == [(1, (104, 98))])
+    check("und gilt als gesetzt, nicht als selbst bestätigt",
+          _sh.reclick_history == [(1, "placed")])
+    check("danach fragt der Lauf ihn nicht noch einmal", _gate(_sh, 1) == "click")
+    # Das Studio darf beim Fragen nicht „Geändert“ melden: die Stelle stimmt ja.
+    with _sh.lock:
+        _sh.reclick_current = 2
+        _sh.reclick_check = (2, None)
+    _pt = _nk._status_data(_sh)["point"]
+    check("ein von Hand gefragter Punkt heisst im Studio „von Hand“",
+          _pt.get("hand") is True)
+    with _sh.lock:
+        _sh.reclick_check = None
+    _sh.reclick_manual.discard(2)
+    check("ein selbst geprüfter heisst es nicht",
+          "hand" not in _nk._status_data(_sh)["point"])
+finally:
+    _nk.get_screen_pixel, _nk.AUTO_WAIT = _real_px_h, _real_wait_h
+
+# Warte-Punkte: die Farbe kommt, und trotzdem hält der Lauf an, bis geklickt ist.
+_sw = _ST()
+_sw_seq = _SEQ(name="HandW", loop_phases=[_PHASE(name="A", steps=[
+    _STEP(wait_only=True, wait_condition=_WAIT(point_id=1))])])
+_active(_sw, _sw_seq, [_point(1, 100, 100, (200, 0, 0))])
+_quiet(_ruesten, _sw, _sw_seq, True)
+_sw.reclick_run = _nk.run_copy(_sw_seq)
+_blk_w = _sw.reclick_run.loop_phases[0].steps[0]
+_v_w = _quiet(_nk.reclick_color_gate, _sw, _blk_w, True, False)
+check("ein Warte-Punkt von Hand wartet weiter, auch wenn die Farbe kommt",
+      _v_w == _HOLD and 1 not in _sw.reclick_done)
+check("und das Studio sieht: wartet auf deinen Klick",
+      _nk._status_data(_sw)["point"].get("hand") is True
+      and _nk._status_data(_sw)["point"].get("wait") is True)
+_click(_sw, 110, 105, (201, 0, 0))
+_v_w2 = _quiet(_nk.reclick_color_gate, _sw, _blk_w, True, False)
+check("der Klick setzt die Stelle und erfüllt das Warten",
+      _v_w2 == _RUN and _sw.reclick_history == [(1, "placed")])

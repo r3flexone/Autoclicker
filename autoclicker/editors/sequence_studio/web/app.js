@@ -8742,6 +8742,21 @@ const TOOLS_RECLICK_KIND = {
   missing: ["cross", "rc-missing", "Punkt gibt es nicht mehr"],
 };
 
+/* Was die Runde mit einem Punkt tut, dessen Farbe noch stimmt: selbst
+ * bestaetigen (schnell) oder trotzdem fragen (zum Feinjustieren, gewuenscht am
+ * 13.12.2026). Reine Ansicht bis zum Start, deshalb im localStorage wie das
+ * kompakte Board; die Bruecke bekommt es erst mit `reclick_start`. */
+let toolsReclickByHand = false;
+try { toolsReclickByHand = localStorage.getItem("studio.reclickByHand") === "1"; }
+catch (e) { /* egal */ }
+
+function toolsSetReclickByHand(value) {
+  toolsReclickByHand = value;
+  try { localStorage.setItem("studio.reclickByHand", value ? "1" : ""); }
+  catch (e) { /* egal */ }
+  renderTools();
+}
+
 /** Der Live-Stand der Runde: wo sie steht, was dran ist, was war. */
 function toolsFillReclickOutput(target) {
   if (!target) return;
@@ -8756,12 +8771,12 @@ function toolsFillReclickOutput(target) {
   // Wort: beim Selbst-Bestätigen ist das der Unterschied zwischen „prüft
   // gerade" und „wartet auf deinen Klick". Gemeldet am 12.12.2026 — mit nur
   // „LÄUFT" wusste man nicht, ob und wo es hing. Beim Ende steht der Grund dabei.
-  const waiting = running && d.point && d.point.changed;
+  const waiting = running && d.point && (d.point.changed
+                                         || (d.point.wait && d.point.hand));
   const headText = d.orphaned ? "KEIN HAUPTPROZESS"
     : d.paused ? "PAUSIERT"
-    : waiting ? "WARTET AUF DEINEN KLICK"
-    : running && d.point && d.point.wait ? "WARTET AUF DEINEN KLICK — Punkt #" + d.point.id
-    : running && d.point && d.point.watch ? "WARTET AUF FARBE — Punkt #" + d.point.id
+    : waiting ? "WARTET AUF DEINEN KLICK" + (d.point.wait ? " — Punkt #" + d.point.id : "")
+    : running && d.point && d.point.wait ? "WARTET AUF FARBE — Punkt #" + d.point.id
     : running ? "LÄUFT — prüft Punkt " + (done + 1)
     : total ? "BEENDET" + (d.reason ? " — " + d.reason : "")
     : "NICHT GESTARTET";
@@ -8797,29 +8812,40 @@ function toolsFillReclickOutput(target) {
                             style: "color:rgb(" + p.color.join(",") + ")"}, "█") : null));
     // Der eine Fall, in dem die Runde auf dich wartet: die Stelle passt nicht
     // mehr. Er steht als eigener Kasten da, nicht als Satz im Hinweis.
-    if (p.changed && !d.paused)
+    // Von Hand gefragt heisst NICHT geändert: die Stelle kann stimmen, und
+    // der Klick darf sie trotzdem besser setzen.
+    if (p.hand && (p.changed || p.wait) && !d.paused)
+      target.appendChild(el("div", {class: "tools-rule rc-changed"},
+        el("span", {}, icon("warn", 14)),
+        el("span", {}, el("b", {}, "Von Hand — "),
+          "klick, wo der Zeiger steht (die Stelle bleibt), oder an einer "
+          + "besseren Stelle. Nur Koordinaten und Farbe des Punkts ändern sich.")));
+    else if (p.changed && !d.paused)
       target.appendChild(el("div", {class: "tools-rule rc-changed"},
         el("span", {}, icon("warn", 14)),
         el("span", {}, el("b", {}, "Geändert — "),
           "die Farbe an der alten Stelle passt nicht mehr"
           + (p.seen ? " (jetzt rgb(" + p.seen.join(", ") + "))" : "")
           + ". Fahr zur richtigen Stelle und klick dort.")));
-    // Ein Warte-Punkt nach seiner Zeitgrenze: die Farbe kam nicht, jetzt wird
-    // der nächste Klick der Punkt. Vorher (`watch`) gehen Klicks ans Spiel —
-    // ein Warten kann ein ganzer Kampf sein.
-    if (p.wait && !d.paused)
+    // Ein Warte-Punkt: dass die Farbe fehlt, ist normal — der Lauf wartet. Ein
+    // Klick setzt die Stelle neu, auch wenn sie stimmt (gewünscht am
+    // 12.12.2026: so rückt man einen Punkt an eine bessere Stelle). Geändert
+    // werden nur Koordinaten und Farbe.
+    else if (p.wait && !d.paused)
       target.appendChild(el("div", {class: "tools-rule rc-changed"},
         el("span", {}, icon("warn", 14)),
-        el("span", {}, el("b", {}, "Farbe kam nicht — "),
-          "klick die richtige Stelle. Nur Koordinaten und Farbe des Punkts "
-          + "ändern sich, der Block bleibt, wie er ist.")));
+        el("span", {}, el("b", {}, "Wartet auf Farbe — "),
+          "ein Klick setzt die Stelle neu, auch wenn sie stimmt. Nur Koordinaten "
+          + "und Farbe des Punkts ändern sich.")));
     target.appendChild(el("div", {class: "hint rc-hint"}, d.paused
       ? "Pausiert — Klicks setzen keinen Punkt, und nichts wird selbst bestätigt. "
         + "CTRL+ALT+H macht weiter."
+      : p.hand && p.wait ? "Der Lauf wartet auf deinen Klick, auch wenn die Farbe "
+        + "kommt. CTRL+ALT+K = Stelle bleibt, CTRL+ALT+H = im Spiel klicken ohne Punkt."
+      : p.hand ? "CTRL+ALT+K = Stelle bleibt, der Lauf klickt sie selbst."
       : p.changed ? "Stimmt sie doch? Dann einfach klicken, wo der Zeiger steht."
-      : p.wait ? "Stimmt die Stelle doch? CTRL+ALT+K — der Lauf wartet dann weiter."
-      : p.watch ? "Der Lauf wartet auf die Farbe. Klicks gehen solange ans Spiel; "
-        + "kommt sie in der Wartezeit des Blocks nicht, fragt die Runde."
+      : p.wait ? "Kommt die Farbe von selbst, geht es weiter. Im Spiel klicken, "
+        + "ohne den Punkt zu setzen: CTRL+ALT+H (Pause)."
       : p.color ? "Prüft die Farbe … stimmt sie, geht es von selbst weiter."
       : "Ohne gespeicherte Farbe lässt sich das nicht prüfen: stimmt die Stelle — "
         + "klicken, sonst hinfahren und dort klicken."));
@@ -8907,12 +8933,21 @@ function toolsBuildReclick() {
       + "sequence.json bleibt, wie sie war. Geändert wird ohnehin nur die "
       + "Stelle: Wartezeiten, Bedingungen, ELSE und Scans bleiben unangetastet.")));
 
+  // Eine feste Wahl aus zwei: Kacheln, kein Kästchen.
+  out.push(heading("STIMMENDE PUNKTE",
+    "Selbst bestätigen ist schnell: zeigt eine Stelle noch ihre Farbe, klickt der "
+    + "Lauf sie ohne Halt. „Jeden von Hand“ hält an jedem Punkt an — so lässt sich "
+    + "auch eine Stelle, die noch stimmt, besser setzen.", "reclick-by-hand"));
+  out.push(segment([{value: false, text: "selbst bestätigen"},
+                    {value: true, text: "jeden von Hand"}],
+                   toolsReclickByHand, toolsSetReclickByHand));
+
   const strip = el("div", {style: "display:flex;gap:8px;margin-top:4px"});
   strip.appendChild(el("button", {
     class: "btn primary",
     // Wie beim Start einer Sequenz: der Befehl geht in den Briefkasten, und ob
     // ihn jemand abholt, sieht man erst daran, dass er verschwindet.
-    onclick: async () => { await callTool("reclick_start");
+    onclick: async () => { await callTool("reclick_start", {by_hand: toolsReclickByHand});
                            mailboxFollowUp(); },
     title: "Startet die Runde im Hauptprozess — geklickt wird danach im Spiel",
   }, "Runde starten"));
