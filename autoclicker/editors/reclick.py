@@ -34,7 +34,6 @@ Punkte-Editor beim Start, und alles Weitere sind globale Hotkeys.
 import copy
 import threading
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..models import (
@@ -60,6 +59,7 @@ from ..winapi import (
 )
 from ._click_window import clicked_window
 from ._reaction import Reaction
+from ._round_result import RoundResult, file_key, where_text
 from ._round_shots import RoundShots
 from ._round_steps import ADDED, REMOVED, RoundSteps
 
@@ -193,10 +193,11 @@ def _status_data(state: AutoClickerState) -> dict:
          "old": list(placed[pid][1]) if pid in placed else None,
          "new": list(placed[pid][2]) if pid in placed else None,
          "recolored": pid in colors,
-         "where": _where(next(edits, None)) if kind in (ADDED, REMOVED) else "",
+         "where": where_text(next(edits)) if kind in (ADDED, REMOVED) else "",
          "shots": shots.names(pid) if shots is not None else {}}
         for pid, kind in history]
     data["changed"] = len(placed)
+    data["recolored"] = len(colors)
     data["added"] = sum(1 for c in changes if c.kind == ADDED)
     data["removed"] = sum(1 for c in changes if c.kind == REMOVED)
     data["auto"] = sum(1 for _pid, kind in history if kind == "auto")
@@ -211,15 +212,6 @@ def _status_data(state: AutoClickerState) -> dict:
             data["point"]["seen"] = list(check[1]) if check[1] else None
     data["stamp"] = time.time()
     return data
-
-
-def _where(change) -> str:
-    """An welcher Stelle der Sequenz sich die Reihenfolge geändert hat."""
-    if change is None:
-        return ""
-    if change.kind == ADDED:
-        return f"{change.phase}, vor „{change.label}“"
-    return change.phase
 
 
 def _write_status(state: AutoClickerState) -> None:
@@ -252,6 +244,12 @@ def reclick_heartbeat(state: AutoClickerState) -> None:
     und der Lauf steht solange in der Pause.
     """
     if not reclick_running(state):
+        with state.lock:
+            result = state.reclick_review
+        # Auch die offene Liste lebt nur hier: ist das Programm weg, kann das
+        # Studio sie nicht mehr übernehmen und soll das sagen.
+        if result is not None and time.monotonic() - _last_status >= HEARTBEAT:
+            _review_status(result, note=result.summary.get("note", ""))
         return
     if state.reclick_adding:
         _take_added(state)
@@ -342,6 +340,10 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
             return None
         if state.reclick_active:
             return None
+        if state.reclick_review is not None:
+            print(f"\n{err('Die Liste der letzten Klick-Runde ist noch offen')} "
+                  f"{hint('(CTRL+ALT+J übernimmt sie, das Studio kann sie verwerfen)')}")
+            return None
         if seq is None:
             seq = state.active_sequence
         points = {p.id: p for p in seq.points} if seq is not None else {}
@@ -371,6 +373,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
         state.reclick_target = target
         state.reclick_name = seq.name
         state.reclick_sequence = seq
+        state.reclick_file = file_key(seq)
         state.reclick_previous = state.active_sequence
         state.reclick_run = None
         state.reclick_steps = None
@@ -532,13 +535,10 @@ def _set_gates(state: AutoClickerState, active: bool) -> None:
 def _run_round(state: AutoClickerState) -> None:
     """Der Lauf der Runde — ist er durch, ist es die Runde auch.
 
-    **Übernommen wird nur nach einem regulären Ende** (`state.run_end`, gesetzt
-    vom Worker). Ein Stopp — Studio-Knopf, Notbremse, Fensterwechsel mit
-    Stopp, `click_max_total` — oder ein Fehler ist ein Abbruch, und ein
-    Abbruch ist folgenlos: die gesetzten Stellen werden verworfen, wie beim
-    Schliessen des Studios. Bis zum 13.12.2026 schrieb jedes Ende die Runde
-    als „Lauf durch“ in die Sequenz, auch eine, die man gerade wegen falsch
-    gesetzter Punkte gestoppt hatte.
+    **Jedes Ende führt zur Liste, keines speichert.** Bis zum 13.12.2026 schrieb
+    jedes Ende die Runde in die Sequenz, danach nur ein reguläres — und ein
+    Abbruch nach acht gesetzten Stellen warf alle acht weg. Seit nichts mehr
+    ohne „Übernehmen“ geschrieben wird, muss man auch nichts mehr wegwerfen.
     """
     from ..runtime.worker import sequence_worker
     try:
@@ -552,11 +552,7 @@ def _run_round(state: AutoClickerState) -> None:
             # auch noch zu sehen sein.
             if regular and shots is not None:
                 shots.finish()
-            if regular:
-                stop_reclick(state, "Lauf durch")
-            else:
-                stop_reclick(state, f"Lauf beendet ({why}) — Runde verworfen",
-                             apply_result=False)
+            stop_reclick(state, "Lauf durch" if regular else f"Lauf beendet ({why})")
 
 
 def _restore_previous(state: AutoClickerState) -> None:
@@ -583,7 +579,7 @@ KEYS = (
     ("CTRL+ALT+K",       "überspringen",  "die Wartezeit — am Punkt selbst wie ESC"),
     ("CTRL+ALT+U",       "zurück",        "den letzten Eintrag zurücknehmen"),
     ("CTRL+ALT+H",       "pausieren",     "Lauf anhalten, im Spiel navigieren"),
-    ("CTRL+ALT+J",       "übernehmen",    "fertig — JETZT wird geschrieben"),
+    ("CTRL+ALT+J",       "fertig",        "Liste zeigen — noch einmal: alles übernehmen"),
 )
 
 
@@ -606,13 +602,12 @@ def _banner(name: str, count: int, target: str, others: list) -> None:
               f"{hint(why)}")
     print()
     # **Der wichtigste Satz steht allein.** Alles bleibt in der Schwebe, bis
-    # jemand übernimmt — wer das nicht weiss, hält eine abgebrochene Runde für
-    # gespeichert oder umgekehrt.
-    print(f"  {warn('Geschrieben wird erst am Ende des Laufs')} oder beim Übernehmen "
-          f"({col('CTRL+ALT+J', 'yellow')}).")
-    print("  Lauf gestoppt, Studio-Fenster zu, Programm aus oder „Verwerfen“ "
-          "im Studio = die Runde ist")
-    print("  weg und sequence.json bleibt, wie sie war.")
+    # jemand übernimmt — wer das nicht weiss, hält eine beendete Runde für
+    # gespeichert.
+    print(f"  {warn('Gespeichert wird nur, was du übernimmst.')} Am Ende des Laufs kommt "
+          "eine Liste aller Änderungen.")
+    print("  Studio-Fenster zu oder Programm aus = die Liste ist weg und sequence.json "
+          "bleibt, wie sie war.")
     print("  Wartet ein Block auf eine Farbe, die nicht kommt: die richtige Stelle "
           "klicken.")
     if others:
@@ -621,17 +616,16 @@ def _banner(name: str, count: int, target: str, others: list) -> None:
 
 
 def stop_reclick(state: AutoClickerState, reason: str = "beendet",
-                 apply_result: bool = True) -> None:
-    """Beendet die Runde samt ihrem Lauf und schreibt das Ergebnis — oder wirft es weg.
+                 keep: bool = True) -> None:
+    """Beendet die Runde samt ihrem Lauf und legt das Ergebnis zur Prüfung vor.
 
-    **Erst hier wird die Sequenz geändert.** Während der Runde stehen die
-    neuen Stellen in `reclick_set` und in der Kopie, die der Lauf abspielt;
-    die Punkte der Sequenz selbst sind unangetastet. `apply_result=False`
-    heisst deshalb schlicht: Liste und Kopie weg, fertig.
+    **Geschrieben wird hier nichts.** Während der Runde stehen die neuen Stellen
+    in `reclick_set` und in der Kopie, die der Lauf abspielt; danach steht das
+    Ergebnis in `reclick_review`, bis jemand es übernimmt (`apply_review`) oder
+    verwirft. `keep=False` heisst: gleich verwerfen.
 
     Stufen: Abschluss einsammeln → Runde abnehmen (`_take_round`) → Lauf
-    beenden und die vorige Sequenz zurück → anwenden und speichern
-    (`_save_round`) → Stand fürs Studio und Meldung.
+    beenden und die vorige Sequenz zurück → Liste vorlegen, Stand fürs Studio.
     """
     # **Der Abschluss wird eingesammelt, bevor die Listen geleert werden.**
     # Danach ist der Verlauf weg, und das Fenster zeigte eine leere Runde —
@@ -647,47 +641,20 @@ def stop_reclick(state: AutoClickerState, reason: str = "beendet",
     _reported_windows.clear()
     _end_run(state, taken.thread)
     _restore_previous(state)
+    pending = keep and taken.found
     with state.lock:
         state.reclick_run = None
         state.reclick_previous = None
-    if apply_result:
-        _apply(state, taken)
-    found = taken.found
-    saved = _save_round(state, taken.sequence) if found and apply_result else False
-
-    if summary is not None:
-        summary.update({"active": False, "paused": False, "point": {},
-                        "phase": "", "until": None, "reason": reason,
-                        "applied": bool(apply_result and (saved or not found)),
-                        "stamp": time.time()})
-        try:
-            atomic_write(_STATUS_PATH, compact_json(summary))
-        except (OSError, TypeError, ValueError):
-            pass
-    _print_round_result(reason, taken, apply_result, saved)
-
-
-@dataclass
-class _RoundResult:
-    """Was eine beendete Runde ergeben hat — noch nirgends geschrieben."""
-    sequence: Sequence
-    thread: object = None
-    placed: list = field(default_factory=list)      # (Punkt-ID, alt, neu, Farbe)
-    colors: dict = field(default_factory=dict)      # Punkt-ID → neue Farbe
-    steps: object = None                            # `RoundSteps`
-    remaining: int = 0                              # nicht mehr geprüfte Punkte
-
-    @property
-    def changes(self) -> list:
-        return self.steps.changes if self.steps is not None else []
-
-    @property
-    def found(self) -> bool:
-        return bool(self.placed or self.colors or self.changes)
+        state.reclick_review = taken if pending else None
+    taken.summary = {**(summary or {}), "active": False, "paused": False, "point": {},
+                     "phase": "", "until": None, "reason": reason}
+    _review_status(taken, review=taken.entries() if pending else [], applied=False,
+                   discarded=taken.found and not keep)
+    _print_round_end(reason, taken, pending)
 
 
 def _take_round(state: AutoClickerState):
-    """Die Runde beenden und ihre Listen leeren: ihr `_RoundResult`, oder None,
+    """Die Runde beenden und ihre Listen leeren: ihr `RoundResult`, oder None,
     wenn keine lief. Ein wartender Lauf wird dabei geweckt — er sieht die Runde
     beendet und hält an."""
     with state.lock:
@@ -695,10 +662,11 @@ def _take_round(state: AutoClickerState):
             return None
         state.reclick_active = False
         state.reclick_paused = False
-        result = _RoundResult(
+        result = RoundResult(
             sequence=state.reclick_sequence, thread=state.reclick_thread,
             placed=list(state.reclick_set), colors=dict(state.reclick_colors),
-            steps=state.reclick_steps,
+            steps=state.reclick_steps, shots=state.reclick_shots,
+            file=state.reclick_file,
             remaining=len(state.reclick_points) - state.reclick_index)
         state.reclick_steps = None
         state.reclick_adding = False
@@ -737,30 +705,6 @@ def _end_run(state: AutoClickerState, thread) -> None:
         thread.join(timeout=STOP_WAIT)
 
 
-def _apply(state: AutoClickerState, result: _RoundResult) -> None:
-    """Das Ergebnis in die Sequenz schreiben (nur im Speicher)."""
-    from ..persistence.sequences import resolve
-    with state.lock:
-        points = {p.id: p for p in result.sequence.points}
-        for point_id, _old, new, new_color in result.placed:
-            point = points.get(point_id)
-            if point is None:
-                continue
-            point.x, point.y = new
-            # Die Farbe gehört zur Position — aber nur, wenn der Punkt vorher
-            # eine hatte. Sonst schliche sich ein Farb-Trigger ein, den
-            # niemand gesetzt hat. Dieselbe Regel wie in `walk_points`.
-            if point.color and new_color:
-                point.color = new_color
-        for point_id, new_color in result.colors.items():
-            if point_id in points and points[point_id].color:
-                points[point_id].color = new_color
-        if result.changes:
-            result.steps.apply()
-            # Ein neuer Schritt trägt seine Stelle erst nach dem Auflösen.
-            resolve({p.id: p for p in result.sequence.points}, result.sequence, quiet=True)
-
-
 def _save_round(state: AutoClickerState, target_sequence) -> bool:
     """Die Zielsequenz schreiben und eine geladene Fassung derselben nachziehen.
 
@@ -772,11 +716,8 @@ def _save_round(state: AutoClickerState, target_sequence) -> bool:
     **Ob es geklappt hat, steht in der Meldung UND im Stand fuer das Studio.**
     `save_sequence_file` meldet seinen Fehler selbst — aber darunter stand
     trotzdem „gespeichert", und `.reclick.json` sagte `applied: True` ueber
-    einer Datei, die nicht geschrieben wurde. Im Speicher sind die Punkte
-    dann gesetzt, auf der Platte nicht; der naechste Start klickt daneben.
+    einer Datei, die nicht geschrieben wurde.
     """
-    if target_sequence is None:
-        return False
     from ..persistence import activate_sequence, save_sequence_file, sequence_file
     saved = save_sequence_file(target_sequence, sequence_file(target_sequence.name))
     # **Eine Runde aus dem Studio arbeitet auf einer eigenen Kopie von der
@@ -792,39 +733,110 @@ def _save_round(state: AutoClickerState, target_sequence) -> bool:
     return saved
 
 
-def _print_round_result(reason: str, result: _RoundResult, apply_result: bool,
-                        saved: bool) -> None:
-    placed, remaining = result.placed, result.remaining
+def _print_round_end(reason: str, result: RoundResult, pending: bool) -> None:
+    """Was die Runde ergeben hat — und dass davon noch nichts geschrieben ist."""
     print(f"\n{col('[NACHKLICK]', 'cyan')} {reason}.")
-    fate = ("verworfen" if not apply_result
-            else "gespeichert" if saved else "NICHT gespeichert")
-    for change in result.changes:
-        what = "Neuer Klick" if change.kind == ADDED else "Klick entfernt"
-        print(f"  {what}: „{change.entry.step.name}“ ({_where(change)}) — {fate}.")
-    if result.colors:
-        print(f"  {len(result.colors)} bestätigte Stelle(n) mit neuer Farbe — {fate}.")
-    if not placed:
+    rows = result.entries()
+    if not rows:
         print("  Keine Stelle verschoben.")
-    elif not apply_result:
-        print(f"  {warn(f'{len(placed)} gesetzte Stelle(n) verworfen')} "
+    elif not pending:
+        print(f"  {warn(f'{len(rows)} Änderung(en) verworfen')} "
               f"{hint('— sequence.json ist unverändert.')}")
-    elif not saved:
-        print(f"  {err(f'{len(placed)} Punkt(e) neu gesetzt, aber NICHT gespeichert')} "
-              f"{hint('— im Speicher gesetzt; CTRL+ALT+E → done schreibt die Sequenz erneut.')}")
     else:
-        print(f"  {ok(f'{len(placed)} Punkt(e) neu gesetzt und gespeichert.')}")
-        for point_id, old_pos, new, _f in placed[:12]:
-            print(hint(f"     #{point_id}  ({old_pos[0]}, {old_pos[1]}) → "
-                       f"({new[0]}, {new[1]})"))
-        if len(placed) > 12:
-            print(hint(f"     … und {len(placed) - 12} weitere"))
-        print(hint("  Jeder Schritt, der sie benutzt, zieht beim nächsten Lauf mit."))
-    if remaining > 0 and apply_result:
-        print(hint(f"  {remaining} Punkt(e) standen noch aus — sie blieben, wo sie waren."))
+        print(f"  {warn('Noch nichts gespeichert.')} Das würde sich ändern:")
+        for row in rows:
+            print(f"     #{row['id']} „{row['name']}“  {row['text']}")
+        print(f"  {col('CTRL+ALT+J', 'yellow')} übernimmt alles — im Studio lässt sich "
+              "Einzelnes abwählen oder alles verwerfen.")
+    if result.remaining > 0 and pending:
+        print(hint(f"  {result.remaining} Punkt(e) standen noch aus — sie blieben, "
+                   "wo sie waren."))
     # Gemeldet am 12.12.2026: nach dem Beenden war nicht zu sehen, ob ein
     # neuer Start mittendrin weitermacht. Er tut es nie.
     print(hint("  Der Lauf der Runde ist gestoppt — eine neue Runde fängt von vorn an."))
 
+
+def review_open(state: AutoClickerState) -> bool:
+    """Wartet die Liste einer beendeten Runde auf eine Entscheidung?"""
+    with state.lock:
+        return state.reclick_review is not None
+
+
+def apply_review(state: AutoClickerState, off=(), delays=None) -> bool:
+    """Die Liste übernehmen — der einzige Weg, auf dem die Runde etwas schreibt.
+
+    Scheitert es, bleibt die Liste offen: sie ist alles, was von der Runde noch
+    da ist, und ein zweiter Versuch kostet einen Tastendruck.
+    """
+    with state.lock:
+        result, running = state.reclick_review, state.is_running
+    if result is None:
+        return False
+    note = _review_blocked(result, running)
+    if not note:
+        with state.lock:
+            count = result.apply(off, delays)
+        if not _save_round(state, result.sequence):
+            with state.lock:
+                result.undo()
+            note = "Speichern hat nicht geklappt — noch einmal übernehmen (CTRL+ALT+J)."
+    if note:
+        print(f"\n{err('NICHT gespeichert.')} {note} {hint('Die Liste bleibt offen.')}")
+        _review_status(result, note=note)
+        return False
+    with state.lock:
+        state.reclick_review = None
+    print(f"\n{ok('Übernommen und gespeichert.')} {_count_text(count)}")
+    print(hint("  Jeder Schritt, der eine Stelle benutzt, zieht beim nächsten Lauf mit."))
+    result.summary.update(count)
+    _review_status(result, review=[], applied=True)
+    return True
+
+
+def _review_blocked(result: RoundResult, running: bool) -> str:
+    """Warum die Liste gerade nicht übernommen werden kann — "" heisst: sie kann."""
+    if running:
+        # Ein Lauf spielt womöglich gerade diese Sequenz.
+        return "Es läuft gerade eine Sequenz — erst stoppen, dann übernehmen."
+    if file_key(result.sequence) != result.file:
+        # Die Runde hielte sonst den Stand von vor der Änderung dagegen.
+        return ("Die Sequenz wurde seit dem Start der Runde geändert und gespeichert, "
+                "Übernehmen würde das überschreiben. Liste verwerfen und die Runde "
+                "noch einmal machen.")
+    return ""
+
+
+def _count_text(count: dict) -> str:
+    """„2 Stellen verschoben, 1 Klick neu“ — nur, was es gab."""
+    parts = [f"{count[kind]} {one if count[kind] == 1 else many}" for kind, one, many in (
+        ("changed", "Stelle verschoben", "Stellen verschoben"),
+        ("recolored", "Farbe erneuert", "Farben erneuert"),
+        ("added", "Klick neu", "Klicks neu"),
+        ("removed", "Klick entfernt", "Klicks entfernt")) if count[kind]]
+    return ", ".join(parts) or "Alles abgewählt, nichts geändert."
+
+
+def discard_review(state: AutoClickerState, reason: str) -> bool:
+    """Die Liste wegwerfen. Es gibt nichts zurückzudrehen — geschrieben war nichts."""
+    with state.lock:
+        result, state.reclick_review = state.reclick_review, None
+    if result is None:
+        return False
+    print(f"\n{warn('Liste der Klick-Runde verworfen')} "
+          f"{hint(f'({reason}) — sequence.json ist unverändert.')}")
+    _review_status(result, review=[], applied=False, discarded=True, reason=reason)
+    return True
+
+
+def _review_status(result: RoundResult, **changes) -> None:
+    """Der Stand einer beendeten Runde fürs Studio."""
+    global _last_status
+    _last_status = time.monotonic()
+    result.summary.update({"note": "", **changes, "stamp": time.time()})
+    try:
+        atomic_write(_STATUS_PATH, compact_json(result.summary))
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 def reclick_pause(state: AutoClickerState) -> None:

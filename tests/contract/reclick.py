@@ -57,6 +57,12 @@ def _active(state, seq, points, target_window=""):
     state.config.window_focus_title = target_window
 
 
+def _accept(state):
+    """Zweimal CTRL+ALT+J: Runde beenden, dann die Liste übernehmen."""
+    _hd.handle_record_sequence(state)
+    _hd.handle_record_sequence(state)
+
+
 def _simple(state, name, points, target_window=""):
     """Eine Runde über eine Phase, die jeden Punkt einmal klickt — gerüstet."""
     _active(state, _SEQ(name=name, loop_phases=[_PHASE(name="A", steps=[
@@ -203,7 +209,7 @@ _pause(_s)
 check("weiter heisst: der Lauf auch", not _s.pause_event.is_set())
 _click(_s, 999, 999, None)
 check("nach der Pause zählt er wieder", _s.reclick_answer == (999, 999, None))
-_stop(_s, "Test", apply_result=False)
+_stop(_s, "Test", keep=False)
 
 
 # ---------------------------------------------------------------------------
@@ -352,7 +358,7 @@ try:
         if _sg.reclick_check is not None:
             break
         _time.sleep(0.01)
-    _quiet(_stop, _sg, "Test", apply_result=False)
+    _quiet(_stop, _sg, "Test", keep=False)
     _waiter.join(5)
     check("eine beendete Runde lässt den wartenden Lauf anhalten", _result == ["stop"])
     check("und eine beendete Runde klickt nichts mehr",
@@ -387,7 +393,7 @@ try:
         _nk._last_status = _time.monotonic()
         _nk.reclick_heartbeat(_sf)
         check("aber nicht öfter als nötig", len(_beats) == 1)
-        _quiet(_stop, _sf, "Test", apply_result=False)
+        _quiet(_stop, _sf, "Test", keep=False)
         _nk._last_status = 0.0
         _beats.clear()
         _nk.reclick_heartbeat(_sf)
@@ -454,7 +460,7 @@ section("Nachklicken: ein echter Lauf mit gestelltem Bildschirm")
 
 # Der ganze Weg: start_reclick → Worker → Prüfung vor jedem Klick → Nutzer
 # klickt die geänderte Stelle → der nächste Durchlauf klickt dort → Ende des
-# Laufs → übernommen und gespeichert → die vorige Sequenz ist wieder geladen.
+# Laufs → die Liste steht da → übernommen → die vorige Sequenz ist geladen.
 _screen_l = {(100, 100): (200, 10, 10), (300, 300): (40, 40, 40)}
 _sent_l = []
 _real_l = (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook,
@@ -503,7 +509,12 @@ try:
     check("am Ende des Laufs ist die Runde vorbei",
           not _sl.reclick_active and _sl.click_gate is None)
     _disk_l = {p.id: p for p in _load_l(_path_l).points}
-    check("die geänderte Stelle ist übernommen und gespeichert",
+    check("auch nach einem vollständigen Lauf ist nichts gespeichert",
+          (_disk_l[2].x, _disk_l[2].y) == (300, 300) and _nk.review_open(_sl)
+          and "Noch nichts gespeichert" in _out_l.getvalue())
+    _quiet(_hd.handle_record_sequence, _sl)
+    _disk_l = {p.id: p for p in _load_l(_path_l).points}
+    check("CTRL+ALT+J übernimmt und speichert die geänderte Stelle",
           (_disk_l[2].x, _disk_l[2].y) == (250, 260) and _disk_l[2].color == (11, 201, 9))
     check("die übrigen stehen, wo sie waren",
           (_disk_l[1].x, _disk_l[1].y) == (100, 100)
@@ -515,12 +526,12 @@ try:
 finally:
     # Kein Thread überlebt seinen Test — auch nicht, wenn er hier rot wurde.
     if _sl.reclick_active:
-        _quiet(_stop, _sl, "Test", apply_result=False)
+        _quiet(_stop, _sl, "Test", keep=False)
     (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook,
      _nk.remove_mouse_hook, _act_g.send_click) = _real_l
 
 
-section("Nachklicken: ein gestoppter oder abgestürzter Lauf wird verworfen")
+section("Nachklicken: auch nach Stopp oder Absturz bleibt die Liste")
 
 # Übernommen wird nur nach einem regulären Ende. Bis zum 13.12.2026 schrieb
 # JEDES Ende des Laufs die Runde als „Lauf durch“ in die Sequenz — auch eines
@@ -580,7 +591,7 @@ def _aborted_round(how):
         return state, path, out.getvalue(), before, load
     finally:
         if state.reclick_active:
-            _quiet(_stop, state, "Test", apply_result=False)
+            _quiet(_stop, state, "Test", keep=False)
         (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook,
          _nk.remove_mouse_hook, _act_g.send_click) = real
 
@@ -590,10 +601,13 @@ for _how, _label in (("stop", "Stoppen"), ("error", "ein Fehler")):
     _disk_a = {p.id: p for p in _load_a(_path_a).points}
     check(f"nach {_label} ist die Runde vorbei",
           not _sa.reclick_active and _sa.click_gate is None and not _sa.is_running)
-    check(f"nach {_label} bleibt die von Hand gesetzte Stelle draussen",
+    check(f"nach {_label} ist nichts geschrieben",
           (_disk_a[1].x, _disk_a[1].y) == (100, 100))
-    check(f"nach {_label} sagt die Runde, dass sie verworfen ist",
-          "verworfen" in _out_a and "Lauf durch" not in _out_a)
+    check(f"nach {_label} sagt die Runde, woran es lag",
+          "Lauf beendet (" in _out_a and "Lauf durch" not in _out_a)
+    check(f"nach {_label} steht die gesetzte Stelle in der Liste",
+          _sa.reclick_review is not None
+          and [e["key"] for e in _sa.reclick_review.entries()] == ["point-1"])
     check(f"nach {_label} ist wieder geladen, was vorher geladen war",
           _sa.active_sequence is _before_a)
     check(f"nach {_label} meldet der Lauf ein irreguläres Ende",
@@ -612,7 +626,7 @@ try:
     _s4 = _simple(_ST(), "Ruhig", [_point(1, 10, 10)])
     _hd.handle_toggle(_s4)
     check("ein Start während der Runde startet keinen Worker", _started == [])
-    _stop(_s4, "Test", apply_result=False)
+    _stop(_s4, "Test", keep=False)
 
     # Gegenprobe: ohne laufende Runde startet derselbe Griff sehr wohl.
     _hd.handle_toggle(_s4)
@@ -690,7 +704,7 @@ try:
     check("ein Klick, der das Spiel erst nach vorn holt, zählt",
           _s6.reclick_answer == (321, 123, None))
     _clicked[0] = None
-    _stop(_s6, "Test", apply_result=False)
+    _stop(_s6, "Test", keep=False)
 
     # Ohne auffindbares Fenster wird NICHT gefiltert: ein Filter, der alles
     # wegwirft, sieht aus wie ein kaputter Hook.
@@ -701,7 +715,7 @@ try:
     _foreground[0] = "Irgendwas"
     _click(_s7, 55, 66, None)
     check("und jeder Klick zählt", _s7.reclick_answer == (55, 66, None))
-    _stop(_s7, "Test", apply_result=False)
+    _stop(_s7, "Test", keep=False)
 finally:
     _kf.get_foreground_window_title = _real_title
     _kf.get_window_title_at = _real_under
@@ -720,7 +734,7 @@ check("ein Pixel daneben zählt als bestätigt, nicht als Änderung",
 check("die Toleranz ist winzig — eine gewollte Korrektur ist nie so klein",
       _nk.MATCH_TOLERANCE <= 2)
 _quiet(_correct, _s8, 2, 900, 950, None)
-_stop(_s8, "übernommen")
+_accept(_s8)
 check("eine echte Korrektur wird erfasst und beim Übernehmen geschrieben",
       (_s8.points[1].x, _s8.points[1].y) == (900, 950))
 check("die bestätigte Stelle bleibt exakt stehen",
@@ -736,7 +750,7 @@ section("Nachklicken: geschrieben wird erst am Schluss — und nur auf Übernehm
 _s9 = _simple(_ST(), "Weg", [_point(1, 100, 100, (1, 2, 3)), _point(2, 200, 200)])
 _quiet(_correct, _s9, 1, 3030, 16, (99, 99, 99))        # Titelleiste erwischt
 check("die Stelle ist erfasst", len(_s9.reclick_set) == 1)
-_stop(_s9, "Fenster zu", apply_result=False)
+_stop(_s9, "Fenster zu", keep=False)
 check("verworfen lässt den Punkt in Ruhe",
       (_s9.points[0].x, _s9.points[0].y) == (100, 100) and _s9.points[0].color == (1, 2, 3))
 check("und schreibt nichts auf Platte", not Path("sequences/weg/sequence.json").exists())
@@ -744,7 +758,7 @@ check("und schreibt nichts auf Platte", not Path("sequences/weg/sequence.json").
 # Gegenprobe: dieselbe Runde, übernommen.
 _ruesten(_s9)
 _quiet(_correct, _s9, 1, 640, 480, (99, 99, 99))
-_stop(_s9, "übernommen")
+_accept(_s9)
 check("übernommen wandert die Stelle in den Punkt",
       (_s9.points[0].x, _s9.points[0].y) == (640, 480))
 check("und JETZT steht sie auf Platte", Path("sequences/weg/sequence.json").exists())
@@ -755,7 +769,7 @@ check("hatte der Punkt eine Farbe, zieht die gemessene mit",
 # ein Farb-Trigger ein, den niemand gesetzt hat (dieselbe Regel wie walk).
 _s9b = _simple(_ST(), "Ohne", [_point(1, 100, 100)])
 _quiet(_correct, _s9b, 1, 300, 300, (99, 99, 99))
-_stop(_s9b, "übernommen")
+_accept(_s9b)
 check("ein Punkt ohne Farbe bekommt keine",
       (_s9b.points[0].x, _s9b.points[0].y) == (300, 300) and _s9b.points[0].color is None)
 
@@ -810,7 +824,7 @@ _js_keys = _re_nk.findall(r'\["(ESC|CTRL\+ALT\+(?:SHIFT\+)?\w)",\s*"([^"]+)"', _
 check("das Studio nennt dieselben Tasten in derselben Reihenfolge",
       _js_keys == [(t_[0], t_[1]) for t_ in _nk.KEYS])
 check("und CTRL+ALT+J ist das Übernehmen",
-      _nk.KEYS[-1][0] == "CTRL+ALT+J" and "übernehm" in _nk.KEYS[-1][1])
+      _nk.KEYS[-1][0] == "CTRL+ALT+J" and "übernehmen" in _nk.KEYS[-1][2])
 
 
 # ---------------------------------------------------------------------------
@@ -866,7 +880,7 @@ check("und der Stand nennt die Phase, an der die Anzeige hängt", _st3["phase"] 
 with _s12.lock:
     _s12.reclick_check = None
 
-_quiet(_stop, _s12, "Lauf durch", apply_result=False)
+_quiet(_stop, _s12, "Lauf durch", keep=False)
 _st4 = _state()
 check("die abgeschlossene Runde bleibt lesbar", _st4["active"] is False)
 check("und sagt, warum sie zu Ende ist", _st4.get("reason") == "Lauf durch")
@@ -881,7 +895,7 @@ _quiet(_returned, _s13)
 check("zurueck nimmt den Eintrag wieder heraus",
       _s13.reclick_history == [] and _s13.reclick_index == 0 and _s13.reclick_set == [])
 check("und der Punkt wird beim nächsten Mal von Hand gefragt", 1 in _s13.reclick_manual)
-_quiet(_stop, _s13, "Test", apply_result=False)
+_quiet(_stop, _s13, "Test", keep=False)
 
 
 # ---------------------------------------------------------------------------
@@ -918,7 +932,7 @@ try:
         buffer = _io_sv.StringIO()
         try:
             with _cl_sv.redirect_stdout(buffer):
-                _stop(st, "übernommen")
+                _accept(st)
         finally:
             _pseq.atomic_write = old_write
         with open(_nk.RECLICK_STATUS_FILE, "r", encoding="utf-8") as f:
@@ -933,7 +947,7 @@ try:
     _txt_bad, _st_bad = _round(False)
     check("gescheitert: die Meldung sagt NICHT gespeichert",
           "NICHT gespeichert" in _txt_bad and "und gespeichert." not in _txt_bad)
-    check("und nennt den Weg, es nachzuholen", "CTRL+ALT+E" in _txt_bad)
+    check("und nennt den Weg, es nachzuholen", "CTRL+ALT+J" in _txt_bad)
     check("der Stand fuer das Studio sagt applied: False",
           _st_bad["active"] is False and _st_bad["applied"] is False)
 finally:
@@ -970,7 +984,7 @@ try:
         _activate_st(_s_st, _load_st(_path_st))             # Hauptprozess hat Farm geladen
         _ruesten(_s_st, _load_st(_path_st))                 # Runde aus dem Studio: eigene Kopie
         _correct(_s_st, 1, 500, 500, None)
-        _stop(_s_st, "übernommen")
+        _accept(_s_st)
     _disk_st = _load_st(_path_st).points[0]
     _mem_st = _s_st.active_sequence.points[0]
     check("übernommen steht die neue Stelle auf der Platte",
@@ -1544,7 +1558,7 @@ check("zurück holt auch die alte Farbe", _sk.reclick_colors == {}
       and _sk.reclick_run.points[0].color == (10, 20, 30))
 _quiet(_correct, _sk, 1, 100, 100, (90, 20, 30))
 _quiet(_correct, _sk, 2, 200, 200, (90, 20, 30))
-_quiet(_stop, _sk, "übernommen")
+_quiet(_accept, _sk)
 check("übernommen wird sie gespeichert, auch ohne verschobene Stelle",
       _sk.points[0].color == (90, 20, 30)
       and _state()["applied"] is True
@@ -1552,7 +1566,7 @@ check("übernommen wird sie gespeichert, auch ohne verschobene Stelle",
 check("ein Punkt ohne Farbe bekommt auch so keine", _sk.points[1].color is None)
 _sk2 = _simple(_ST(), "Farbe2", [_point(1, 100, 100, (10, 20, 30))])
 _quiet(_correct, _sk2, 1, 100, 100, (90, 20, 30))
-_quiet(_stop, _sk2, "Test", apply_result=False)
+_quiet(_stop, _sk2, "Test", keep=False)
 check("verworfen bleibt die alte", _sk2.points[0].color == (10, 20, 30))
 
 
@@ -1580,7 +1594,7 @@ try:
     check("und danach sofort zurückgegeben", _grabs == [True, False])
     _nk._open_question(_se, 1, "click", "ask")
     _main_esc._sync_escape(_se)
-    _quiet(_stop, _se, "Test", apply_result=False)
+    _quiet(_stop, _se, "Test", keep=False)
     _main_esc._sync_escape(_se)
     check("auch das Ende der Runde gibt sie zurück", _grabs == [True, False, True, False])
 finally:
@@ -1649,10 +1663,11 @@ def _edited_round(act, steps=(1, 2, 3), repeat=2):
             act(state, at)
             if thread is not None:
                 thread.join(15)
+            _nk.apply_review(state)
         return state, sent, load(path), out.getvalue()
     finally:
         if state.reclick_active:
-            _quiet(_stop, state, "Test", apply_result=False)
+            _quiet(_stop, state, "Test", keep=False)
         (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook, _nk.remove_mouse_hook,
          _act_g.send_click, _nk.ADDED_DELAY) = real
 
@@ -1701,7 +1716,7 @@ check("in der Datei steht der neue Schritt an seinem Platz, der entfernte ist we
 check("mit seiner Wartezeit und seiner Farbe",
       _steps_e[1].delay_before == 0.05 and _disk_e.points[-1].color == (9, 9, 9))
 check("die Wiederholungen der Phase sind unberührt", _disk_e.loop_phases[0].repeat == 2)
-check("der Abschluss nennt beide", "Neuer Klick" in _out_e and "Klick entfernt" in _out_e)
+check("der Abschluss nennt beide", "neuer Klick" in _out_e and "Klick entfernt" in _out_e)
 
 
 def _user_undo(state, at):
@@ -1767,7 +1782,159 @@ check("wartet die Runde auf den neuen Knopf, gehört es ihr", _nk.wants_escape(_
 _quiet(_nk.reclick_keep, _sw_)
 check("und bricht das Einfügen ab",
       not _sw_.reclick_adding and not _sw_.pause_event.is_set())
-_quiet(_stop, _sw_, "Test", apply_result=False)
+_quiet(_stop, _sw_, "Test", keep=False)
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: vor dem Speichern kommt die Liste")
+
+# Abgenommen am 16.12.2026: gespeichert wird nur, was man in der Liste stehen
+# lässt — einzeln abwählbar, die Wartezeit eines neuen Klicks änderbar.
+from autoclicker.persistence import load_sequence_file as _load_r, sequence_file as _file_r
+
+
+def _listed(name):
+    """Eine beendete Runde mit allem: P1 verschoben, P2 neue Farbe, ein Klick
+    dazu (#4, vor P2), P3 entfernt — und einer, der kam und wieder ging (#5)."""
+    state = _ST()
+    seq = _SEQ(name=name, loop_phases=[_PHASE(name="Raid", steps=[
+        _STEP(point_id=1), _STEP(point_id=2), _STEP(point_id=3)])],
+        points=[_point(1, 100, 100, (1, 2, 3)), _point(2, 200, 200, (9, 9, 9)),
+                _point(3, 300, 300)])
+    _file_r(name).parent.mkdir(parents=True, exist_ok=True)
+    from autoclicker.persistence import save_sequence_file
+    save_sequence_file(seq, _file_r(name))
+    seq = _load_r(_file_r(name))
+    _active(state, seq, seq.points)
+    _ruesten(state)
+    run = state.reclick_run = _nk.run_copy(seq)
+    plan = state.reclick_steps = _RSteps(seq, run)
+    _correct(state, 1, 150, 160, (4, 5, 6))
+    _correct(state, 2, 200, 200, (90, 9, 9))
+    _first, second, third = run.loop_phases[0].steps
+    run.points += [_point(4, 400, 410, (7, 7, 7), "Neu"), _point(5, 50, 50)]
+    plan.insert_before(second, _STEP(point_id=4, delay_before=2.0), True)
+    plan.remove(third)
+    passing = _STEP(point_id=5)
+    plan.insert_before(second, passing, True)
+    plan.remove(passing)
+    return state, seq
+
+
+def _on_disk(name):
+    seq = _load_r(_file_r(name))
+    return ([s.point_id for s in seq.loop_phases[0].steps],
+            {p.id: (p.x, p.y) for p in seq.points}, seq)
+
+
+_sr, _seq_r = _quiet(_listed, "Liste")
+_bytes_r = _file_r("Liste").read_bytes()
+_quiet(_stop, _sr, "Lauf durch")
+_rows_r = _state()["review"]
+check("die Liste nennt jede Änderung, und was sich aufhebt, nicht",
+      [r_["key"] for r_ in _rows_r] == ["point-1", "color-2", "step-0", "step-1"])
+check("mit einem Satz, den man ohne Nachschlagen versteht",
+      _rows_r[0]["text"] == "(100, 100) → (150, 160)"
+      and _rows_r[2]["text"] == "neuer Klick · Raid, vor „P2“"
+      and _rows_r[3]["text"].startswith("Klick entfernt"))
+check("eine Wartezeit hat nur der neue Klick",
+      [r_.get("delay") for r_ in _rows_r] == [None, None, 2.0, None])
+check("bis dahin ist keine Datei angefasst",
+      _file_r("Liste").read_bytes() == _bytes_r and not _state()["applied"])
+
+# Eine zweite Runde überschriebe die Liste.
+check("solange sie offen ist, beginnt keine neue Runde",
+      _quiet(_ruesten, _sr) is None and not _sr.reclick_active)
+_nk._last_status = 0.0
+_stamp_r = _state()["stamp"]
+_time.sleep(0.02)
+_nk.reclick_heartbeat(_sr)
+check("die offene Liste meldet sich weiter am Leben",
+      _state()["stamp"] > _stamp_r and len(_state()["review"]) == 4)
+
+# Ein Lauf auf derselben Sequenz: jetzt übernehmen hiesse, sie ihm umzubauen.
+_sr.is_running = True
+check("während eines Laufs wird nicht übernommen",
+      not _quiet(_nk.apply_review, _sr) and _nk.review_open(_sr)
+      and "läuft" in _state()["note"])
+_sr.is_running = False
+
+# Scheitert das Schreiben, muss danach auch der SPEICHER der alte sein — sonst
+# schreibt das nächste save_points() etwas, das man inzwischen abgewählt hat.
+import autoclicker.persistence.sequences as _pseq_r
+_real_write_r = _pseq_r.atomic_write
+
+
+def _no_disk(*a, **k):
+    raise OSError("Platte voll")
+
+
+_pseq_r.atomic_write = _no_disk
+try:
+    _failed_r = _quiet(_nk.apply_review, _sr, (), {"step-0": 7.0})
+finally:
+    _pseq_r.atomic_write = _real_write_r
+check("scheitert das Speichern, bleibt die Liste offen und sagt es",
+      _failed_r is False and _nk.review_open(_sr)
+      and "nicht geklappt" in _state()["note"] and len(_state()["review"]) == 4)
+check("und im Speicher steht wieder der alte Stand",
+      [s.point_id for s in _seq_r.loop_phases[0].steps] == [1, 2, 3]
+      and [(p.id, p.x, p.color) for p in _seq_r.points]
+      == [(1, 100, (1, 2, 3)), (2, 200, (9, 9, 9)), (3, 300, None)]
+      and _sr.points is _seq_r.points
+      and _seq_r.loop_phases[0].steps[0].x == 100)
+
+# Der Weg aus dem Studio: abgewählt sind die Stelle und das Entfernen.
+_quiet(_hd.command_reclick_stop, _sr,
+       {"discard": "0", "off": ["point-1", "step-1"], "delays": {"step-0": 3.5}})
+_steps_r, _pos_r, _disk_r = _on_disk("Liste")
+check("abgewählt bleibt die Stelle, wo sie war", _pos_r[1] == (100, 100))
+check("abgewählt bleibt der Klick in der Sequenz", _steps_r == [1, 4, 2, 3])
+check("angehakt kommt der neue Klick mit der geänderten Wartezeit",
+      _pos_r.get(4) == (400, 410) and _disk_r.loop_phases[0].steps[1].delay_before == 3.5)
+check("was sich aufhob, hinterlässt keinen Punkt", 5 not in _pos_r)
+check("angehakt kommt die neue Farbe", _disk_r.points[1].color == (90, 9, 9))
+_end_r = _state()
+check("danach ist die Liste zu, und gezählt ist nur das Übernommene",
+      not _nk.review_open(_sr) and _end_r["review"] == [] and _end_r["applied"] is True
+      and [_end_r[k] for k in ("changed", "recolored", "added", "removed")] == [0, 1, 1, 0])
+
+# Andersherum: der neue Klick ist abgewählt, das Entfernen gilt.
+_sr, _seq_r = _quiet(_listed, "Liste2")
+_quiet(_stop, _sr, "Lauf durch")
+_quiet(_nk.apply_review, _sr, ["step-0"])
+_steps_r, _pos_r, _disk_r = _on_disk("Liste2")
+check("ein abgewählter neuer Klick hinterlässt weder Schritt noch Punkt",
+      _steps_r == [1, 2] and 4 not in _pos_r)
+
+# Die Datei wurde inzwischen geändert (Studio): nicht darüberschreiben.
+_sr, _seq_r = _quiet(_listed, "Liste3")
+_quiet(_stop, _sr, "Lauf durch")
+_other_r = _load_r(_file_r("Liste3"))
+_other_r.points[2].x = 333
+_quiet(_save_st, _other_r, _file_r("Liste3"))
+check("eine inzwischen geänderte Sequenz wird nicht überschrieben",
+      not _quiet(_nk.apply_review, _sr) and _on_disk("Liste3")[1][3] == (333, 300)
+      and _on_disk("Liste3")[1][1] == (100, 100) and "geändert" in _state()["note"])
+_quiet(_hd.command_reclick_stop, _sr, {"discard": "1"})
+check("verwerfen schliesst die Liste, ohne zu schreiben",
+      not _nk.review_open(_sr) and _state()["discarded"] is True
+      and _state()["review"] == [] and _on_disk("Liste3")[0] == [1, 2, 3])
+
+# Programm aus mit offener Liste: das Studio darf sie nicht weiter anbieten.
+_sr, _seq_r = _quiet(_listed, "Liste4")
+_quiet(_stop, _sr, "Lauf durch")
+_quiet(_hd.handle_quit, _sr)
+check("Programm aus wirft auch die offene Liste weg",
+      not _nk.review_open(_sr) and _state()["review"] == []
+      and _on_disk("Liste4")[0] == [1, 2, 3])
+
+# Gar nichts gefunden: keine Liste, die man wegklicken müsste.
+_sr = _quiet(_simple, _ST(), "Leer", [_point(1, 1, 1)])
+_quiet(_stop, _sr, "Lauf durch")
+check("ohne Änderung bleibt keine Liste offen",
+      not _nk.review_open(_sr) and _state()["review"] == [] and not _state()["discarded"])
+
 
 # Beide Tasten müssen auf beiden Systemen ankommen.
 from autoclicker.platforms import common as _common_nk

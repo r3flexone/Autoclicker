@@ -184,6 +184,83 @@ def check_reclick_live(f, expect):
     f.page.set_viewport_size({"width": 1480, "height": 900})
 
 
+def check_reclick_review(f, expect):
+    """Die Liste vor dem Speichern: abwählen, Wartezeit ändern, übernehmen."""
+    from autoclicker.config import RECLICK_SHOTS_DIR
+    from autoclicker.editors.reclick import RECLICK_STATUS_FILE
+    from autoclicker.mailbox import COMMAND_PATH
+    import time
+    with_pictures = (Path(RECLICK_SHOTS_DIR) / "1-001-12-before.png").exists()
+    before, after = (({"before": "1-001-12-before.png"}, {"after": "1-002-12-after.png"})
+                     if with_pictures else ({}, {}))
+    rows = [
+        {"key": "point-12", "kind": "moved", "id": 12, "name": "Raid Menü",
+         "text": "(3418, 176) → (3488, 201)", "color": [[126, 77, 55], [40, 120, 90]],
+         "shots": {**before, **after}},
+        {"key": "color-3", "kind": "color", "id": 3, "name": "Abrechnung mit den Göttern",
+         "text": "neue Farbe, Stelle bleibt", "color": [[20, 20, 20], [200, 180, 60]],
+         "shots": {**before, **after}},
+        {"key": "step-0", "kind": "added", "id": 14, "name": "P14", "delay": 2.0,
+         "text": "neuer Klick · Raid, vor „Start“", "shots": {**before, **after}},
+        {"key": "step-1", "kind": "removed", "id": 7, "name": "Bestätigen",
+         "text": "Klick entfernt · Raid", "shots": before}]
+    stamp = {"active": False, "paused": False, "point": {}, "phase": "", "index": 13,
+             "total": 13, "name": "Farm", "history": [], "reason": "Lauf durch",
+             "applied": False, "review": rows, "note": ""}
+
+    def put(**changes):
+        Path(RECLICK_STATUS_FILE).write_text(
+            json.dumps({**stamp, **changes, "stamp": time.time()}), encoding="utf-8")
+
+    def sent():
+        return json.loads(Path(COMMAND_PATH).read_text(encoding="utf-8"))["arguments"]
+
+    put()
+    f.page.evaluate("toolsStartReclickLive()")
+    f.page.wait_for_selector(".rc-item")
+    f.settle()
+    expect(len(f.page.query_selector_all(".rc-item")) == 4, "die Liste ist nicht vollständig")
+    expect("Noch nichts gespeichert" in f.text(".rc-review"),
+           "die Liste sagt nicht, dass nichts gespeichert ist")
+    visible = f.page.evaluate("""() => [...document.querySelectorAll(".rc-actions .btn")]
+      .filter((b) => b.offsetWidth).map((b) => b.textContent)""")
+    expect(visible == ["Übernehmen", "Verwerfen"], f"Knöpfe der Liste: {visible}")
+    for width, height in ((960, 540), (1280, 720), (1480, 900)):
+        f.page.set_viewport_size({"width": width, "height": height})
+        f.settle()
+        wide = f.page.evaluate("""() => [...document.querySelectorAll('.rc-item *')]
+          .filter((n) => n.scrollWidth > n.clientWidth + 1 && n.clientWidth
+                         && getComputedStyle(n).display !== 'inline'
+                         && n.tagName !== 'INPUT')
+          .map((n) => n.className)""")
+        expect(not wide, f"bei {width}x{height} läuft über: {wide}")
+        f.image(f"tools_reclick_liste_{width}")
+    # Was man abwählt, muss den nächsten Blick in die Datei überleben.
+    f.page.click(".rc-item:nth-of-type(2) input[type=checkbox]")
+    field = f.page.query_selector(".rc-item-delay input")
+    expect(field.input_value() == "2", f"Wartezeit: {field.input_value()!r}")
+    field.fill("3,5")
+    put(note="Speichern hat nicht geklappt — noch einmal versuchen.")
+    f.page.wait_for_selector(".rc-note")
+    f.settle()
+    boxes = f.page.evaluate(
+        "() => [...document.querySelectorAll('.rc-item input[type=checkbox]')].map((b) => b.checked)")
+    expect(boxes == [False, True, True, True], f"abgewählt blieb nicht abgewählt: {boxes}")
+    expect(f.page.query_selector(".rc-item-delay input").input_value() == "3,5",
+           "die geänderte Wartezeit ging verloren")
+    f.image("tools_reclick_liste_fehler")
+    f.click_text("#tools-middle button", "Übernehmen")
+    expect(sent().get("off") == ["point-12"] and sent().get("delays") == {"step-0": 3.5},
+           f"übernommen würde: {sent()}")
+    put(review=[], applied=True, changed=0, recolored=1, added=1, removed=1)
+    f.page.wait_for_selector(".rc-view:not(.review)")
+    f.settle()
+    f.page.wait_for_function(
+        "() => document.getElementById('status').textContent.includes('gespeichert')")
+    expect("1 Farbe erneuert" in f.text("#tools-reclick-output"), "die Endzahlen fehlen")
+    f.page.evaluate("toolsReclickPoll++")
+
+
 def run():
     b = setup()
     error = []
@@ -326,8 +403,8 @@ def run():
         expect("Farm" in f.text("#tools-middle"), "Sequenzname fehlt")
         buttons = [k.inner_text() for k in
                    f.page.query_selector_all("#tools-middle button.btn") if k.is_visible()]
-        expect(len(buttons) == 3,
-               f"starten + uebernehmen + verwerfen erwartet, da: {buttons}")
+        expect(len(buttons) == 1,
+               f"ohne Runde gibt es nur „starten“, da: {buttons}")
         # Die Griffe stehen als TABELLE da, nicht als Absatz - man schlaegt
         # sie mitten im Klicken nach.
         keys_list = [z.inner_text() for z in
@@ -343,14 +420,10 @@ def run():
         sent = json.loads(Path(COMMAND_PATH).read_text(encoding="utf-8"))
         expect(sent["command"] == "reclick" and sent["arguments"].get("file"),
                f"der Befehl kommt nicht an: {sent}")
-        # Verwerfen ist der Ausgang, der NICHTS schreibt - und er muss es sagen.
-        f.click_text("#tools-middle button", "Verwerfen")
-        expect("sequence.json" in f.status(), f"Verwerfen: {f.status()!r}")
-        f.click_text("#tools-middle button", "Übernehmen")
-        expect("bernommen" in f.status(), f"Uebernehmen: {f.status()!r}")
         f.image("tools_reclick")
 
         check_reclick_live(f, expect)
+        check_reclick_review(f, expect)
 
         # --- Der Aufnahme-Waechter fragt erst, wenn es etwas zu finden gibt ---
         # `sequence_list()` laedt JEDE Sequenzdatei einzeln — genau deshalb

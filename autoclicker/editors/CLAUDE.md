@@ -494,17 +494,33 @@ ihn ohne Frage — in der zweiten Wiederholung einer Phase also schon an der
 neuen Stelle, denn die Korrektur steht sofort in der Kopie (`_move_in_run`,
 samt `resolve()`). In die Sequenz kommt sie trotzdem erst beim Übernehmen.
 Ist der Lauf durch, ist die Runde es auch (`_run_round` → `stop_reclick(...,
-"Lauf durch")`, übernommen); danach ist wieder geladen, was vorher geladen
-war (`reclick_previous`).
+"Lauf durch")`); danach ist wieder geladen, was vorher geladen war
+(`reclick_previous`).
 
-**Übernommen wird nur nach einem REGULÄREN Ende** (`state.run_end`, vom
-Worker beim Aufräumen gesetzt, von `launch_worker()` geleert — dieselbe Regel
-wie `_ended_regularly()` bei der Folgesequenz). Ein Stopp (Studio-Knopf,
-Notbremse, Fensterwechsel mit Stopp, `click_max_total`) oder ein Fehler im
-Lauf ist ein Abbruch, und die Runde wird verworfen. Bis zum 13.12.2026
-schrieb jedes Ende des Workers die Runde als „Lauf durch“ in die Sequenz —
-auch das Stoppen, das man gerade wegen falsch gesetzter Punkte gedrückt
-hatte. Wer die Stellen behalten will, beendet mit `CTRL+ALT+J`.
+**Jedes Ende führt zur Liste, keines speichert** (abgenommen am 16.12.2026).
+Lauf durch, `CTRL+ALT+J`, Stopp, Notbremse, Fehler: danach steht in
+`state.reclick_review` ein `RoundResult` (`editors/_round_result.py`), und das
+Studio zeigt jede Änderung mit ihren beiden Bildern — einzeln abwählbar, die
+Wartezeit eines neuen Klicks änderbar. Vorher gab es zwei Fassungen, und beide
+trafen es nicht: bis zum 13.12.2026 schrieb jedes Ende, auch das Stoppen wegen
+falsch gesetzter Punkte; danach nur ein reguläres (`state.run_end`), und ein
+Abbruch nach acht gesetzten Stellen warf alle acht weg. Regeln dazu:
+
+- **Die Seite schickt Schlüssel, nie Werte** (`point-3`, `step-0`): was
+  abgewählt ist (`off`) und geänderte Wartezeiten (`delays`). Der Text jeder
+  Zeile kommt fertig aus Python, für Konsole und Studio derselbe.
+- **Ein Klick, der in der Runde kam und wieder ging, ist keine Änderung**
+  (`RoundSteps.lasting()`), und ein Punkt, der erst in der Runde dazukam, steht
+  nur bei seinem neuen Klick.
+- **Scheitert das Speichern, wird auch der Speicher zurückgedreht** (`undo()`)
+  und die Liste bleibt offen. Sonst schriebe das nächste `save_points()` etwas,
+  das man inzwischen abgewählt oder verworfen hat.
+- **Hat sich `sequence.json` seit dem Start geändert, wird nicht übernommen**
+  (`file_key()`, am Inhalt — das Studio schreibt die Datei bei jedem Speichern
+  mit, auch wenn sich nur ein Scan geändert hat). Auch nicht, solange eine
+  Sequenz läuft.
+- **Solange eine Liste offen ist, beginnt keine neue Runde**; die Konsole fragt,
+  ob sie verworfen werden soll.
 
 **Auch Warte-Punkte werden geprüft** (gemeldet am 12.12.2026: „die Punkte,
 bei denen auf die Farbe gewartet wird, werden beim Nachklicken nicht
@@ -546,12 +562,12 @@ seq)` nimmt die Sequenz als Argument). Bliebe die Kopie geladen, startete ein
 Druck auf `CTRL+ALT+S` danach etwas anderes als vorher — einen Zyklus ohne
 Zeitplan.
 
-**Geschrieben wird erst am Schluss, und nur auf ausdrückliches Übernehmen**
-(`CTRL+ALT+J`, „Übernehmen" im Studio). Bis dahin stehen die neuen Stellen in
-`state.reclick_set` und in der Kopie des Laufs; die Punkte der Sequenz sind
-unverändert — auch im Speicher.
-Damit ist ein Abbruch folgenlos: `stop_reclick(..., apply_result=False)` wirft
-die Liste weg, es gibt nichts zurückzudrehen. Verworfen wird beim Schliessen des
+**Geschrieben wird nur auf ausdrückliches Übernehmen** (`apply_review()`:
+„Übernehmen" im Studio, oder `CTRL+ALT+J` bei offener Liste). Bis dahin stehen
+die neuen Stellen in `state.reclick_set` bzw. im `RoundResult` und in der Kopie
+des Laufs; die Punkte der Sequenz sind unverändert — auch im Speicher.
+Damit ist Verwerfen folgenlos (`stop_reclick(..., keep=False)`,
+`discard_review()`): es gibt nichts zurückzudrehen. Verworfen wird beim Schliessen des
 Studio-Fensters (`reclick_on_close()` — die Runde gehört dem Fenster,
 das sie gestartet hat) und beim Beenden des Programms.
 
@@ -563,7 +579,7 @@ Studio arbeitet auf einer eigenen Kopie von der Platte. Hatte der Hauptprozess
 dieselbe Sequenz geladen, hielt sein Speicher danach die ALTEN Stellen: ein
 Start per Hotkey klickte daneben, und das nächste `save_points()` (CTRL+ALT+A,
 CTRL+ALT+U, Editor `done`) schrieb sie zurück — die Runde war verloren, ohne dass
-es jemand sagte. `stop_reclick()` aktiviert die gespeicherte Kopie deshalb, wenn
+es jemand sagte. `_save_round()` aktiviert die gespeicherte Kopie deshalb, wenn
 sie dieselbe Sequenz ist wie die geladene.
 
 Fünf Regeln, an denen die Klick-Runde hängt:
@@ -631,7 +647,7 @@ Fünf Regeln, an denen die Klick-Runde hängt:
   gewinnt sie.
 - **Neu sind nur ESC und die beiden Umbau-Griffe, die vier übrigen Hotkeys sind
   geliehen**: `CTRL+ALT+J` beendet (dieselbe
-  Bedeutung wie bei der Aufnahme), `CTRL+ALT+H` pausiert (navigieren, ohne einen
+  Bedeutung wie bei der Aufnahme) und übernimmt bei offener Liste alles, `CTRL+ALT+H` pausiert (navigieren, ohne einen
   Punkt zu verbrauchen — der Lauf hält mit an, `pause_event`), `CTRL+ALT+K`
   überspringt (die laufende Wartezeit, wie in jedem Lauf; fragt die Runde
   gerade, wirkt es wie ESC), `CTRL+ALT+U` geht zurück — und

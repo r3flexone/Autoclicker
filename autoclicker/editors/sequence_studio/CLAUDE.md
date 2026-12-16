@@ -1490,9 +1490,17 @@ am schnellsten fehler sehe“). Daran hängt die Ansicht:
   muss ohne Lesen beantwortet sein; darunter steht ein Satz, was man tun kann.
   „Klick den neuen Knopf“ (`add`) ist blau wie das Platzieren: auch da steht der
   Lauf und wartet auf die Hand des Nutzers.
-- **„Klick fehlt“ und „Klick weg“ stehen dort, wo sonst „Runde starten“ steht**
-  (`rc-busy`/`rc-idle`): vor der Runde gibt es nichts umzubauen, während der
-  Runde nichts zu starten.
+- **Es stehen nur die Knöpfe da, die gerade etwas tun** (`rc-idle`, `rc-busy`,
+  `rc-pending`): ohne Runde „starten“, während der Runde „Klick fehlt“, „Klick
+  weg“, „Fertig“ und „Verwerfen“, bei offener Liste „Übernehmen“ und
+  „Verwerfen“.
+- **Die Liste vor dem Speichern** (`toolsReclickReview()`, Feld `review`) hat je
+  Änderung eine Zeile mit den Bildern immer an derselben Stelle; im schmalen
+  Fenster liegen sie unter dem Text, jedes halb so breit wie die Spalte. Was
+  abgewählt und umgetippt ist, hält die Seite (`toolsReclickChoice`) — der Stand
+  wird neu gezeichnet, sobald der Hauptprozess etwas meldet. Nach dem
+  Übernehmen lädt der Editor die Sequenz neu, ausser er hat selbst
+  Ungespeichertes: dann sagt die Statuszeile es.
 - **Der Countdown läuft in der Seite**, aus `until` (Wanduhr) gerechnet. Der
   Stand wird nur bei einem Wechsel geschrieben, nicht pro Zehntelsekunde.
 - **Gezeichnet wird nur, wenn sich der Stand ohne `stamp` geändert hat**

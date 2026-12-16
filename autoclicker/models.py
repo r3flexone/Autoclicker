@@ -1076,6 +1076,12 @@ class AutoClickerState:
     # Punkten; welche Sequenz sie sortiert hat, ändert daran nichts (und die
     # geladene Sequenz wechselt dadurch ausdrücklich NICHT).
     reclick_name: str = ""
+    # Das Ergebnis der beendeten Runde (`RoundResult` in `editors/_round_result.py`),
+    # solange es auf „Übernehmen“ oder „Verwerfen“ wartet.
+    reclick_review: Optional[object] = None
+    # Stand der Sequenzdatei beim Start (`file_key()`): hat sie inzwischen jemand
+    # geändert, darf die Runde nicht darüberschreiben.
+    reclick_file: str = ""
     # Die Runde darf aus dem Studio eine andere als die aktive Sequenz erhalten.
     # Ihr eigener Punkt-Pool bleibt deshalb als expliziter Laufzeitkontext hier.
     reclick_sequence: Optional[Sequence] = None

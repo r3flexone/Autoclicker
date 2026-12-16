@@ -8718,7 +8718,7 @@ const TOOLS_KEYS = [
   ["CTRL+ALT+K", "überspringen", "die Wartezeit — am Punkt selbst wie ESC"],
   ["CTRL+ALT+U", "zurück", "den letzten Eintrag zurücknehmen"],
   ["CTRL+ALT+H", "pausieren", "Lauf anhalten, im Spiel navigieren"],
-  ["CTRL+ALT+J", "übernehmen", "fertig — JETZT wird geschrieben"],
+  ["CTRL+ALT+J", "fertig", "Liste zeigen — noch einmal: alles übernehmen"],
 ];
 
 /* Was die Runde tut, in der Reihenfolge, in der es passiert. Drei Schritte statt
@@ -8733,8 +8733,8 @@ const TOOLS_STEPS = [
   ["Umbauen", "Fragt das Spiel neu nach (Bestätigen-Knopf)? CTRL+ALT+SHIFT+E, "
             + "dann den Knopf anklicken: er wird vor dem nächsten Schritt "
             + "eingefügt. Gibt es einen Knopf nicht mehr: CTRL+ALT+SHIFT+W."],
-  ["Übernehmen", "Ist der Lauf durch, werden die Punkte geschrieben — oder "
-               + "früher mit Übernehmen. Vorher ändert sich keine Datei."],
+  ["Prüfen", "Am Ende — oder früher mit „Fertig“ — kommt eine Liste mit Bildern. "
+           + "Gespeichert wird nur, was du dort übernimmst."],
 ];
 
 function toolsKeyTable(keys = TOOLS_KEYS) {
@@ -8759,6 +8759,8 @@ const TOOLS_RECLICK_KIND = {
   missing: ["cross", "rc-missing", "Punkt gibt es nicht mehr"],
   added: ["plus", "rc-set", "neuer Klick"],
   removed: ["cross", "rc-missing", "Klick entfernt"],
+  moved: ["→", "rc-set", "Stelle verschoben"],
+  color: ["check", "rc-fits", "Stelle stimmt, neue Farbe"],
 };
 
 /** In welchem der vier Zustände die Runde ist — EIN Wort, EINE Farbe, und der
@@ -8798,6 +8800,9 @@ function toolsReclickState(d) {
 let toolsReclickShown = "";
 /* Welcher Punkt seine Bilder gross zeigt. null = der zuletzt erledigte. */
 let toolsReclickSelected = null;
+/* Die offene Liste: was abgewählt ist und welche Wartezeiten geändert sind.
+ * Gehört zu EINER Runde (`of`) — die nächste fängt mit allem angehakt an. */
+let toolsReclickChoice = {of: "", off: new Set(), delays: {}};
 /* Geholte Bilder am Dateinamen — jeder Name kommt nur einmal vor. */
 const toolsReclickImages = new Map();
 
@@ -8808,12 +8813,14 @@ function toolsFillReclickOutput(target) {
   const total = d.total || 0;
   const done = Math.min(d.index || 0, total);
   const running = !!d.active && !d.orphaned;
+  const review = Array.isArray(d.review) && d.review.length > 0 && !d.orphaned;
   const shown = JSON.stringify([{...d, stamp: 0}, toolsReclickSelected]);
   if (shown === toolsReclickShown && target.firstChild) return;
   toolsReclickShown = shown;
   if (target.parentNode) {
     target.parentNode.classList.toggle("has-round", !!total);
     target.parentNode.classList.toggle("live", running);
+    target.parentNode.classList.toggle("review", review);
   }
 
   target.replaceChildren(el("div", {class: "tools-output-header"},
@@ -8836,6 +8843,7 @@ function toolsFillReclickOutput(target) {
   target.appendChild(el("div", {class: "rc-bar"},
     el("div", {class: "rc-bar-fill",
                style: "width:" + Math.round(done / total * 100) + "%"})));
+  if (review) { target.appendChild(toolsReclickReview(d)); return; }
   target.appendChild(d.active ? toolsReclickPanel(d) : toolsReclickSummary(d));
 
   const history = Array.isArray(d.history) ? d.history : [];
@@ -8892,15 +8900,73 @@ function toolsReclickTick() {
   if (rest > 0) toolsReclickTick.timer = setTimeout(toolsReclickTick, 100);
 }
 
+/** Was die Runde ändern würde — mit Bildern, jede Zeile einzeln abwählbar. */
+function toolsReclickReview(d) {
+  const key = JSON.stringify(d.review);
+  if (toolsReclickChoice.of !== key)
+    toolsReclickChoice = {of: key, off: new Set(), delays: {}};
+  const {off, delays} = toolsReclickChoice;
+  const rows = d.review.map((v) => {
+    const [glyph, cls, what] = TOOLS_RECLICK_KIND[v.kind] || ["·", "", v.kind];
+    const box = el("input", {type: "checkbox", title: "Übernehmen"});
+    box.checked = !off.has(v.key);
+    const row = el("div", {class: "rc-item" + (box.checked ? "" : " off")},
+      el("label", {class: "rc-item-what"}, box,
+        el("span", {class: "rc-kind " + cls, title: what}, ICONS[glyph] ? icon(glyph) : glyph),
+        el("span", {class: "rc-item-text"},
+          el("span", {class: "rc-item-name"}, el("span", {class: "num"}, "#" + v.id),
+            el("span", {}, v.name)),
+          el("span", {class: "rc-item-change"}, v.text, toolsReclickColors(v.color)))),
+      toolsReclickThumb(v, "before", "Vorher"), toolsReclickThumb(v, "after", "Nachher"),
+      v.delay === undefined ? null : toolsReclickDelay(v, delays));
+    box.addEventListener("change", () => {
+      if (box.checked) off.delete(v.key); else off.add(v.key);
+      row.classList.toggle("off", !box.checked);
+    });
+    return row;
+  });
+  return el("div", {class: "rc-review"},
+    el("div", {class: "rc-state react"},
+      el("div", {class: "rc-state-title"}, "Noch nichts gespeichert"),
+      el("div", {class: "rc-state-text"}, "Haken weg heisst: diese Stelle bleibt, "
+        + "wie sie war. Dann „Übernehmen“."),
+      d.note ? el("div", {class: "rc-note"}, icon("warn", 14), d.note) : null),
+    ...rows);
+}
+
+/** Vorher- und Nachher-Farbe als zwei Felder — nur, wenn sie sich ändert. */
+function toolsReclickColors(pair) {
+  if (!pair || !pair[0] || !pair[1]) return null;
+  const field = (c) => el("span", {class: "rc-color", title: "rgb(" + c.join(", ") + ")",
+                                   style: "background:rgb(" + c.join(",") + ")"});
+  return el("span", {class: "rc-colors"}, field(pair[0]), "→", field(pair[1]));
+}
+
+function toolsReclickDelay(v, delays) {
+  const input = el("input", {type: "text", inputmode: "decimal", class: "num"});
+  input.value = delays[v.key] !== undefined ? delays[v.key] : String(v.delay).replace(".", ",");
+  input.addEventListener("input", () => { delays[v.key] = input.value; });
+  return el("label", {class: "rc-item-delay", title: "Wartezeit vor dem neuen Klick"},
+    "Wartezeit", input, "s");
+}
+
+function toolsReclickThumb(v, kind, label) {
+  const name = (v.shots || {})[kind];
+  return name ? el("button", {class: "rc-shot-open", type: "button", title: label + " — vergrössern",
+                              onclick: () => toolsReclickEnlarge(v)}, toolsReclickImage(name, label))
+    : el("div", {class: "rc-shot-none"}, kind === "after" && v.kind === "removed" ? "entfällt" : "kein Bild");
+}
+
 function toolsReclickSummary(d) {
-  const recolored = (d.history || []).filter((v) => v.recolored).length;
+  const recolored = d.recolored || 0;
   return el("div", {class: "hint rc-hint"},
     countText(d.changed || 0, "Stelle", "Stellen") + " geändert"
     + (d.added ? ", " + countText(d.added, "Klick", "Klicks") + " neu" : "")
     + (d.removed ? ", " + countText(d.removed, "Klick", "Klicks") + " entfernt" : "")
     + (recolored ? ", " + countText(recolored, "Farbe", "Farben") + " erneuert" : "")
     + (d.auto ? ", " + countText(d.auto, "Punkt", "Punkte") + " selbst bestätigt" : "")
-    + (d.applied ? ". Übernommen und gespeichert." : ". Verworfen — nichts geschrieben.")
+    + (d.applied ? ". Übernommen und gespeichert."
+      : d.discarded ? ". Verworfen — nichts geschrieben." : ". Es gab nichts zu übernehmen.")
     + " Eine neue Runde fängt von vorn an.");
 }
 
@@ -8990,15 +9056,19 @@ function toolsStartReclickLive() {
     const stamp = await ask("reclick_status");
     if (number !== toolsReclickPoll || toolsOpenKey !== "reclick") return;
     if (stamp) {
-      const wasRunning = toolsReclickLive.active;
+      const was = toolsReclickLive;
+      const open = (s) => !!(s.review && s.review.length);
       toolsReclickLive = stamp;
       toolsFillReclickOutput($("tools-reclick-output"));
       // Endet die Runde, sagt es die Statuszeile — sonst merkt man es nur,
       // wenn man gerade hinsieht.
-      if (wasRunning && !stamp.active)
-        setStatus({text: "Klick-Runde beendet — "
-                     + countText(stamp.changed || 0, "Stelle", "Stellen") + " geändert.", kind: "ok"});
-      quiet = stamp.active ? 0 : quiet + 1;
+      if (was.active && !stamp.active)
+        setStatus(open(stamp)
+          ? {text: "Klick-Runde zu Ende — prüf die Liste, gespeichert ist noch nichts.", kind: "warn"}
+          : {text: "Klick-Runde zu Ende — nichts zu ändern.", kind: "ok"});
+      if (open(was) && stamp.applied) await toolsReclickApplied(stamp);
+      else if (stamp.note && stamp.note !== was.note) setStatus({text: stamp.note, kind: "err"});
+      quiet = stamp.active || open(stamp) ? 0 : quiet + 1;
     } else {
       quiet += 1;
     }
@@ -9008,6 +9078,16 @@ function toolsStartReclickLive() {
     setTimeout(read, toolsReclickLive.active ? 200 : 1000);
   };
   setTimeout(read, 100);
+}
+
+/** Übernommen: was der Editor offen hat, ist von gestern — neu laden. */
+async function toolsReclickApplied(stamp) {
+  const same = S && S.name === stamp.name;
+  if (same && !S.dirty) await call("load", {name: S.name});
+  setStatus(same && S.dirty
+    ? {text: "Übernommen. Der Editor zeigt noch den alten Stand — die Sequenz neu "
+             + "laden, sonst überschreibt dein Speichern die Runde.", kind: "warn"}
+    : {text: "Übernommen und gespeichert.", kind: "ok"});
 }
 
 function toolsBuildReclick() {
@@ -9027,7 +9107,7 @@ function toolsBuildReclick() {
   intro.append(el("div", {class: "tools-rule"},
     el("span", {}, icon("warn", 14)),
     el("span", {}, el("b", {}, "Nichts wird geschrieben, bis du übernimmst. "),
-      "Fenster zu, Programm aus oder „Verwerfen“ = die Runde ist weg und "
+      "Fenster zu, Programm aus oder „Verwerfen“ = die Liste ist weg und "
       + "sequence.json bleibt, wie sie war. Geändert werden nur Stellen und "
       + "die Klicks, die du einfügst oder entfernst; Wartezeiten, Bedingungen, "
       + "ELSE und Scans bleiben unangetastet.")));
@@ -9049,18 +9129,21 @@ function toolsBuildReclick() {
                             + "mehr (= CTRL+ALT+SHIFT+W)"]])
     strip.appendChild(el("button", {class: "btn rc-busy", title,
       onclick: () => callTool("reclick_edit", {what})}, label));
-  // Zwei Ausgaenge, weil es zwei Absichten gibt. Ein einzelner „Beenden"-Knopf
-  // muesste sich fuer eine entscheiden und laege in der Haelfte der Faelle
-  // falsch. Ob gerade eine Runde laeuft, weiss dieses Fenster nicht (der Zustand
-  // liegt drueben) - die Knoepfe stehen deshalb immer da, und der Hauptprozess
-  // sagt, was er vorgefunden hat.
+  // Beenden speichert nie: erst kommt die Liste, dann die Entscheidung. Welche
+  // Knoepfe gerade gelten, sagt der Stand des Hauptprozesses (`live`, `review`).
   strip.appendChild(el("button", {
-    class: "btn", onclick: () => callTool("reclick_end"),
-    title: "Schreibt die gesetzten Stellen nach sequence.json (= CTRL+ALT+J)",
+    class: "btn rc-busy", onclick: () => callTool("reclick_end"),
+    title: "Beendet den Lauf und zeigt, was sich ändern würde (= CTRL+ALT+J)",
+  }, "Fertig"));
+  strip.appendChild(el("button", {
+    class: "btn primary rc-pending",
+    onclick: () => callTool("reclick_end",
+      {off: [...toolsReclickChoice.off], delays: {...toolsReclickChoice.delays}}),
+    title: "Schreibt alles Angehakte nach sequence.json",
   }, "Übernehmen"));
   strip.appendChild(el("button", {
-    class: "btn", onclick: () => callTool("reclick_end", {discard: true}),
-    title: "Beendet die Runde, ohne etwas zu schreiben",
+    class: "btn rc-busy rc-pending", onclick: () => callTool("reclick_end", {discard: true}),
+    title: "Wirft alles weg — sequence.json bleibt, wie sie war",
   }, "Verwerfen"));
   // Der Live-Stand steht bei den Knoepfen: was das Programm gerade macht, sucht
   // man dort, wo man es gerade gestartet hat. Sobald es etwas zu sehen gibt,

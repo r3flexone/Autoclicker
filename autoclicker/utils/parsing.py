@@ -132,6 +132,8 @@ def parse_non_negative_float(value: str, field_name: str = "Wert") -> tuple[floa
     try:
         v = float(value)
     except ValueError:
+        v = math.nan
+    if not math.isfinite(v):  # auch „nan" und „inf" liest float() klaglos
         return None, f"'{value}' ist keine gültige Zahl"
     if v < 0:
         return None, f"{field_name} darf nicht negativ sein (Eingabe: {v:g})"

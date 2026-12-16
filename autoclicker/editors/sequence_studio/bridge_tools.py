@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Optional
 
 from ...persistence import load_sequence_file
+from ...utils.parsing import parse_non_negative_float
 from .bridge_contract import WAIT_TIMEOUT
 from .model import PalettePoint, palette_from_sequence, rgb_value
 
@@ -736,16 +737,16 @@ class BridgeToolsMixin:
                            "Sequenz läuft einmal ab und zeigt dir jeden Punkt."}
 
     def reclick_end(self, data: Optional[dict] = None) -> dict:
-        """Die Runde beenden — übernehmen oder verwerfen (`verwerfen: true`).
+        """Die Runde beenden bzw. ihre Liste übernehmen oder verwerfen (`discard`).
 
         Ein Knopf, der etwas anfängt, muss es auch beenden können. Ohne das bleibt
         man mit einem scharfen Maus-Hook sitzen und der Frage, wie man ihn wieder
         los wird — die Antwort stand nur im Konsolenfenster.
 
-        **Zwei Ausgänge, weil es zwei Absichten gibt.** Übernehmen ist der
-        einzige Weg, auf dem die Runde je etwas schreibt; verwerfen lässt
-        den Punkt-Pool in `sequence.json` unberührt. Ein einzelner „Beenden"-Knopf müsste sich für
-        eine der beiden entscheiden und läge in der Hälfte der Fälle falsch.
+        **Beenden speichert nie.** Läuft die Runde noch, endet sie nur, und die
+        Liste der Änderungen steht da. Erst der zweite Aufruf übernimmt sie —
+        ohne die abgewählten Einträge (`off`) und mit den geänderten
+        Wartezeiten (`delays`, so wie sie getippt wurden).
 
         Ob überhaupt eine Runde läuft, weiss dieser Prozess nicht (der Zustand
         liegt im `AutoClickerState` drüben). Deshalb wird der Befehl immer
@@ -758,15 +759,25 @@ class BridgeToolsMixin:
         # Warum verworfen wurde, weiss nur der Aufrufer — der Hauptprozess kann
         # den Knopf nicht vom geschlossenen Fenster unterscheiden.
         reason = str((data or {}).get("reason") or "button")
+        delays = {}
+        for key, text in ((data or {}).get("delays") or {}).items():
+            value, problem = parse_non_negative_float(
+                str(text).replace(",", "."), "Die Wartezeit")
+            if problem:
+                return {"ok": False, "message": problem}
+            delays[str(key)] = value
+        off = [str(key) for key in (data or {}).get("off") or ()]
+        review = bool(self.reclick_status().get("review"))
         if not send_command("reclick_stop", discard="1" if discard else "0",
-                     reason=reason):
+                            reason=reason, off=off, delays=delays):
             return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
-        self._reclick_started = False
-        return {"ok": True,
-                "message": ("Verworfen — sequence.json bleibt, wie sie war."
-                            if discard else
-                            "Übernommen — was gesetzt wurde, steht im "
-                            "Konsolenfenster.")}
+        if discard:
+            self._reclick_started = False
+            return {"ok": True, "message": "Verworfen — sequence.json bleibt, wie sie war."}
+        # Ob das Speichern geklappt hat, sagt der Stand, den der Hauptprozess
+        # danach schreibt — hier ist nur der Auftrag unterwegs.
+        return {"ok": True, "message": ("Wird übernommen …" if review else
+                                        "Runde wird beendet — danach prüfst du die Liste.")}
 
     def reclick_edit(self, data: Optional[dict] = None) -> dict:
         """„Klick fehlt“ bzw. „Klick weg“ — dieselben Griffe wie die Hotkeys.
@@ -813,10 +824,12 @@ class BridgeToolsMixin:
         if not isinstance(stamp, dict):
             return empty
         # Ein abgestuerzter Hauptprozess hinterlaesst ein „aktiv" ohne jemanden
-        # dahinter. Am Alter erkennbar, und nur solange es aktiv behauptet: eine
-        # abgeschlossene Runde ist Vergangenheit und darf alt sein.
+        # dahinter. Am Alter erkennbar, und nur solange es aktiv behauptet (oder
+        # eine offene Liste, die nur er übernehmen kann): eine abgeschlossene
+        # Runde ist Vergangenheit und darf alt sein.
         old = time.time() - float(stamp.get("stamp") or 0)
-        stamp["orphaned"] = bool(stamp.get("active") and old > self.RECLICK_MAX_AGE)
+        stamp["orphaned"] = bool((stamp.get("active") or stamp.get("review"))
+                                 and old > self.RECLICK_MAX_AGE)
         return stamp
 
     def reclick_shot(self, data: Optional[dict] = None) -> dict:

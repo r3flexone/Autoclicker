@@ -798,6 +798,15 @@ section("Studio-Werkzeuge: die Klick-Runde laesst sich beenden")
 try:
     _sandbox, _b = _sandbox_dir()
     _bf.COMMAND_PATH = _P("command.json")
+    check("eine unlesbare Wartezeit geht nicht auf die Reise",
+          not _b.reclick_end({"delays": {"step-0": "inf"}})["ok"]
+          and not _b.reclick_end({"delays": {"step-0": "bald"}})["ok"]
+          and _bf.fetch_command() is None)
+    _b.reclick_end({"off": ["point-1"], "delays": {"step-0": "2,5"}})
+    _job = _bf.fetch_command()
+    check("Abgewähltes und Wartezeiten reisen mit",
+          _job is not None and _job["arguments"]["off"] == ["point-1"]
+          and _job["arguments"]["delays"] == {"step-0": 2.5})
     check("beenden geht ueber den Briefkasten", _b.reclick_end()["ok"])
     _job = _bf.fetch_command()
     check("und heisst 'reclick_stop'",

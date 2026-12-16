@@ -111,15 +111,25 @@ class RoundSteps:
         _name, _own, other, field, entries = part
         setattr(other, field, [e.step for e in entries if not e.gone])
 
-    def apply(self) -> None:
-        """Den Plan in die Sequenz schreiben (nur im Speicher)."""
-        if not self.changes:
-            return
+    def lasting(self) -> list:
+        """Die Änderungen, die übrig bleiben. Ein Klick, der in derselben Runde
+        erst eingefügt und dann entfernt wurde, ist keine."""
+        return [c for c in self.changes if c.entry.origin is not None or not c.entry.gone]
+
+    def apply(self, skip=()) -> None:
+        """Den Plan in die Sequenz schreiben (nur im Speicher), ohne die
+        Änderungen in `skip`: deren Stelle bleibt, wie sie war."""
+        left_out = [change.entry for change in skip]
         added = set()
         for _name, own, _other, field, entries in self._parts:
             steps = []
             for entry in entries:
-                if entry.gone:
+                unwanted = any(entry is one for one in left_out)
+                if entry.origin is None:
+                    stays = not entry.gone and not unwanted
+                else:
+                    stays = not entry.gone or unwanted
+                if not stays:
                     continue
                 if entry.origin is None:
                     added.add(entry.step.point_id)

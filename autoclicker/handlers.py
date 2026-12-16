@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .config import AppConfig, CONFIG_FILE, SEQUENCES_DIR, apply_config
 from .models import AutoClickerState, ClickPoint, GATE_COMMANDS
-from .utils import safe_input, format_duration, parse_time_input, is_cancel, cancel_hint, interactive_select, col, ok, err, warn, info, header, hint, coord_context, dbg, describe_color, init_logging
+from .utils import safe_input, format_duration, parse_time_input, is_cancel, cancel_hint, interactive_select, confirm, col, ok, err, warn, info, header, hint, coord_context, dbg, describe_color, init_logging
 from .winapi import get_cursor_pos, set_cursor_pos, get_screen_pixel
 from .persistence import (
     save_points, ensure_sequences_dir, list_available_sequences, sequence_file,
@@ -428,7 +428,12 @@ def _points_reclick(state: AutoClickerState, user_input: str) -> bool:
     # Maus-Hook, und der braucht die Message-Pump des Main-Threads;
     # ein blockierendes input() hier bekaeme keinen einzigen Klick zu
     # sehen. Dieselbe Regel wie bei der Aufnahme.
-    from .editors.reclick import start_reclick
+    from .editors.reclick import discard_review, review_open, start_reclick
+    if review_open(state):
+        print(f"  {warn('Die Änderungen der letzten Klick-Runde sind noch nicht übernommen.')}")
+        if not confirm("Verwerfen und neu anfangen?"):
+            return False
+        discard_review(state, "neue Runde")
     return bool(start_reclick(state))
 
 
@@ -1288,12 +1293,14 @@ def command_reclick_stop(state: AutoClickerState, arguments: dict) -> None:
 
     `discard=1` ist der Weg des geschlossenen Fensters: die Runde gehoert dem
     Studio, und wer es zumacht, hat sie nicht uebernommen. Geschrieben wird
-    ausschliesslich auf ausdrueckliches Uebernehmen.
+    ausschliesslich auf ausdrueckliches Uebernehmen — und das heisst: die Liste
+    der beendeten Runde (`off` = abgewählte Einträge, `delays` = geänderte
+    Wartezeiten). Läuft sie noch, endet sie erst einmal nur.
 
     `stop_reclick()` meldet selbst, was passiert ist; laeuft gar keine Runde,
     kehrt es wortlos zurueck - deshalb sagt es hier jemand.
     """
-    from .editors.reclick import stop_reclick
+    from .editors.reclick import apply_review, discard_review, review_open, stop_reclick
     discard = str(arguments.get("discard") or "") in ("1", "true", "True")
     # **Der Grund kommt vom Aufrufer.** Hier stand fuer JEDES Verwerfen die
     # Meldung „Studio geschlossen — Runde verworfen" — auch dann, wenn das
@@ -1302,17 +1309,18 @@ def command_reclick_stop(state: AutoClickerState, arguments: dict) -> None:
     # an der falschen Stelle: es sieht aus, als haette sich die Runde von selbst
     # beendet.
     reason = str(arguments.get("reason") or "button")
+    why = DISCARD_REASON.get(reason, DISCARD_REASON["button"])
     with state.lock:
         running = state.reclick_active
-    if not running:
-        if not discard:
+    if running and discard:
+        stop_reclick(state, why, keep=False)
+    elif running:
+        stop_reclick(state, "im Studio beendet")
+    elif discard:
+        discard_review(state, why)
+    elif not apply_review(state, arguments.get("off") or (), arguments.get("delays")):
+        if not review_open(state):
             print(f"\n{info('Es laeuft keine Klick-Runde.')}")
-        return
-    if discard:
-        stop_reclick(state, DISCARD_REASON.get(reason, DISCARD_REASON["button"]),
-                       apply_result=False)
-    else:
-        stop_reclick(state, "aus dem Studio übernommen")
 
 
 def command_reclick_edit(state: AutoClickerState, arguments: dict) -> None:
@@ -1592,17 +1600,20 @@ def handle_import_export(state: AutoClickerState) -> None:
 def handle_record_sequence(state: AutoClickerState) -> None:
     """Startet oder stoppt die Sequenz-Aufnahme via Maus-Hook.
 
-    Läuft gerade eine Klick-Runde, ÜBERNIMMT derselbe Griff sie: „diese
+    Läuft gerade eine Klick-Runde, BEENDET derselbe Griff sie: „diese
     Klick-Aufzeichnung ist zu Ende" heisst hier wie dort dasselbe, und ein
-    zweiter Buchstabe dafür wäre einer der letzten freien. Es ist zugleich der
-    einzige Weg, auf dem die Runde je etwas schreibt — jeder andere Ausgang
-    (Fenster zu, Programm aus) verwirft.
+    zweiter Buchstabe dafür wäre einer der letzten freien. Danach steht die Liste
+    der Änderungen da, und erst der zweite Druck übernimmt sie. Fenster zu und
+    Programm aus verwerfen.
     """
+    from .editors.reclick import apply_review, review_open, stop_reclick
     with state.lock:
         reclick = state.reclick_active
     if reclick:
-        from .editors.reclick import stop_reclick
-        stop_reclick(state, "übernommen")
+        stop_reclick(state, "beendet")
+        return
+    if review_open(state):
+        apply_review(state)
         return
     from .editors.sequence_recorder import handle_record_sequence as _rec
     _rec(state)
@@ -1716,13 +1727,14 @@ def handle_quit(state: AutoClickerState) -> None:
         was_recording = state.recording_active
         state.recording_active = False
         was_reclick = state.reclick_active
+    from .editors.reclick import discard_review, stop_reclick
     if was_reclick:
         # **Beenden ist kein Übernehmen.** Vorher schrieb dieser Pfad, was bis
         # dahin gesetzt war — und damit landeten in einer echten Runde drei
         # Klicks auf Fensterdekoration dauerhaft in sequence.json. Wer übernehmen
-        # will, drückt CTRL+ALT+J; alles andere lässt die Punkte in Ruhe.
-        from .editors.reclick import stop_reclick
-        stop_reclick(state, "beim Beenden verworfen", apply_result=False)
+        # will, tut es vorher über die Liste; alles andere lässt die Punkte in Ruhe.
+        stop_reclick(state, "beim Beenden verworfen", keep=False)
+    discard_review(state, "Programm beendet")
     if was_recording:
         from .winapi import remove_mouse_hook, remove_keyboard_hook
         remove_mouse_hook()

@@ -487,7 +487,7 @@ erfindet, gilt dieses Glossar; wer ein neues Wort braucht, trägt es hier ein:
 | Freigabe / freigeben | approval / allow | | Wort (Fernstart) | word |
 | Teilen-Ordner | share folder | | Bündel | bundle |
 | Reagierphase | reaction (Phase `react`) | | platzieren | place |
-| Vorher/Nachher-Bild | shot (before/after) | | | |
+| Vorher/Nachher-Bild | shot (before/after) | | Liste vor dem Speichern | review |
 
 ### Altlasten werden entfernt, nicht mitgeschleppt
 

@@ -919,8 +919,9 @@ vor jedem Klick steht der Mauszeiger 2 Sekunden auf der Stelle:
 - **CTRL+ALT+SHIFT+W** — diesen Knopf gibt es nicht mehr: der Schritt entfällt
 
 Das Studio zeigt dazu gross, was gerade gilt, und je Punkt ein Bild vor und
-nach dem Klick. Gespeichert wird erst mit „Übernehmen“ oder wenn der Lauf
-durch ist.
+nach dem Klick. Am Ende — oder früher mit `CTRL+ALT+J` — kommt eine Liste aller
+Änderungen mit diesen Bildern. Einzelne lassen sich abwählen; gespeichert wird
+erst mit „Übernehmen“ (oder noch einmal `CTRL+ALT+J` für alles).
 
 ## Fernstart über Discord
 
@@ -1454,6 +1455,7 @@ Autoclicker/
 │       ├── icon_scan_editor.py
 │       ├── sequence_recorder.py       # die Aufnahme (läuft aus dem Maus-Hook)
 │       ├── reclick.py                 # die Klick-Runde (läuft aus dem Maus-Hook)
+│       ├── _round_result.py           # ihre Liste vor dem Speichern
 │       └── import_export_editor.py    # Wizard für Export/Import + Remapping
 ├── config.json             # Konfiguration (auto-generiert)
 ├── catalog.json            # Item-/Gegner-Katalog (erzeugt von tools/catalog.py, nicht eingecheckt)
