@@ -728,18 +728,12 @@ class BridgeToolsMixin:
         # geladen als die hier offene. Ohne sie klickt man eine Runde lang die
         # Punkte einer fremden Sequenz nach - dieselbe Falle, die `command_start`
         # laengst vermeidet.
-        # `by_hand`: jeder Punkt wird gefragt, auch einer, der noch stimmt —
-        # sonst lässt sich eine stimmende Stelle nicht besser setzen.
-        by_hand = bool((data or {}).get("by_hand"))
-        if not send_command("reclick", file=str(self.filepath),
-                            by_hand="1" if by_hand else "0"):
+        if not send_command("reclick", file=str(self.filepath)):
             return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
         self._reclick_started = True
-        how = ("hält an jedem Punkt an, auch an stimmenden" if by_hand
-               else "hält nur an geänderten Stellen")
         return {"ok": True,
                 "message": f"Nachklicken für '{self.board.name}' gestartet — die "
-                           f"Sequenz läuft einmal ab und {how}."}
+                           "Sequenz läuft einmal ab und zeigt dir jeden Punkt."}
 
     def reclick_end(self, data: Optional[dict] = None) -> dict:
         """Die Runde beenden — übernehmen oder verwerfen (`verwerfen: true`).
@@ -809,6 +803,25 @@ class BridgeToolsMixin:
         old = time.time() - float(stamp.get("stamp") or 0)
         stamp["orphaned"] = bool(stamp.get("active") and old > self.RECLICK_MAX_AGE)
         return stamp
+
+    def reclick_shot(self, data: Optional[dict] = None) -> dict:
+        """Ein Vorher/Nachher-Bild der Runde als data:-URL — `""`, wenn es fehlt.
+
+        Einzeln geholt statt im Stand mitgeschickt: der wird fünfmal pro Sekunde
+        gelesen, und ein Bild sind hundert Kilobyte. Der Name kommt von der
+        Seite, also zählt nur sein letzter Teil — ein Pfad führt nirgends hin.
+        """
+        import base64
+        from pathlib import Path
+        from ...config import RECLICK_SHOTS_DIR
+        name = Path(str((data or {}).get("name") or "")).name
+        if not name.endswith(".png"):
+            return {"image": ""}
+        try:
+            raw = (Path(RECLICK_SHOTS_DIR) / name).read_bytes()
+        except OSError:
+            return {"image": ""}
+        return {"image": "data:image/png;base64," + base64.b64encode(raw).decode("ascii")}
 
     def reclick_on_close(self) -> None:
         """Beim Zumachen des Fensters: eine offene Runde verwerfen.

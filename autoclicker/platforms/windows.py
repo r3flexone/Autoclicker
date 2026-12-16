@@ -12,7 +12,7 @@ import time
 from .common import (
     APP_ID, HOTKEY_ANALYZE, HOTKEY_CLEAR, HOTKEY_EDITOR, HOTKEY_FINISH,
     HOTKEY_HELP, HOTKEY_IMPORT_EXPORT, HOTKEY_ITEM_SCAN, HOTKEY_LOAD,
-    HOTKEY_PAUSE, HOTKEY_QUIT, HOTKEY_RECORD, HOTKEY_RECORD_COLOR,
+    HOTKEY_PAUSE, HOTKEY_QUIT, HOTKEY_RECLICK_KEEP, HOTKEY_RECORD, HOTKEY_RECORD_COLOR,
     HOTKEY_RECORD_PAUSE, HOTKEY_RECORD_SCREENSHOT, HOTKEY_RECORD_SEQ,
     HOTKEY_REC_PHASE, HOTKEY_REC_REGION, HOTKEY_REC_WATCH, HOTKEY_RESET,
     HOTKEY_SCHEDULE, HOTKEY_SEQUENCE_STUDIO, HOTKEY_SHOW, HOTKEY_SKIP,
@@ -65,6 +65,7 @@ except (AttributeError, OSError):
 WM_HOTKEY = 0x0312
 WM_SETICON = 0x0080
 WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
 WM_RBUTTONDOWN = 0x0204
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104     # Taste mit gedruecktem ALT (z.B. ALT+F4)
@@ -294,7 +295,7 @@ def get_screen_pixel(x: int, y: int) -> tuple[int, int, int] | None:
         return None
 
 
-def install_mouse_hook(on_lbutton_down, on_rbutton_down=None) -> bool:
+def install_mouse_hook(on_lbutton_down, on_rbutton_down=None, on_lbutton_up=None) -> bool:
     """Installiert einen systemweiten Low-Level-Maus-Hook für Mausklicks.
 
     `on_lbutton_down(x, y, color)` bei jedem Linksklick (color ist (r,g,b) oder
@@ -302,25 +303,29 @@ def install_mouse_hook(on_lbutton_down, on_rbutton_down=None) -> bool:
     aufgezeichnet wird er nicht (`send_click` kann keinen ausfuehren); die
     Aufnahme zaehlt ihn nur, um am Ende zu sagen, was ihr fehlt. Das Mausrad
     ist ersatzlos gestrichen — es gab keinen Schritt mehr, der es abspielt.
+    `on_lbutton_up()` beim Loslassen der linken Taste: wer danach den Zeiger
+    versetzt, darf es nicht vorher tun.
     """
     global _mouse_hook_handle, _mouse_hook_proc
 
     if _mouse_hook_handle:
         return True  # bereits installiert
 
+    def _left_down(x, y):
+        on_lbutton_down(x, y, get_screen_pixel(x, y))
+
+    callbacks = {WM_LBUTTONDOWN: _left_down}
+    if on_rbutton_down is not None:
+        callbacks[WM_RBUTTONDOWN] = on_rbutton_down
+    if on_lbutton_up is not None:
+        callbacks[WM_LBUTTONUP] = lambda _x, _y: on_lbutton_up()
+
     def _hook_proc(nCode, wParam, lParam):
-        if nCode >= 0 and wParam == WM_LBUTTONDOWN:
-            info = ctypes.cast(lParam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
-            x, y = info.pt.x, info.pt.y
-            color = get_screen_pixel(x, y)
-            try:
-                on_lbutton_down(x, y, color)
-            except Exception:
-                pass
-        elif nCode >= 0 and wParam == WM_RBUTTONDOWN and on_rbutton_down is not None:
+        callback = callbacks.get(wParam) if nCode >= 0 else None
+        if callback is not None:
             info = ctypes.cast(lParam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
             try:
-                on_rbutton_down(info.pt.x, info.pt.y)
+                callback(info.pt.x, info.pt.y)
             except Exception:
                 pass
         return user32.CallNextHookEx(None, nCode, wParam, lParam)
@@ -764,6 +769,28 @@ def register_hotkeys() -> bool:
     return success
 
 
+_escape_grabbed = False
+
+
+def grab_escape(active: bool) -> bool:
+    """Meldet ESC als Hotkey an (`HOTKEY_RECLICK_KEEP`) oder wieder ab.
+
+    Nur solange angemeldet, verschluckt Windows die Taste — das Spiel sieht sie
+    dann nicht. Aufzurufen aus dem Thread, der die Hotkeys abholt: dorthin
+    stellt `RegisterHotKey` seine Nachrichten. False = nicht zu bekommen.
+    """
+    global _escape_grabbed
+    if active == _escape_grabbed:
+        return True
+    if not active:
+        user32.UnregisterHotKey(None, HOTKEY_RECLICK_KEEP)
+        _escape_grabbed = False
+        return True
+    _escape_grabbed = bool(user32.RegisterHotKey(
+        None, HOTKEY_RECLICK_KEEP, MOD_NOREPEAT, VK_CODES["escape"]))
+    return _escape_grabbed
+
+
 def poll_hotkey() -> int | None:
     """Liefert den nächsten globalen Hotkey oder ``None``."""
     msg = wintypes.MSG()
@@ -1023,6 +1050,7 @@ def flush_hotkey_messages() -> list:
 
 def unregister_hotkeys() -> None:
     """Deregistriert alle globalen Hotkeys."""
+    grab_escape(False)
     for hotkey_id, _, _, _ in _HOTKEY_DEFINITIONS:
         user32.UnregisterHotKey(None, hotkey_id)
 

@@ -267,6 +267,7 @@ logs/<timestamp>_<seq>.csv               Session-Log (wenn aktiviert)
 .run.json                               Laufstatus fuer das Sequenz-Studio (transient)
 .recording.json                           letzte 3 Ereignisse der Aufnahme (transient)
 .reclick.json                          Stand der Klick-Runde (transient)
+.reclick-shots/                        ihre Vorher/Nachher-Bilder (transient, je Runde neu)
 .command.json                             Briefkasten Studio → Hauptprozess (transient)
 remote.json                              Fernstart: Freigaben + Bot-Token — nur dieser PC,
                                          nie im Export, nie im Git (autoclicker/remote/)
@@ -484,6 +485,8 @@ erfindet, gilt dieses Glossar; wer ein neues Wort braucht, trägt es hier ein:
 | Fernstart | remote | | Auftrag (Fernstart) | order |
 | Freigabe / freigeben | approval / allow | | Wort (Fernstart) | word |
 | Teilen-Ordner | share folder | | Bündel | bundle |
+| Reagierphase | reaction (Phase `react`) | | platzieren | place |
+| Vorher/Nachher-Bild | shot (before/after) | | | |
 
 ### Altlasten werden entfernt, nicht mitgeschleppt
 

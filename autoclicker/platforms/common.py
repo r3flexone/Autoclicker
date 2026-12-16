@@ -54,6 +54,10 @@ HOTKEY_REC_PHASE = 25
 HOTKEY_REC_REGION = 26
 HOTKEY_REC_WATCH = 27
 HOTKEY_SKIP_STEP = 28
+# ESC während der Klick-Runde. Steht NICHT in `HOTKEY_BINDINGS`: die Taste wird
+# nur angemeldet, solange der Lauf auf eine Reaktion wartet (`grab_escape`), und
+# gehört sonst ganz dem Spiel.
+HOTKEY_RECLICK_KEEP = 29
 
 
 def desktop_origin(desktop) -> tuple[int, int]:

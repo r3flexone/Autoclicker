@@ -36,6 +36,9 @@ RECORD_STATUS_FILE: str = ".recording.json"
 # bedient wird sie aber oft aus dem Studio — ohne diese Datei stuende dort nur
 # "laeuft", waehrend die Konsole jeden Schritt einzeln meldet.
 RECLICK_STATUS_FILE: str = ".reclick.json"
+# Ihre Vorher/Nachher-Bilder (editors/_round_shots.py). Nur für diese eine Runde:
+# die nächste räumt den Ordner, und in eine Sequenz oder einen Export kommt er nie.
+RECLICK_SHOTS_DIR: str = ".reclick-shots"
 # Was der letzte Item-Scan gesehen hat, als Bild — für den Live-Run. Neben
 # `.run.json` und nicht darin: ein Bild wären Kilobytes in einer Datei, die
 # fünfmal pro Sekunde geschrieben wird. Überschrieben vom nächsten Scan.

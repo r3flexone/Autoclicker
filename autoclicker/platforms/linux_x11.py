@@ -14,7 +14,7 @@ import threading
 import time
 
 from .common import (
-    APP_ID, HOTKEY_BINDINGS, KEY_NAMES, PlatformError, wait_allowed,
+    APP_ID, HOTKEY_BINDINGS, HOTKEY_RECLICK_KEEP, KEY_NAMES, PlatformError, wait_allowed,
 )
 from ..utils import err, warn
 
@@ -24,6 +24,8 @@ _hotkey_queue: queue.Queue[int] = queue.Queue()
 _hotkey_listener = None
 _mouse_listener = None
 _keyboard_listener = None
+# Eigene X-Verbindung, solange ESC der Klick-Runde gehört (`grab_escape`).
+_escape_display = None
 
 
 def _session_type() -> str:
@@ -208,7 +210,7 @@ def send_key(key_name: str) -> bool:
         return False
 
 
-def install_mouse_hook(on_lbutton_down, on_rbutton_down=None) -> bool:
+def install_mouse_hook(on_lbutton_down, on_rbutton_down=None, on_lbutton_up=None) -> bool:
     global _mouse_listener
     if _mouse_listener is not None:
         return True
@@ -217,6 +219,8 @@ def install_mouse_hook(on_lbutton_down, on_rbutton_down=None) -> bool:
 
         def on_click(x, y, button, pressed):
             if not pressed:
+                if button == mouse.Button.left and on_lbutton_up is not None:
+                    on_lbutton_up()
                 return
             if button == mouse.Button.left:
                 on_lbutton_down(int(x), int(y), get_screen_pixel(int(x), int(y)))
@@ -473,7 +477,53 @@ def register_hotkeys() -> bool:
         return False
 
 
+def grab_escape(active: bool) -> bool:
+    """Holt ESC exklusiv (`XGrabKey`) oder gibt es wieder frei.
+
+    `pynput` hört nur mit — die Taste käme trotzdem im Spiel an. Ein Grab auf
+    dem Wurzelfenster stellt sie nur uns zu; abgeholt wird sie in `poll_hotkey`.
+    Das Schliessen der Verbindung löst den Grab. False = nicht zu bekommen.
+    """
+    global _escape_display
+    if not active:
+        if _escape_display is not None:
+            _escape_display.close()
+            _escape_display = None
+        return True
+    if _escape_display is not None:
+        return True
+    display = None
+    try:
+        from Xlib import X, XK, error as xerror
+        display = _x_display()
+        refused = xerror.CatchError(xerror.BadAccess)
+        display.screen().root.grab_key(
+            display.keysym_to_keycode(XK.XK_Escape), X.AnyModifier, True,
+            X.GrabModeAsync, X.GrabModeAsync, onerror=refused)
+        display.sync()
+        if refused.get_error() is None:
+            _escape_display = display
+            return True
+    except (ImportError, OSError, RuntimeError) as error:
+        logger.error("Linux: ESC nicht zu bekommen: %s", error)
+    if display is not None:
+        display.close()
+    return False
+
+
+def _escape_pressed() -> bool:
+    if _escape_display is None:
+        return False
+    from Xlib import X
+    pressed = False
+    while _escape_display.pending_events():
+        pressed = _escape_display.next_event().type == X.KeyPress or pressed
+    return pressed
+
+
 def poll_hotkey() -> int | None:
+    if _escape_pressed():
+        return HOTKEY_RECLICK_KEEP
     try:
         return _hotkey_queue.get_nowait()
     except queue.Empty:
@@ -490,6 +540,7 @@ def flush_hotkey_messages() -> list:
 
 def unregister_hotkeys() -> None:
     global _hotkey_listener
+    grab_escape(False)
     if _hotkey_listener is not None:
         _hotkey_listener.stop()
         _hotkey_listener = None

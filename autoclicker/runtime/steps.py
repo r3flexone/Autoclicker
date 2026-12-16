@@ -610,6 +610,11 @@ def _execute_wait_for_color(state: AutoClickerState, step: SequenceStep,
         # Fertig gewartet — egal auf welchem Weg. Ohne das Abmelden stünde in der
         # Live-Ansicht noch „wartet auf Farbe", während der Klick längst raus ist.
         status.waiting_for(state, None)
+        # Ein übersprungener Block liess die Frage der Klick-Runde offen stehen:
+        # der nächste Klick — auch einer des Laufs — galt dann als Antwort auf
+        # einen Punkt, auf den niemand mehr wartete.
+        if state.color_gate is not None:
+            _close_round_question(state)
         # Wie lange das SPIEL auf sich warten liess — im Bericht getrennt von
         # der geplanten Wartezeit. Ein Timeout zaehlt mit (dort wurde am
         # laengsten gewartet), das Ergebnis steht dabei.
@@ -631,6 +636,7 @@ def _color_loop(state: AutoClickerState, step: SequenceStep, wc, step_num: int,
     # Das zuletzt aufgenommene Bild wird weitergereicht, statt jedes Mal neu
     # aufgenommen zu werden: sonst hinge die Anzeige an der Schleifenfrequenz.
     last_image, image = 0.0, None
+    held = False
     while not state.stop_event.is_set():
         if state.skip_step_event.is_set():
             state.skip_step_event.clear()
@@ -651,6 +657,12 @@ def _color_loop(state: AutoClickerState, step: SequenceStep, wc, step_num: int,
         verdict = _round_verdict(state, step, condition_met, timed_out)
         if verdict in (GATE_RUN, GATE_SKIP, GATE_STOP):
             return verdict
+        released = held and verdict != GATE_HOLD
+        held = verdict == GATE_HOLD
+        # Die Klick-Runde lässt los („Stelle bleibt, weiter warten“): die
+        # Zeitgrenze fängt neu an. Sie lief weiter, während der Nutzer
+        # platzierte, und wäre sonst im selben Augenblick abgelaufen.
+        start_time = time.time() if released else start_time
         tolerance = state.config.pixel_wait_tolerance
         if condition_met and verdict != GATE_HOLD:
             with state.lock:
@@ -675,14 +687,19 @@ def _color_loop(state: AutoClickerState, step: SequenceStep, wc, step_num: int,
         status.waiting_for(state, _color_wait_status(state, step, wc, current_color, dist,
                                                start_time, timeout, image))
 
-        if timed_out and verdict != GATE_HOLD:
+        if timed_out and not held and not released:
             return _handle_color_wait_timeout(state, step, phase, step_num, total_steps, timeout)
 
-        check_interval = state.config.pixel_check_interval
-        if state.stop_event.wait(check_interval):
-            return GATE_STOP
+        state.stop_event.wait(_check_interval(state))
 
     return GATE_STOP
+
+
+def _check_interval(state: AutoClickerState) -> float:
+    """Pause zwischen zwei Messungen — in der Klick-Runde kurz, denn dort sieht
+    derselbe Durchgang auch nach Maus und Klick des Nutzers."""
+    interval = state.config.pixel_check_interval
+    return interval if state.color_gate is None else min(interval, 0.1)
 
 
 def _measure_wait(state: AutoClickerState, wc) -> tuple:
@@ -696,6 +713,15 @@ def _measure_wait(state: AutoClickerState, wc) -> tuple:
     color_present = dist <= state.config.pixel_wait_tolerance
     # until_gone=True → warte bis Farbe WEG; until_gone=False → warte bis Farbe DA
     return current_color, dist, (not color_present) if wc.until_gone else color_present
+
+
+def _close_round_question(state: AutoClickerState) -> None:
+    """Der Block wartet nicht mehr: ein Klick beantwortet ab jetzt nichts."""
+    with state.lock:
+        state.reclick_check = None
+        state.reclick_answer = None
+        state.reclick_phase = ""
+        state.reclick_until = None
 
 
 def _round_verdict(state: AutoClickerState, step: SequenceStep, met: bool,
@@ -910,6 +936,8 @@ def _execute_click(state: AutoClickerState, step: SequenceStep,
             state.stop_event.set()
             return False
 
+    if state.after_click is not None:
+        state.after_click(state, step)
     return True
 
 
@@ -1202,9 +1230,11 @@ def _wait_before_action(state: AutoClickerState, step: SequenceStep, phase: str,
     """Farb-Bedingung oder Wartezeit vor der Aktion: GATE_RUN, GATE_SKIP oder GATE_STOP."""
     if step.wait_condition:
         return _execute_wait_for_color(state, step, step_num, total_steps, phase)
-    if skip_waits(state):
+    actual_delay = 0.0 if skip_waits(state) else step.get_actual_delay()
+    # Die Klick-Runde wartet selbst (gleich in `click_gate`): während der
+    # Wartezeit darf man die Stelle schon anpassen.
+    if state.wait_gate is not None and state.wait_gate(state, step, actual_delay):
         return GATE_RUN
-    actual_delay = step.get_actual_delay()
     if actual_delay > 0 and not wait_with_pause_skip(
             state, actual_delay, phase, step_num, total_steps,
             _wait_text(step), point=_live_target(step), label=step.name):

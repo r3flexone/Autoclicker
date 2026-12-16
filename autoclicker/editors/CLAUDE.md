@@ -371,7 +371,7 @@ gehen:
 | Runde | wo | wie |
 |---|---|---|
 | `walk` | Punkte-Menü | Zeiger springt hin, `n` setzt auf die Mausposition — **ohne Klick** |
-| `reclick` | Punkte-Menü **oder** Studio → Werkzeuge | die Sequenz einmal **als Lauf** abspielen, nur geänderte Stellen von Hand (`editors/reclick.py`) |
+| `reclick` | Punkte-Menü **oder** Studio → Werkzeuge | die Sequenz einmal **als Lauf** abspielen und dabei jede Stelle anpassen können (`editors/reclick.py`) |
 
 **Für die Slots eines Item-Scans gibt es einen dritten Weg, und er braucht keine
 Runde: „Nachziehen“ im Scans-Reiter** (Modus `regrid`, Taste N; gebaut am
@@ -420,10 +420,52 @@ und die Stelle, die danach geprüft wurde, sah anders aus als im Lauf. Heute
 startet die Runde den Worker (`launch_worker()` in `handlers.py`, derselbe Weg
 wie `CTRL+ALT+S`) auf einer **Kopie** der Sequenz (`run_copy()`: ein Zyklus,
 Zeitpläne sofort, keine Folgesequenz). Vor jedem Klick fragt `_execute_click`
-die Runde (`state.click_gate` → `reclick_gate`): zeigt die Stelle noch ihre
-Farbe, wird geklickt; sonst hält der Lauf an, bis man die neue Stelle klickt,
-und dieser Klick des Nutzers IST der Klick des Schritts. Wartezeiten,
-Farb-Bedingungen, Scans und die Wiederholungen der Phasen laufen wie sonst.
+die Runde (`state.click_gate` → `reclick_gate`): der Zeiger steht auf der
+Stelle, man kann eingreifen (s. u. „Die Reagierphase“), und wer klickt, dessen
+Klick IST der Klick des Schritts. Wartezeiten, Farb-Bedingungen, Scans und die
+Wiederholungen der Phasen laufen wie sonst.
+
+**Die Reagierphase** (abgenommen am 16.12.2026). Das Werkzeug nimmt man, wenn
+ein Update den Ablauf verstellt hat — und will dabei auch Stellen besser
+setzen, die noch stimmen („genau den Mittelpunkt“). Die Regeln, gerechnet in
+`editors/_reaction.py` ohne Uhr und Maus, damit sie messbar sind:
+
+- **Vor jedem Klick bleiben 2 s** (`REACT_SECONDS`), der Zeiger steht solange
+  sichtbar auf der Stelle. Die Wartezeit des Blocks zählt mit: ab 2 s kommt
+  nichts dazu, die Reagierphase ist ihr letztes Stück. Dafür übernimmt die Runde
+  die Wartezeit vor einem Klick selbst (`state.wait_gate` → `reclick_wait_gate`),
+  sonst stünde der Zeiger erst danach auf der Stelle. 5 s waren im Gespräch und
+  fielen weg, weil der Countdown anhält.
+- **Maus bewegen hält ihn an, unbegrenzt.** Der nächste Klick ist die Stelle.
+  Bis 6 px ist es Zittern (`MOVE_TOLERANCE`).
+- **In der regulären Wartezeit davor zählt eine Bewegung nicht**, ein Klick
+  aber schon. Wer dort ins Studio schaut, platziert nichts; beginnt die
+  Reagierphase, springt der Zeiger zurück auf die Stelle — ausser man ist in
+  diesem Augenblick im Spiel unterwegs (`busy()`).
+- **Nichts getan**: passt die Farbe, klickt der Lauf selbst, sonst wartet er.
+- **ESC lässt die Stelle, wie sie war**, und der Lauf klickt sie. Abgefangen
+  wird die Taste nur, solange die Runde fragt (`wants_escape()` →
+  `_sync_escape()` in `main.py`); sonst gehört sie dem Spiel, das damit Fenster
+  schliesst. ESC verzichtet aufs Platzieren, **nicht** auf die Wartezeit: das
+  Menü ist womöglich noch gar nicht offen.
+- **In der nächsten Runde entfallen die 2 s** für Punkte, die an genau dieser
+  Stelle schon gezeigt wurden (`reclick_known`, nur für diese Sitzung).
+- **Der Zeiger springt erst weiter, wenn die Maustaste oben ist**
+  (`_await_release`, Hook meldet `on_lbutton_up`). Ein Klick zählt beim Drücken;
+  sonst sähe das Spiel ein Ziehen von der alten zur nächsten Stelle.
+
+Eine Wahl „selbst bestätigen | jeden von Hand“ gab es bis dahin im Studio. Sie
+ist mit der Reagierphase weggefallen: eingreifen kann man immer.
+
+**Vorher/Nachher-Bilder** (`editors/_round_shots.py`, gewünscht am selben Tag:
+„dann sehe ich gleich, ob es geklappt hat“). Je Punkt zwei Ausschnitte von
+480×270 — mit **eingezeichnetem** Mauszeiger, denn eine Bildschirmaufnahme
+enthält ihn nicht —, grüner Kreis = geklickt, rotes Kreuz = vorher dort. Das
+Vorher-Bild muss schon da sein, bevor der Nutzer klickt: sein Klick geht ans
+Spiel, ehe der Lauf davon erfährt. Deshalb hält die Runde laufend ein frisches
+bereit (`roll`). Nachher heisst 0,6 s nach dem Klick, oder sofort, wenn der
+nächste kommt. Sie liegen in `.reclick-shots/`, nie bei der Sequenz und nie im
+Export, und die nächste Runde räumt sie weg.
 
 **Jeder Punkt wird einmal geprüft** (`reclick_done`). Danach klickt der Lauf
 ihn ohne Frage — in der zweiten Wiederholung einer Phase also schon an der
@@ -454,6 +496,12 @@ die Warte-Schleife (`_color_loop` → `_round_verdict` → `state.color_gate` =
   Blocks hinaus** (`GATE_HOLD`): ein Timeout mit seiner ELSE-Aktion wäre
   in der Runde genau der Fehler, den sie finden soll. Nach der Zeitgrenze sagt
   die Konsole einmal „[GEÄNDERT?]“.
+- Kommt sie, während man im Spiel gerade platziert, hält der Lauf an, bis
+  geklickt oder ESC gedrückt ist. Klickt der Block den Punkt auch, folgt die
+  normale Reagierphase: zu sehen ist die Stelle ja erst mit der Farbe.
+- Verlässt ein übersprungener Block das Warten, wird seine Frage geschlossen
+  (`_close_round_question`) — sonst zählte der nächste Klick des Laufs als
+  Antwort auf einen Punkt, auf den niemand mehr wartet.
 - Klickt man vorher eine Stelle, wird sie der Punkt, und das Warten gilt als
   erfüllt. Klickt der Block denselben Punkt auch (Farbe + Klick), war der Klick
   des Nutzers sein Klick (`GATE_SKIP`), sonst folgt die Aktion des Blocks.
@@ -501,7 +549,11 @@ Fünf Regeln, an denen die Klick-Runde hängt:
 - **Geändert wird nur die Stelle.** Wartezeiten, Farb-Bedingungen,
   Nachprüfungen, ELSE, Scans und die Reihenfolge bleiben — die Runde fasst die
   Reihenfolge und die Schritte überhaupt nicht an, sie schreibt `x`, `y` und (nur
-  wenn der Punkt schon eine hatte) die Farbe in den Punkt.
+  wenn der Punkt schon eine hatte) die Farbe in den Punkt. **Auch eine nur
+  bestätigte Stelle übernimmt ihre neue Farbe** (`reclick_colors`, ab
+  `COLOR_NOISE`): bliebe die alte stehen, fragte die nächste Runde denselben
+  Punkt wieder, und ein Block, der auf diese Farbe wartet, hinge im normalen
+  Lauf bis zur Zeitgrenze.
 - **Jeder Punkt einmal geprüft.** Klickt eine Sequenz zweimal denselben
   Knopf, ist das ein Punkt; ihn zweimal zu fragen hiesse, den ersten Griff
   wieder zu verwerfen. `click_points()` liefert die Reihenfolge des Laufs
@@ -552,12 +604,14 @@ Fünf Regeln, an denen die Klick-Runde hängt:
   (`reclick_answer`), eingetragen wird sie in dessen Thread (`_take_answer`).
   **Ein Klick zählt nur, solange der Lauf auf ihn wartet** (`reclick_check`):
   der Hook kann die Klicks des Laufs nicht von Handgriffen unterscheiden, und
-  an einer Stelle, an der er wartet, klickt der Lauf nicht.
-- **Die vier Hotkeys sind geliehen, nicht neu**: `CTRL+ALT+J` beendet (dieselbe
+  an einer Stelle, an der er wartet, klickt der Lauf nicht. Bevor er selbst
+  klickt, nimmt er die Frage zurück (`_withdraw`); liegt schon eine Antwort da,
+  gewinnt sie.
+- **Neu ist nur ESC, die vier Hotkeys sind geliehen**: `CTRL+ALT+J` beendet (dieselbe
   Bedeutung wie bei der Aufnahme), `CTRL+ALT+H` pausiert (navigieren, ohne einen
   Punkt zu verbrauchen — der Lauf hält mit an, `pause_event`), `CTRL+ALT+K`
-  überspringt (wartet der Lauf auf einen Klick: Punkt bleibt; sonst: die
-  laufende Wartezeit, wie in jedem Lauf), `CTRL+ALT+U` geht zurück — und
+  überspringt (die laufende Wartezeit, wie in jedem Lauf; fragt die Runde
+  gerade, wirkt es wie ESC), `CTRL+ALT+U` geht zurück — und
   **zurück heisst zurück**: die eben gesetzte Stelle fliegt aus der Liste und
   aus der Kopie, und beim nächsten Klick auf den Punkt fragt der Lauf von Hand
   (`reclick_manual`), auch wenn die Farbe passt. Zurückspulen kann ein Lauf
@@ -569,10 +623,6 @@ Fünf Regeln, an denen die Klick-Runde hängt:
   mitten im Klicken nachschlägt, muss man finden — ein Fliesstext zwingt zum
   Lesen von vorn, und dann liest ihn niemand.
 
-**Der Zeiger steht schon auf der gespeicherten Stelle, wenn der Lauf wartet**
-(`_jump`). Stimmt die Stelle doch, ist es ein Klick; sonst eine Mausbewegung
-von dort aus, statt die alte Stelle als Zahlenpaar auf dem Schirm zu suchen.
-
 **Was noch stimmt, klickt der Lauf selbst** (gewünscht am 12.12.2026: „alles,
 was noch stimmt, gilt als richtig, nur das, was nicht mehr korrekt ist, braucht
 eine Überprüfung“). Zeigt die gespeicherte Stelle innerhalb von `AUTO_WAIT`
@@ -582,19 +632,6 @@ Menü ab, das gerade noch aufgeht) ihre Farbe innerhalb von `AUTO_TOLERANCE`
 beiden Farben (im Studio als Kasten), und man klickt die neue Stelle. **Ohne
 gespeicherte Farbe wird nie selbst bestätigt**: es gibt nichts, woran man
 „stimmt noch“ sehen könnte.
-
-**Wer will, lässt sich trotzdem jeden Punkt zeigen** (Studio: Kacheln
-„selbst bestätigen | jeden von Hand“, Briefkasten `by_hand`,
-`prepare_reclick(…, by_hand=True)`). Gemeldet am 13.12.2026: „die Punkte, die
-automatisch geprüft worden sind … konnte ich nicht ändern, ich wollte sie noch
-ein wenig besser platzieren“. Selbst bestätigt heisst kein Halt, also auch keine
-Gelegenheit. Gebaut ist es als `reclick_manual` für alle Punkte, derselbe Weg
-wie nach CTRL+ALT+U: der Lauf hält an jedem Punkt an, der Zeiger steht auf der
-alten Stelle, ein Klick dort bestätigt, ein Klick daneben setzt neu. Ein
-Warte-Punkt wartet dabei auch dann auf den Klick, wenn die Farbe kommt. Das
-Studio sagt an solchen Punkten „Von Hand“ statt „Geändert“ (`hand` im Stand),
-denn geändert muss nichts sein. Die Wahl merkt sich die Seite
-(`localStorage`), sie ist kein Teil der Config.
 
 Bis zum Umbau auf den Lauf bestätigte ein eigener Thread neben dem Hook
 (`_auto_confirm`), der seine eigenen Klicks ankündigen musste, damit der Hook

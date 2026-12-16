@@ -56,6 +56,16 @@ Hilfe, und der Prozess lief weiter. Unter dem Verworfenen wird „Beenden“ noc
 ausgeführt; ein Start/Stopp bleibt verworfen — nach einem Editor wüsste niemand
 mehr, in welche Richtung er schalten sollte.
 
+**ESC ist der einzige Hotkey, der kommt und geht** (`grab_escape(active)`,
+ID `HOTKEY_RECLICK_KEEP`). Alle anderen sind vom Start bis zum Ende angemeldet;
+ESC braucht das Spiel selbst, also holt die Klick-Runde die Taste nur, solange
+sie fragt. Deshalb steht die ID absichtlich nicht in `HOTKEY_BINDINGS`. Unter
+Windows ist es ein `RegisterHotKey`, unter X11 ein `XGrabKey` auf einer eigenen
+Verbindung — pynput hört nur mit, die Taste käme zusätzlich im Spiel an; das
+Schliessen der Verbindung gibt sie frei. `poll_hotkey()` liefert sie wie jede
+andere. Gerufen wird aus dem Hauptthread: dorthin stellt Windows die Nachricht.
+Der X11-Weg ist nur gegen eine gestellte Verbindung geprüft.
+
 **`send_click(..., allowed)` fragt in der Pause nach dem Hinsetzen**
 (`wait_allowed()` in `common.py`, 10-ms-Schritte, die letzte Frage unmittelbar
 vor dem Drücken). Dort stand ein blinder Schlaf, und ein Stopp darin kam erst

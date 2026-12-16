@@ -1095,16 +1095,33 @@ class AutoClickerState:
     # Punkte, die von Hand gesetzt werden müssen: wer mit Zurück auf einen geht,
     # will ihn nicht von der Runde bestätigt sehen.
     reclick_manual: set = field(default_factory=set)
-    # Ob die Runde JEDEN Punkt von Hand fragt, auch einen, dessen Farbe noch
-    # stimmt — zum Feinjustieren (gewünscht am 13.12.2026).
-    reclick_by_hand: bool = False
+    # Punkte, die eine frühere Runde schon gezeigt hat: {Sequenz: {Punkt-ID:
+    # (x, y)}}. Sie bekommen keine eigene Reagierzeit mehr, solange ihre Farbe
+    # passt. Gilt, bis das Programm endet — gespeichert wird es nicht.
+    reclick_known: dict = field(default_factory=dict)
+    # Bestätigte Stellen, deren Farbe sich geändert hat: {Punkt-ID: neue Farbe}.
+    reclick_colors: dict = field(default_factory=dict)
     # Der Punkt, den der Lauf gerade prüft (Anzeige).
     reclick_current: Optional[int] = None
-    # (Punkt-ID, gesehene Farbe), solange der Lauf auf einen Klick von Hand
-    # wartet. Nur dann zählt ein Klick des Nutzers — alle anderen (auch die
-    # des Laufs selbst) ignoriert der Hook.
+    # (Punkt-ID, gesehene Farbe, "click" oder "wait"), solange ein Klick des
+    # Nutzers zählt — während der Wartezeit vor dem Klick, der Reagierphase und
+    # solange der Lauf auf ihn wartet. Alle anderen Klicks (auch die des Laufs
+    # selbst) ignoriert der Hook.
     reclick_check: Optional[tuple] = None
-    # Die Antwort des Hooks an den wartenden Lauf: (x, y, Farbe) oder "skip".
+    # Was an dieser Stelle gerade gilt (`PHASE_*` in `editors/reclick.py`) und
+    # bis wann (Wanduhr) — fürs Studio und dafür, ob ESC der Runde gehört.
+    reclick_phase: str = ""
+    reclick_until: Optional[float] = None
+    # Die laufende `Reaction` (`editors/_reaction.py`) und die Bilder der Runde
+    # (`RoundShots` in `editors/_round_shots.py`).
+    reclick_reaction: Optional[object] = None
+    reclick_shots: Optional[object] = None
+    # Wartezeit des Blocks, die die Runde übernommen hat (`wait_gate`).
+    reclick_delay: float = 0.0
+    # Hält der Nutzer die Maustaste noch? Erst danach darf der Zeiger weiter:
+    # sonst würde aus seinem Klick ein Ziehen.
+    reclick_pressed: bool = False
+    # Die Antwort an den wartenden Lauf: (x, y, Farbe) oder "keep".
     reclick_answer: Optional[object] = None
     reclick_answered: threading.Event = field(default_factory=threading.Event)
     # Vor jedem Klick-Schritt ruft der Worker diese Funktion, wenn gesetzt:
@@ -1115,6 +1132,12 @@ class AutoClickerState:
     # None (normal), GATE_HOLD (weiter warten) oder ein Gate, das den Schritt
     # entscheidet. Prüft die Warte-Punkte, die die Runde sonst nie erreicht.
     color_gate: Optional[Callable] = None
+    # Vor der Wartezeit eines Klick-Schritts: `gate(state, step, Sekunden)` →
+    # True heisst, die Runde wartet selbst (in `click_gate`), weil währenddessen
+    # schon reagiert werden darf.
+    wait_gate: Optional[Callable] = None
+    # Nach einem Klick des Laufs: `after(state, step)` — fürs Nachher-Bild.
+    after_click: Optional[Callable] = None
     # Ob die Runde am aktuellen Warte-Punkt schon gesagt hat, dass die Zeit um ist.
     reclick_wait_prompted: bool = False
     # Wie der letzte Lauf endete: (regulär?, Grund) — gesetzt vom Worker beim

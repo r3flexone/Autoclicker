@@ -47,6 +47,7 @@ config.json
 .recording.json
 .studio-sequence.json
 .reclick.json
+.reclick-shots/
 # Was der letzte Item-Scan gesehen hat (Live-Run), vom naechsten ueberschrieben.
 .last-scan.png
 # Zwischendateien von atomic_write() (utils/parsing.py): `.<name>.<zufall>.tmp`

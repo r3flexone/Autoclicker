@@ -1668,20 +1668,65 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
   margin:8px 10px 0}
 .rc-bar-fill{height:100%;background:var(--accent);border-radius:2px;
   transition:width .18s ease}
-/* Der aktuelle Punkt ist die Antwort auf „was macht das Programm gerade" und
-   traegt deshalb den Akzent — dieselbe Bedeutung wie ueberall: das hier. */
-.rc-now{display:flex;align-items:center;gap:8px;padding:8px 10px 4px;
-  font-size:12px}
-.rc-now-badge{font-size:10px;letter-spacing:.08em;text-transform:uppercase;
-  color:var(--accent);font-weight:600}
+/* Anleitung zuerst, solange nichts läuft; danach zählt nur noch der Stand. */
+.rc-view{display:flex;flex-direction:column}
+.rc-actions{display:flex;gap:8px;margin:4px 0}
+.rc-view.has-round .rc-intro{order:1;margin-top:14px}
+/* Solange die Runde läuft, machen Kopf und Bezug den Bildern Platz: bei 960×540
+   lägen sie sonst unter dem Rand. Welche Sequenz dran ist, steht oben rechts. */
+#tools-middle:has(.rc-view.live) :is(.tools-hero,.tools-scope){display:none}
+/* Vier Zustände, vier Farben — und ringsum, nicht nur als Strich links: man
+   sieht vom Spiel aus nur kurz herüber. Grün läuft von selbst, Amber läuft ab,
+   Blau gehört dir, Rot wartet auf dich. */
+.rc-state{--tone:var(--dim);margin:8px 10px;padding:10px 12px;border-radius:8px;
+  border:2px solid var(--tone);
+  background:color-mix(in srgb,var(--tone) 12%,transparent)}
+.rc-state.run{--tone:var(--ok)}
+.rc-state.react{--tone:var(--accent)}
+.rc-state.place{--tone:var(--end)}
+.rc-state.ask{--tone:var(--err)}
+.rc-state-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.rc-state-title{font-size:19px;font-weight:700;color:var(--tone)}
+.rc-left{font-size:19px;font-weight:700;color:var(--tone);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.rc-state-text{font-size:12.5px;line-height:1.45;margin-top:2px;color:var(--text)}
+.rc-count{height:8px;margin-top:8px;border-radius:4px;overflow:hidden;background:var(--line)}
+.rc-count-fill{height:100%;border-radius:4px;background:var(--tone);
+  transform-origin:left;animation:rc-drain linear forwards}
+@keyframes rc-drain{from{transform:scaleX(var(--from,1))}to{transform:scaleX(0)}}
+.rc-now{display:flex;align-items:center;gap:8px;padding-top:6px;font-size:12px}
 .rc-now-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   color:var(--text)}
 .rc-now-pos{color:var(--muted);font-variant-numeric:tabular-nums}
-.rc-hint{padding:0 10px 8px;display:block}
+.rc-hint{padding:8px 10px;display:block}
+/* Vorher und Nachher: zwei gleiche Spalten, im Seitenverhältnis des Ausschnitts. */
+.rc-shots{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;padding:4px 10px 8px}
+.rc-shots-head{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px}
+.rc-legend{margin-left:auto;display:flex;align-items:center;gap:5px;
+  color:var(--muted);white-space:nowrap}
+.rc-key-hit{width:11px;height:11px;border-radius:50%;border:2px solid #4ADE80}
+.rc-key-old{display:flex;color:#FB7185;margin-left:6px}
+.rc-shot{margin:0;min-width:0}
+.rc-shot figcaption{font-size:11px;color:var(--muted);margin-bottom:3px}
+.rc-shot-open{display:block;width:100%;padding:0;border:1px solid var(--line);
+  border-radius:6px;overflow:hidden;background:#080B10;cursor:zoom-in}
+.rc-shot-open:hover{border-color:var(--accent)}
+.rc-shot img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
+.rc-shot-none{aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;
+  border:1px dashed var(--line);border-radius:6px;font-size:12px;color:var(--dim)}
+.rc-large{position:fixed;inset:0;z-index:60;display:flex;gap:14px;align-items:center;
+  justify-content:center;padding:20px;background:#05070BE6;cursor:zoom-out}
+.rc-large .rc-shot{flex:1 1 0;max-width:960px}
+.rc-large figcaption{font-size:14px;color:var(--text)}
 /* Eine Zeile je erledigtem Punkt. Feste Spalten, damit die Stellen
    untereinander stehen — sonst springt bei jeder Ziffernzahl alles. */
+.rc-rows{display:block;max-height:220px;overflow-y:auto;min-height:0}
 .rc-row{display:grid;grid-template-columns:18px 42px minmax(120px,1fr) minmax(150px,.8fr);
-  gap:8px;align-items:center;padding:3px 10px;font-size:11.5px;color:var(--muted)}
+  gap:8px;align-items:center;width:100%;padding:4px 10px;font:inherit;font-size:11.5px;
+  text-align:left;color:var(--muted);background:none;border:1px solid transparent;
+  cursor:pointer}
+.rc-row:hover{background:var(--sub)}
+.rc-row.selected{border-color:var(--accent);color:var(--text)}
 .rc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rc-target{text-align:right;font-variant-numeric:tabular-nums;color:var(--dim)}
 .rc-kind{text-align:center;font-weight:700}

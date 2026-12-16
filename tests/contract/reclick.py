@@ -22,6 +22,7 @@ import time as _time
 from pathlib import Path
 
 from ._harness import check, section
+import autoclicker.editors._round_shots as _rs
 import autoclicker.editors.reclick as _nk
 from autoclicker.editors.reclick import (
     click_points as _klickpunkte,
@@ -65,10 +66,10 @@ def _simple(state, name, points, target_window=""):
 
 
 def _correct(state, pid, x, y, color=None):
-    """Der Lauf wartet an `pid`, der Nutzer klickt (x, y): wie in `_ask_user`,
+    """Der Lauf wartet an `pid`, der Nutzer klickt (x, y): wie in `reclick_gate`,
     nur ohne Thread. Gibt zurück, was der Lauf daraus macht."""
     with state.lock:
-        state.reclick_check = (pid, None)
+        state.reclick_check = (pid, None, "click")
         state.reclick_answer = None
     _click(state, x, y, color)
     source = state.reclick_run or state.reclick_sequence
@@ -81,9 +82,24 @@ def _quiet(fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
 
-# Der Zeiger springt in der Suite nie wirklich.
+# Der Zeiger springt in der Suite nie wirklich, und die echte Maus zählt nicht:
+# wer sie während des Laufs bewegt, platzierte sonst Punkte. `_mouse[0]` ist die
+# gestellte Position.
 _jumped = []
-_nk._jump = lambda x, y: _jumped.append((x, y))
+_mouse = [(0, 0)]
+
+
+def _fake_jump(x, y):
+    _jumped.append((x, y))
+    _mouse[0] = (x, y)
+
+
+_nk._jump = _fake_jump
+_nk.get_cursor_pos = lambda: _mouse[0]
+_rs.take_screenshot = lambda region: None
+# Die Reagierphase hat unten ihre eigene Sektion; sonst hielte sie jeden
+# Punkt jedes Tests zwei Sekunden auf.
+_nk.REACT_SECONDS = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +196,7 @@ check("die Antwort ist abgeholt — der nächste Klick zählt wieder nicht",
 _pause(_s)
 check("pausiert hält der Lauf mit an", _s.pause_event.is_set())
 with _s.lock:
-    _s.reclick_check = (2, None)
+    _s.reclick_check = (2, None, "click")
 _click(_s, 999, 999, None)
 check("pausiert setzt ein Klick keinen Punkt", _s.reclick_answer is None)
 _pause(_s)
@@ -213,7 +229,7 @@ _nk.AUTO_WAIT = 0.0
 def _answer(state, *answers):
     """Beantwortet die nächsten Wartestellen des Laufs der Reihe nach.
 
-    Jede Antwort ist (x, y, Farbe) oder "skip"."""
+    Jede Antwort ist (x, y, Farbe) oder "skip" (CTRL+ALT+K)."""
     def go():
         for answer in answers:
             for _ in range(500):
@@ -313,7 +329,7 @@ try:
     _t = _answer(_sg, "skip")
     check("überspringen lässt den Lauf die alte Stelle klicken", _gate(_sg, 3) == "click")
     _t.join(5)
-    check("und steht als übersprungen im Verlauf", _sg.reclick_history[-1] == (3, "skipped"))
+    check("und steht als gelassen im Verlauf", _sg.reclick_history[-1] == (3, "skipped"))
 
     # Ohne Warten heisst CTRL+ALT+K, was es in jedem Lauf heisst.
     _sg.skip_event.clear()
@@ -644,7 +660,7 @@ _nk.get_client_rect_by_title = lambda t: (0, 0, 800, 600)
 
 def _waiting(state, pid):
     with state.lock:
-        state.reclick_check = (pid, None)
+        state.reclick_check = (pid, None, "click")
         state.reclick_answer = None
 
 
@@ -707,9 +723,8 @@ _quiet(_correct, _s8, 2, 900, 950, None)
 _stop(_s8, "übernommen")
 check("eine echte Korrektur wird erfasst und beim Übernehmen geschrieben",
       (_s8.points[1].x, _s8.points[1].y) == (900, 950))
-check("die bestätigte Stelle bleibt exakt stehen, samt Farbe",
-      (_s8.points[0].x, _s8.points[0].y) == (6233, 412)
-      and _s8.points[0].color == (33, 140, 116))
+check("die bestätigte Stelle bleibt exakt stehen",
+      (_s8.points[0].x, _s8.points[0].y) == (6233, 412))
 
 
 # ---------------------------------------------------------------------------
@@ -791,8 +806,8 @@ import re as _re_nk
 _appjs = (Path(_nk.__file__).resolve().parent
           / "sequence_studio" / "web" / "app.js").read_text(encoding="utf-8")
 _js_block = _appjs[_appjs.index("const TOOLS_KEYS"):_appjs.index("const TOOLS_STEPS")]
-_js_keys = _re_nk.findall(r'\["(CTRL\+ALT\+\w)",\s*"([^"]+)"', _js_block)
-check("das Studio nennt dieselben vier Tasten in derselben Reihenfolge",
+_js_keys = _re_nk.findall(r'\["(ESC|CTRL\+ALT\+\w)",\s*"([^"]+)"', _js_block)
+check("das Studio nennt dieselben Tasten in derselben Reihenfolge",
       _js_keys == [(t_[0], t_[1]) for t_ in _nk.KEYS])
 check("und CTRL+ALT+J ist das Übernehmen",
       _nk.KEYS[-1][0] == "CTRL+ALT+J" and "übernehm" in _nk.KEYS[-1][1])
@@ -840,12 +855,14 @@ check("und zaehlt trotzdem nicht als Aenderung", _st2["changed"] == 1)
 # Wartet der Lauf auf einen Klick, sagt der Stand, an welchem Punkt und warum.
 with _s12.lock:
     _s12.reclick_current = 3
-    _s12.reclick_check = (3, (1, 2, 3))
+    _s12.reclick_check = (3, (1, 2, 3), "click")
+    _s12.reclick_phase = "ask"
 _nk._write_status(_s12)
 _st3 = _state()
 check("der wartende Punkt ist als geändert markiert, mit gesehener Farbe",
       _st3["point"]["id"] == 3 and _st3["point"].get("changed") is True
       and _st3["point"]["seen"] == [1, 2, 3])
+check("und der Stand nennt die Phase, an der die Anzeige hängt", _st3["phase"] == "ask")
 with _s12.lock:
     _s12.reclick_check = None
 
@@ -1108,8 +1125,6 @@ finally:
     _steps_w.take_screenshot, _steps_w.pixel_crop, _steps_w.PILLOW_AVAILABLE = (
         _real_shot, _real_crop, _real_pil)
 
-_os.chdir(_cwd)
-shutil.rmtree(_sandbox, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1136,78 +1151,519 @@ check("und die Einstellung des Scans bleibt, wie sie ist",
 
 
 # ---------------------------------------------------------------------------
-section("Nachklicken: jeden Punkt von Hand")
+section("Nachklicken: die Reagierphase")
 
-# Gemeldet am 13.12.2026: „die Punkte, die automatisch geprüft worden sind …
-# konnte ich nicht ändern, ich wollte sie noch ein wenig besser platzieren.“
-# Selbst bestätigt hiess: kein Halt, also auch keine Gelegenheit. Die Wahl
-# „jeden von Hand“ fragt jeden Punkt — auch einen, dessen Farbe stimmt.
-_real_px_h, _real_wait_h = _nk.get_screen_pixel, _nk.AUTO_WAIT
+# Abgenommen am 16.12.2026: der Zeiger steht auf der Stelle, 2 Sekunden zum
+# Reagieren, die Wartezeit davor zählt mit, und wer die Maus bewegt, hat
+# unbegrenzt Zeit. Die Rechnung steht ohne Uhr und Maus in `_reaction.py`.
+from autoclicker.editors._reaction import Reaction as _REACT
+
+
+def _game(x, y):
+    return True
+
+
+_r = _REACT(0.0, delay=0.0, react=2.0)
+check("ohne Wartezeit kommen die 2 s dazu", (_r.window, _r.end) == (0.0, 2.0))
+_r = _REACT(0.0, delay=1.5, react=2.0)
+check("eine kürzere Wartezeit zählt mit", (_r.window, _r.end) == (0.0, 2.0))
+_r = _REACT(0.0, delay=10.0, react=2.0)
+check("ab 2 s Wartezeit kommt nichts dazu, sie endet mit der Reagierphase",
+      (_r.window, _r.end) == (8.0, 10.0))
+
+_r = _REACT(0.0, react=2.0)
+_r.anchor((100, 100))
+_r.track(0.5, (104, 96), _game)
+check("Zittern der Maus zählt nicht als Bewegung", not _r.placing)
+_r.track(0.6, (115, 100), _game)
+check("eine echte Bewegung hält den Countdown an", _r.placing)
+_r.track(500.0, (100, 100), _game)
+check("und zwar unbegrenzt, auch zurück an der alten Stelle", _r.placing)
+
+# In der regulären Wartezeit davor ist eine Bewegung noch keine Absicht.
+_r = _REACT(0.0, delay=10.0, react=2.0)
+_r.anchor((100, 100))
+_r.track(1.0, (900, 900), _game)
+check("in der regulären Wartezeit platziert man noch nicht", not _r.placing)
+check("beginnt die Reagierphase lange danach, gehört der Zeiger wieder hingesetzt",
+      _r.track(8.0, (900, 900), _game) is True and not _r.placing)
+_r = _REACT(0.0, delay=10.0, react=2.0)
+_r.anchor((100, 100))
+_r.track(7.5, (300, 300), _game)
+check("wer beim Beginn gerade im Spiel unterwegs ist, platziert schon",
+      _r.track(8.0, (305, 300), _game) is False and _r.placing)
+_r = _REACT(0.0, delay=10.0, react=2.0)
+_r.anchor((100, 100))
+_r.track(7.5, (300, 300), _game)
+check("ausserhalb des Spiels (Studio) aber nicht",
+      _r.track(8.0, (305, 300), lambda x, y: False) is True and not _r.placing)
+_r = _REACT(0.0, delay=10.0, react=2.0)
+_r.skip_wait(3.0)
+check("CTRL+ALT+K lässt die Reagierphase sofort beginnen", (_r.window, _r.end) == (3.0, 5.0))
+_r = _REACT(0.0, react=2.0)
+_r.shift(5.0)
+check("eine Pause verschiebt das Ende", _r.end == 7.0)
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: eingreifen, lassen oder laufen lassen")
+
+# Dieselben Regeln am echten `reclick_gate`, mit kurzer Reagierphase und
+# gestellter Maus. Der Nutzer handelt aus einem Thread.
+_old_react = (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.REACT_SECONDS)
 _nk.get_screen_pixel = lambda x, y: (200, 10, 10)     # jede Stelle stimmt
 _nk.AUTO_WAIT = 0.0
+_nk.REACT_SECONDS = 0.3
+
+
+def _react_state(name="Reagieren", known=None):
+    st = _ST()
+    seq = _SEQ(name=name, loop_phases=[_PHASE(name="A", steps=[
+        _STEP(point_id=1), _STEP(point_id=2)])])
+    _active(st, seq, [_point(1, 100, 100, (200, 10, 10)),
+                      _point(2, 300, 300, (200, 10, 10))])
+    if known is not None:
+        st.reclick_known = known
+    _quiet(_ruesten, st, seq)
+    st.reclick_run = _nk.run_copy(seq)
+    _mouse[0] = (100, 100)
+    return st
+
+
+def _phase(st, wanted, seconds=5.0):
+    """Wartet, bis die Runde in der gesuchten Phase ist."""
+    end = _time.monotonic() + seconds
+    while _time.monotonic() < end:
+        if st.reclick_phase == wanted:
+            return True
+        _time.sleep(0.005)
+    return False
+
+
+def _meanwhile(fn):
+    """Führt `fn` aus, während der Lauf am Punkt steht."""
+    thread = _th.Thread(target=fn, daemon=True)
+    thread.start()
+    return thread
+
+
+def _timed(fn, *args):
+    began = _time.monotonic()
+    return fn(*args), _time.monotonic() - began
+
+
 try:
-    def _hand_state(by_hand):
-        st = _ST()
-        seq = _SEQ(name="Hand", loop_phases=[_PHASE(name="A", steps=[
-            _STEP(point_id=1), _STEP(point_id=2)])])
-        _active(st, seq, [_point(1, 100, 100, (200, 10, 10)),
-                          _point(2, 300, 300, (200, 10, 10))])
-        _quiet(_ruesten, st, seq, by_hand)
-        st.reclick_run = _nk.run_copy(seq)
-        return st
-
-    _sh0 = _hand_state(False)
-    check("ohne die Wahl fragt die Runde keinen Punkt von Hand",
-          _sh0.reclick_manual == set() and _sh0.reclick_by_hand is False)
-    check("und eine stimmende Stelle bestätigt sie selbst",
-          _gate(_sh0, 1) == "click" and _sh0.reclick_history == [(1, "auto")])
-
-    _sh = _hand_state(True)
-    check("mit der Wahl ist jeder Punkt von Hand", _sh.reclick_manual == {1, 2})
-    check("und der Stand sagt es dem Studio", _nk._status_data(_sh)["by_hand"] is True)
-    # Eine stimmende Stelle: der Lauf hält trotzdem an, und der Klick daneben
-    # setzt sie neu.
+    _sr = _react_state()
     _jumped.clear()
-    _th1 = _answer(_sh, (104, 98, (201, 11, 9)))
-    check("auch eine stimmende Stelle klickt der Lauf nicht selbst",
-          _gate(_sh, 1) == "done")
-    _th1.join(5)
-    check("der Zeiger stand auf der alten Stelle", _jumped == [(100, 100)])
-    check("die bessere Stelle ist gesetzt",
-          [(e[0], e[2]) for e in _sh.reclick_set] == [(1, (104, 98))])
-    check("und gilt als gesetzt, nicht als selbst bestätigt",
-          _sh.reclick_history == [(1, "placed")])
-    check("danach fragt der Lauf ihn nicht noch einmal", _gate(_sh, 1) == "click")
-    # Das Studio darf beim Fragen nicht „Geändert“ melden: die Stelle stimmt ja.
-    with _sh.lock:
-        _sh.reclick_current = 2
-        _sh.reclick_check = (2, None)
-    _pt = _nk._status_data(_sh)["point"]
-    check("ein von Hand gefragter Punkt heisst im Studio „von Hand“",
-          _pt.get("hand") is True)
-    with _sh.lock:
-        _sh.reclick_check = None
-    _sh.reclick_manual.discard(2)
-    check("ein selbst geprüfter heisst es nicht",
-          "hand" not in _nk._status_data(_sh)["point"])
-finally:
-    _nk.get_screen_pixel, _nk.AUTO_WAIT = _real_px_h, _real_wait_h
+    _v, _dt = _timed(_gate, _sr, 1)
+    check("nichts gemacht und die Farbe passt: der Lauf klickt selbst",
+          _v == "click" and _sr.reclick_history == [(1, "auto")])
+    check("aber erst nach der Reagierphase", 0.25 <= _dt < 2.0)
+    check("und der Zeiger stand solange auf der Stelle", _jumped == [(100, 100)])
+    check("danach ist die Frage zu: der Klick des Laufs zählt nicht als Antwort",
+          _sr.reclick_check is None and _sr.reclick_phase == "")
 
-# Warte-Punkte: die Farbe kommt, und trotzdem hält der Lauf an, bis geklickt ist.
-_sw = _ST()
-_sw_seq = _SEQ(name="HandW", loop_phases=[_PHASE(name="A", steps=[
-    _STEP(wait_only=True, wait_condition=_WAIT(point_id=1))])])
-_active(_sw, _sw_seq, [_point(1, 100, 100, (200, 0, 0))])
-_quiet(_ruesten, _sw, _sw_seq, True)
-_sw.reclick_run = _nk.run_copy(_sw_seq)
-_blk_w = _sw.reclick_run.loop_phases[0].steps[0]
-_v_w = _quiet(_nk.reclick_color_gate, _sw, _blk_w, True, False)
+    # Maus bewegt: der Countdown steht, und der Klick setzt die neue Stelle.
+    _sr = _react_state()
+    _log = []
+
+    def _place():
+        _phase(_sr, "react")
+        _mouse[0] = (140, 100)
+        _log.append(_phase(_sr, "place"))
+        _time.sleep(0.5)                       # länger als die Reagierphase
+        _log.append((_sr.reclick_phase, list(_sr.reclick_history)))
+        _log.append(_nk.wants_escape(_sr))
+        _click(_sr, 142, 98, (201, 11, 9))
+
+    _t = _meanwhile(_place)
+    check("eine stimmende Stelle lässt sich besser setzen", _gate(_sr, 1) == "done")
+    _t.join(5)
+    check("nach einer Mausbewegung wartet der Lauf, auch über die 2 s hinaus",
+          _log[0] is True and _log[1] == ("place", []))
+    check("währenddessen gehört ESC der Runde", _log[2] is True)
+    check("die neue Stelle ist gesetzt",
+          [(e[0], e[2]) for e in _sr.reclick_set] == [(1, (142, 98))]
+          and _sr.reclick_history == [(1, "placed")])
+
+    # ESC: bleibt, wie sie war, und der Lauf klickt sie.
+    _sr = _react_state()
+
+    def _escape():
+        _phase(_sr, "react")
+        _mouse[0] = (180, 160)
+        _phase(_sr, "place")
+        _nk.reclick_keep(_sr)
+
+    _t = _meanwhile(_escape)
+    check("ESC lässt die Stelle, und der Lauf klickt sie", _gate(_sr, 1) == "click")
+    _t.join(5)
+    check("geändert ist nichts", _sr.reclick_set == []
+          and _sr.reclick_history == [(1, "skipped")])
+    check("ohne Reagierphase gehört ESC dem Spiel", not _nk.wants_escape(_sr))
+    _nk.reclick_keep(_sr)
+    check("und ein spätes ESC beantwortet nichts", _sr.reclick_answer is None)
+
+    # Die Wartezeit des Blocks: eingreifen geht sofort, ESC kürzt sie nicht.
+    _sr = _react_state()
+    check("die Runde übernimmt die Wartezeit vor einem Klick",
+          _nk.reclick_wait_gate(_sr, _STEP(point_id=1), 30.0) is True)
+    _seen_wait = []
+
+    def _early():
+        _seen_wait.append(_phase(_sr, "wait"))
+        _seen_wait.append(_nk.wants_escape(_sr))
+        _click(_sr, 120, 120, None)
+
+    _t = _meanwhile(_early)
+    _v, _dt = _timed(_gate, _sr, 1)
+    _t.join(5)
+    check("ein Klick schon in der Wartezeit zählt und beendet sie",
+          _v == "done" and _dt < 5.0 and _seen_wait[0] is True)
+    check("in der regulären Wartezeit gehört ESC dem Spiel", _seen_wait[1] is False)
+    _sr = _react_state()
+    _nk.reclick_wait_gate(_sr, _STEP(point_id=1), 0.8)
+
+    def _early_escape():
+        _phase(_sr, "react")
+        _nk.reclick_keep(_sr)
+
+    _t = _meanwhile(_early_escape)
+    _v, _dt = _timed(_gate, _sr, 1)
+    _t.join(5)
+    check("ESC verzichtet aufs Platzieren, nicht auf die Wartezeit des Blocks",
+          _v == "click" and _dt >= 0.75)
+    check("ein schon geprüfter Punkt wartet wie in jedem Lauf",
+          _nk.reclick_wait_gate(_sr, _STEP(point_id=1), 5.0) is False)
+    check("und eine Taste auch",
+          _nk.reclick_wait_gate(_sr, _STEP(key_press="enter"), 5.0) is False)
+
+    # CTRL+ALT+K in der Wartezeit überspringt sie — wie in jedem Lauf.
+    _sr = _react_state()
+    _nk.reclick_wait_gate(_sr, _STEP(point_id=1), 30.0)
+
+    def _hurry():
+        _phase(_sr, "wait")
+        _skip(_sr)
+
+    _t = _meanwhile(_hurry)
+    _v, _dt = _timed(_gate, _sr, 1)
+    _t.join(5)
+    check("CTRL+ALT+K überspringt die Wartezeit, die Reagierphase bleibt",
+          _v == "click" and 0.25 <= _dt < 5.0
+          and _sr.reclick_history == [(1, "auto")])
+
+    # Die nächste Runde: was schon gezeigt wurde, hält nicht noch einmal auf.
+    _known = _sr.reclick_known
+    _sr2 = _react_state(known=_known)
+    _v, _dt = _timed(_gate, _sr2, 1)
+    check("in der nächsten Runde entfällt die Reagierzeit für geprüfte Punkte",
+          _v == "click" and _dt < 0.25)
+    _v, _dt = _timed(_gate, _sr2, 2)
+    check("ein noch nie gezeigter Punkt bekommt sie", _v == "click" and _dt >= 0.25)
+    _nk.get_screen_pixel = lambda x, y: (10, 10, 10)
+    _sr3 = _react_state(known=_known)
+    _t = _answer(_sr3, (100, 100, (12, 10, 10)))
+    check("passt die Farbe nicht mehr, wird auch ein bekannter Punkt gefragt",
+          _gate(_sr3, 1) == "done")
+    _t.join(5)
+    _nk.get_screen_pixel = lambda x, y: (200, 10, 10)
+    _sr4 = _react_state(known={"Reagieren": {1: (555, 555)}})
+    _v, _dt = _timed(_gate, _sr4, 1)
+    check("steht der Punkt inzwischen woanders, gilt er als neu", _dt >= 0.25)
+
+    # Gehalten wird der Zeiger, bis die Maustaste oben ist: sonst wird aus dem
+    # Klick des Nutzers ein Ziehen zum nächsten Punkt.
+    _sr = _react_state()
+    _down, _up = _nk._on_click_factory(_sr), _nk._on_release_factory(_sr)
+    _down(5, 5, None)
+    _jumped.clear()
+    _order = []
+
+    def _release():
+        _time.sleep(0.2)
+        _order.append(list(_jumped))
+        _up()
+
+    _t = _meanwhile(_release)
+    _gate(_sr, 1)
+    _t.join(5)
+    check("solange die Maustaste unten ist, springt der Zeiger nicht",
+          _order == [[]] and _jumped == [(100, 100)])
+
+    # Ein übersprungener Block: kein Klick, und keine offene Frage bleibt stehen.
+    _sr = _react_state()
+    _sr.skip_step_event.set()
+    check("ein übersprungener Block wird nicht geklickt und lässt nichts offen",
+          _gate(_sr, 1) == "stop" and _sr.reclick_check is None
+          and _sr.reclick_history == [])
+finally:
+    _nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.REACT_SECONDS = _old_react
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: der Worker lässt die Runde auf die Wartezeit achten")
+
+_sw2 = _ST()
+_sw2.config.failsafe_enabled = False
+_asked = []
+_waited_w = []
+_real_wait_w = _steps_g.wait_with_pause_skip
+_steps_g.wait_with_pause_skip = lambda st, s, *a, **k: _waited_w.append(s) or True
+_real_send_w = _act_g.send_click
+_act_g.send_click = lambda *a, **k: True
+try:
+    _step_d = _STEP(point_id=1, delay_before=7.0)
+    _sw2.wait_gate = lambda st, step, s: _asked.append(s) or True
+    _quiet(_steps_g._action_step, _sw2, _step_d, "A", 1, 1)
+    check("übernimmt die Runde die Wartezeit, wartet der Worker nicht selbst",
+          _asked == [7.0] and _waited_w == [])
+    _sw2.wait_gate = lambda st, step, s: False
+    _quiet(_steps_g._action_step, _sw2, _step_d, "A", 1, 1)
+    check("sonst wartet er wie immer", _waited_w == [7.0])
+    _after = []
+    _sw2.after_click = lambda st, step: _after.append(step.point_id)
+    _quiet(_steps_g._action_step, _sw2, _step_d, "A", 1, 1)
+    check("nach einem Klick des Laufs erfährt es die Runde", _after == [1])
+    _sw2.click_gate = lambda st, step: "done"
+    _quiet(_steps_g._action_step, _sw2, _step_d, "A", 1, 1)
+    check("nach einem Klick des Nutzers nicht noch einmal", _after == [1])
+finally:
+    _steps_g.wait_with_pause_skip, _act_g.send_click = _real_wait_w, _real_send_w
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: ein Warte-Punkt, während man platziert")
+
+_pseq_w = _SEQ(name="PlatzW", loop_phases=[_PHASE(name="A", steps=[
+    _STEP(wait_only=True, wait_condition=_WAIT(point_id=1)),
+    _STEP(point_id=2, wait_condition=_WAIT(point_id=2))])])
+
+
+def _color_state():
+    st = _ST()
+    _active(st, _pseq_w, [_point(1, 100, 100, (200, 0, 0)), _point(2, 300, 300, (9, 9, 9))])
+    _quiet(_ruesten, st, _pseq_w)
+    st.reclick_run = _nk.run_copy(_pseq_w)
+    _mouse[0] = (100, 100)
+    steps = st.reclick_run.loop_phases[0].steps
+    return st, steps[0], steps[1]
+
+
+def _color(st, step, met, timed_out=False):
+    return _quiet(_nk.reclick_color_gate, st, step, met, timed_out)
+
+
+_sc, _wait_step, _both_step = _color_state()
+check("solange die Farbe fehlt, wartet der Lauf normal",
+      _color(_sc, _wait_step, False) == _HOLD and _sc.reclick_phase == "color")
+check("und ESC bleibt beim Spiel", not _nk.wants_escape(_sc))
+_mouse[0] = (150, 150)
+check("kommt die Farbe, während man im Spiel platziert, hält er an",
+      _color(_sc, _wait_step, True) == _HOLD and _sc.reclick_phase == "place"
+      and _sc.reclick_history == [])
+_nk.reclick_keep(_sc)
+check("ESC gibt ihn wieder frei, die Stelle bleibt",
+      _color(_sc, _wait_step, True) is None and _sc.reclick_history == [(1, "skipped")]
+      and _sc.reclick_set == [])
+
+_sc, _wait_step, _both_step = _color_state()
+_color(_sc, _wait_step, False)
+_mouse[0] = (150, 150)
+_color(_sc, _wait_step, False)
+_sc.reclick_reaction.moved_at -= 60
+check("eine Bewegung von vor einer Minute hält nichts auf",
+      _color(_sc, _wait_step, True) is None and _sc.reclick_history == [(1, "auto")])
+
+# Nach „zurück“ fragt auch ein Warte-Punkt von Hand, obwohl die Farbe kommt.
+_sc, _wait_step, _both_step = _color_state()
+_sc.reclick_manual.add(1)
 check("ein Warte-Punkt von Hand wartet weiter, auch wenn die Farbe kommt",
-      _v_w == _HOLD and 1 not in _sw.reclick_done)
+      _color(_sc, _wait_step, True) == _HOLD and _sc.reclick_done == set())
+_pt = _nk._status_data(_sc)["point"]
 check("und das Studio sieht: wartet auf deinen Klick",
-      _nk._status_data(_sw)["point"].get("hand") is True
-      and _nk._status_data(_sw)["point"].get("wait") is True)
-_click(_sw, 110, 105, (201, 0, 0))
-_v_w2 = _quiet(_nk.reclick_color_gate, _sw, _blk_w, True, False)
+      _pt.get("hand") is True and _pt.get("wait") is True and _sc.reclick_phase == "ask")
+_click(_sc, 110, 105, (201, 0, 0))
 check("der Klick setzt die Stelle und erfüllt das Warten",
-      _v_w2 == _RUN and _sw.reclick_history == [(1, "placed")])
+      _color(_sc, _wait_step, True) == _RUN and _sc.reclick_history == [(1, "placed")])
+
+# Klickt der Block seinen Warte-Punkt auch, ist die Stelle erst mit der Farbe zu
+# sehen — die Reagierphase kommt also danach, vor dem Klick.
+_sc, _wait_step, _both_step = _color_state()
+check("wartet und klickt ein Block denselben Punkt, läuft er mit der Farbe weiter",
+      _color(_sc, _both_step, True) is None and _sc.reclick_check is None)
+check("geprüft ist der Punkt damit noch nicht", _sc.reclick_done == set())
+
+# Ein übersprungener Block liess die Frage offen stehen: der nächste Klick des
+# Laufs galt dann als Antwort auf einen Punkt, auf den niemand mehr wartete.
+_sc, _wait_step, _both_step = _color_state()
+_real_pil_c = _steps_g.PILLOW_AVAILABLE
+_real_shot_c, _real_crop_c = _steps_g.take_screenshot, _steps_g.pixel_crop
+_steps_g.PILLOW_AVAILABLE = True
+_steps_g.take_screenshot, _steps_g.pixel_crop = (lambda region: None), (lambda x, y: None)
+_sc.color_gate = _nk.reclick_color_gate
+try:
+    from autoclicker.persistence.sequences import resolve as _res_c
+    _res_c({p.id: p for p in _sc.reclick_run.points}, _sc.reclick_run, quiet=True)
+
+    def _skip_block():
+        _phase(_sc, "color")
+        _sc.skip_step_event.set()
+
+    _t = _meanwhile(_skip_block)
+    _quiet(_steps_g._execute_wait_for_color, _sc, _wait_step, 1, 1, "A")
+    _t.join(5)
+    check("ein übersprungener Warte-Block lässt keine Frage offen",
+          _sc.reclick_check is None and _sc.reclick_phase == "")
+finally:
+    _steps_g.PILLOW_AVAILABLE = _real_pil_c
+    _steps_g.take_screenshot, _steps_g.pixel_crop = _real_shot_c, _real_crop_c
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: eine bestätigte Stelle übernimmt ihre neue Farbe")
+
+# Die Stelle stimmt, ihre Farbe hat sich geändert: bis zum 16.12.2026 blieb die
+# alte gespeichert. Die nächste Runde fragte denselben Punkt wieder, und ein
+# Block, der auf diese Farbe wartet, hing im normalen Lauf bis zur Zeitgrenze.
+_sk = _simple(_ST(), "Farbe", [_point(1, 100, 100, (10, 20, 30)), _point(2, 200, 200),
+                               _point(3, 300, 300, (50, 50, 50))])
+_sk.reclick_run = _nk.run_copy(_sk.reclick_sequence)
+_quiet(_correct, _sk, 1, 101, 100, (90, 20, 30))
+_quiet(_correct, _sk, 2, 200, 200, (90, 20, 30))
+_quiet(_correct, _sk, 3, 300, 300, (51, 50, 49))
+check("die neue Farbe steht bereit, als Verschiebung zählt sie nicht",
+      _sk.reclick_colors == {1: (90, 20, 30)} and _sk.reclick_set == [])
+check("der Lauf rechnet schon mit ihr", _sk.reclick_run.points[0].color == (90, 20, 30))
+check("die Sequenz noch nicht", _sk.points[0].color == (10, 20, 30))
+check("das Studio sieht es", _nk._status_data(_sk)["history"][0]["recolored"] is True)
+_quiet(_returned, _sk)
+_quiet(_returned, _sk)
+_quiet(_returned, _sk)
+check("zurück holt auch die alte Farbe", _sk.reclick_colors == {}
+      and _sk.reclick_run.points[0].color == (10, 20, 30))
+_quiet(_correct, _sk, 1, 100, 100, (90, 20, 30))
+_quiet(_correct, _sk, 2, 200, 200, (90, 20, 30))
+_quiet(_stop, _sk, "übernommen")
+check("übernommen wird sie gespeichert, auch ohne verschobene Stelle",
+      _sk.points[0].color == (90, 20, 30)
+      and _state()["applied"] is True
+      and "90" in Path("sequences/farbe/sequence.json").read_text(encoding="utf-8"))
+check("ein Punkt ohne Farbe bekommt auch so keine", _sk.points[1].color is None)
+_sk2 = _simple(_ST(), "Farbe2", [_point(1, 100, 100, (10, 20, 30))])
+_quiet(_correct, _sk2, 1, 100, 100, (90, 20, 30))
+_quiet(_stop, _sk2, "Test", apply_result=False)
+check("verworfen bleibt die alte", _sk2.points[0].color == (10, 20, 30))
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: ESC ist nur belegt, solange jemand gefragt ist")
+
+import main as _main_esc
+from autoclicker.platforms.common import (
+    HOTKEY_BINDINGS as _BIND_ESC, HOTKEY_RECLICK_KEEP as _KEEP_ID)
+
+_grabs = []
+_real_grab, _real_wanted = _main_esc.grab_escape, _main_esc._escape_wanted
+_main_esc.grab_escape = lambda active: _grabs.append(active) or True
+_main_esc._escape_wanted = False
+try:
+    _se = _react_state("Esc")
+    _main_esc._sync_escape(_se)
+    check("läuft die Runde normal, gehört ESC dem Spiel", _grabs == [])
+    _nk._open_question(_se, 1, "click", "react", None, _time.time() + 2)
+    _main_esc._sync_escape(_se)
+    _main_esc._sync_escape(_se)
+    check("in der Reagierphase wird die Taste einmal geholt", _grabs == [True])
+    _nk._withdraw(_se)
+    _main_esc._sync_escape(_se)
+    check("und danach sofort zurückgegeben", _grabs == [True, False])
+    _nk._open_question(_se, 1, "click", "ask")
+    _main_esc._sync_escape(_se)
+    _quiet(_stop, _se, "Test", apply_result=False)
+    _main_esc._sync_escape(_se)
+    check("auch das Ende der Runde gibt sie zurück", _grabs == [True, False, True, False])
+finally:
+    _main_esc.grab_escape, _main_esc._escape_wanted = _real_grab, _real_wanted
+check("die Taste führt zum Griff „Stelle lassen“",
+      _main_esc._hotkey_handlers().get(_KEEP_ID) is _nk.reclick_keep)
+check("und steht bei keinem Backend unter den dauerhaften Hotkeys",
+      _KEEP_ID not in _BIND_ESC)
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: Vorher/Nachher-Bilder")
+
+# Gewünscht am 16.12.2026: „dann sehe ich gleich, ob es geklappt hat“ — samt
+# sichtbarem Mauszeiger. Nur für diese eine Runde, nie in Sequenz oder Export.
+_old_shot = (_rs.take_screenshot, _rs.get_virtual_desktop)
+_rs.get_virtual_desktop = lambda: (-1920, 0, 1920, 1080)
+try:
+    check("der Ausschnitt liegt mittig um die Stelle",
+          _rs.region_around(0, 500) == (-240, 365, 240, 635))
+    check("am Rand wird er hereingeschoben, auch links vom Hauptmonitor",
+          _rs.region_around(-1915, 1075) == (-1920, 810, -1440, 1080))
+    try:
+        from PIL import Image as _PIL
+    except ImportError:
+        _PIL = None
+    if _PIL is None:
+        print("  ÜBERSPRUNGEN: Pillow fehlt — Bilder der Runde")
+        _rs.take_screenshot = lambda region: None
+        _none = _rs.RoundShots("shots-leer")
+        _none.before(1, (10, 10))
+        _none.clicked(1)
+        _none.tick(force=True)
+        check("ohne Bild läuft die Runde trotzdem", _none.names(1) == {})
+    else:
+        _colors = [(40, 40, 60)]
+        _taken = []
+
+        def _fake_shot(region):
+            _taken.append(region)
+            return _PIL.new("RGB", (region[2] - region[0], region[3] - region[1]), _colors[0])
+
+        _rs.take_screenshot = _fake_shot
+        _img = _rs.annotate(_fake_shot((0, 0, 480, 270)), (0, 0, 480, 270), (200, 100),
+                            (100, 100))
+        check("der Mauszeiger ist eingezeichnet", _img.getpixel((203, 110)) == (255, 255, 255))
+        check("die Klickstelle ist markiert", _img.getpixel((200, 80)) == _rs._HIT)
+        check("die alte Stelle auch", _img.getpixel((100, 100)) == _rs._OLD)
+
+        _shots = _rs.RoundShots("shots-test")
+        _shots.before(1, (500, 500))
+        check("das Vorher-Bild liegt sofort da", list(_shots.names(1)) == ["before"])
+        check("ohne Klick gibt es kein Nachher-Bild", _shots.tick(force=True) is False)
+        _shots.before(1, (500, 500))
+        _shots.clicked(1)
+        check("nachgesehen wird erst kurz nach dem Klick", _shots.tick() is False)
+        check("oder sofort, bevor der nächste Klick das Bild verändert",
+              _shots.tick(force=True) is True and set(_shots.names(1)) == {"before", "after"})
+        check("beide zeigen denselben Ausschnitt", _taken[-1] == _taken[-2])
+        _files = [f.name for f in Path("shots-test").glob("*.png")]
+        check("jedes Bild hat seinen eigenen Namen", len(_files) == len(set(_files)) >= 3)
+
+        # Der Klick des Nutzers geht ans Spiel, bevor der Lauf davon erfährt:
+        # „vorher“ muss also schon da gewesen sein.
+        _colors[0] = (1, 2, 3)
+        _shots.roll(600, 600, 0.3)
+        _colors[0] = (250, 250, 250)                  # das Spiel hat reagiert
+        _shots.before(2, (610, 605), old=(560, 600))
+        _pre = _PIL.open(Path("shots-test") / _shots.names(2)["before"])
+        check("das Vorher-Bild stammt von vor dem Klick", _pre.getpixel((5, 5)) == (1, 2, 3))
+        _pre.close()
+        _shots.forget(2)
+        check("zurück vergisst auch die Bilder", _shots.names(2) == {})
+        _rs.RoundShots("shots-test")
+        check("die nächste Runde räumt die Bilder der vorigen weg",
+              list(Path("shots-test").glob("*.png")) == [])
+        # Ein voller Datenträger ist kein Grund, die Runde abzubrechen.
+        Path("shots-datei").write_text("keine Mappe", encoding="utf-8")
+        _blocked = _rs.RoundShots("shots-datei")
+        _blocked.before(1, (500, 500))
+        check("lässt sich ein Bild nicht schreiben, fehlt es einfach", _blocked.names(1) == {})
+finally:
+    _rs.take_screenshot, _rs.get_virtual_desktop = _old_shot
+
+_os.chdir(_cwd)
+shutil.rmtree(_sandbox, ignore_errors=True)

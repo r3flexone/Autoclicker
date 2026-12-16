@@ -53,6 +53,114 @@ def setup():
     return b
 
 
+def picture(color, spot):
+    """Ein Ausschnitt, wie ihn die Runde aufnimmt: 480x270 mit eingezeichnetem Zeiger."""
+    from autoclicker.editors._round_shots import annotate
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (480, 270), color)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((150, 90, 330, 180), fill=(126, 77, 55), outline=(230, 200, 120), width=3)
+    return annotate(img, (0, 0, 480, 270), spot, (170, 110))
+
+
+def check_reclick_live(f, expect):
+    """Der Stand einer laufenden Runde: vier Zustände, Bilder, Verlauf.
+
+    Gewünscht am 16.12.2026: auf einen Blick sehen, ob der Lauf normal läuft
+    oder man reagieren darf, und vorher/nachher neben dem Punkt.
+    """
+    try:
+        import PIL  # noqa: F401
+        with_pictures = True
+    except ImportError:
+        with_pictures = False
+    from autoclicker.config import RECLICK_SHOTS_DIR
+    folder = Path(RECLICK_SHOTS_DIR)
+    if with_pictures:
+        folder.mkdir(exist_ok=True)
+        picture((44, 52, 66), (240, 135)).save(folder / "1-001-12-before.png")
+        picture((30, 70, 50), (240, 135)).save(folder / "1-002-12-after.png")
+    shots = ({"before": "1-001-12-before.png", "after": "1-002-12-after.png"}
+             if with_pictures else {})
+    point = {"id": 12, "name": "Raid Menü", "x": 3488, "y": 201, "color": [126, 77, 55]}
+    base = {"active": True, "paused": False, "index": 2, "total": 13, "react": 2,
+            "name": "Farm", "point": point, "changed": 1, "auto": 1, "others": 2, "history": [
+                {"id": 1, "kind": "auto", "name": "Start", "shots": {}},
+                {"id": 12, "kind": "placed", "name": "Raid Menü",
+                 "old": [3418, 176], "new": [3488, 201], "shots": shots}]}
+    # Der echte Poll überschriebe den gestellten Stand sofort wieder.
+    f.page.evaluate("toolsReclickPoll++")
+
+    def show(**changes):
+        f.page.evaluate("""(d) => {
+          if (d.rest) d.until = Date.now() / 1000 + d.rest;
+          toolsReclickLive = d;
+          toolsFillReclickOutput(document.getElementById("tools-reclick-output"));
+        }""", {**base, **changes})
+        f.settle()
+        panel = f.page.query_selector("#tools-reclick-output .rc-state")
+        return (panel.get_attribute("class"), panel.inner_text()) if panel else ("", "")
+
+    cls, text = show(phase="react", rest=2)
+    expect("react" in cls and "Jetzt reagieren" in text and "noch" in text,
+           f"Reagierphase nicht erkennbar: {cls!r} {text!r}")
+    expect(f.page.query_selector(".rc-count-fill") is not None, "der Countdown-Balken fehlt")
+    if with_pictures:
+        sizes = f.page.evaluate("""() => [...document.querySelectorAll(".rc-shots img")]
+          .map((i) => [i.naturalWidth, Math.round(i.getBoundingClientRect().width)])""")
+        expect(len(sizes) == 2 and all(n == 480 and w > 150 for n, w in sizes),
+               f"Vorher/Nachher nicht (gross genug) zu sehen: {sizes}")
+    # An 16:9 gemessen, nicht am breiten Schirm: was man während der Runde
+    # braucht, muss ohne Scrollen dastehen.
+    asked = {"point": {**point, "changed": True, "seen": [40, 40, 40]}}
+    for width, height in ((960, 540), (1280, 720)):
+        f.page.set_viewport_size({"width": width, "height": height})
+        # „ask" hat den längsten Text, schiebt die Bilder also am weitesten.
+        for phase, extra in (("ask", asked), ("react", {"rest": 2})):
+            show(phase=phase, **extra)
+            bottom, edge = f.page.evaluate("""() => [
+              document.querySelector('.rc-shots').getBoundingClientRect().bottom,
+              document.getElementById('tools-middle').getBoundingClientRect().bottom]""")
+            expect(bottom <= edge,
+                   f"{phase}: Bilder bei {width}x{height} ausserhalb: {bottom} > {edge}")
+            f.image(f"tools_reclick_{phase}_{width}")
+    colors = set()
+    for phase, word in (("wait", "Läuft"), ("react", "Jetzt reagieren"),
+                        ("place", "Countdown angehalten"), ("ask", "Wartet auf deinen Klick")):
+        cls, text = show(phase=phase, rest=None if phase in ("place", "ask") else 2,
+                         point={**point, "changed": phase == "ask", "seen": [40, 40, 40]})
+        expect(word in text, f"Zustand {phase}: {text!r}")
+        colors.add(f.page.evaluate(
+            "getComputedStyle(document.querySelector('.rc-state')).borderColor"))
+        f.image(f"tools_reclick_{phase}")
+    expect(len(colors) == 4, f"vier Zustände, aber nur {len(colors)} Farben")
+    expect("Geändert" in text and "40, 40, 40" in text, f"geänderter Punkt: {text!r}")
+    expect("ESC" in text, f"der Ausweg fehlt: {text!r}")
+
+    # Ein älterer Punkt zeigt auf Klick seine eigenen Bilder.
+    f.page.query_selector_all(".rc-row")[1].click()
+    f.settle()
+    expect("Start" in f.text(".rc-shots-head"), "Verlauf wählt den Punkt nicht")
+    f.page.query_selector_all(".rc-row")[0].click()
+    f.settle()
+    if with_pictures:
+        f.page.click(".rc-shot-open")
+        f.settle()
+        large = f.page.evaluate(
+            "document.querySelector('.rc-large img').getBoundingClientRect().width")
+        expect(large > 400, f"vergrössert ist das Bild nur {large} px breit")
+        f.image("tools_reclick_large")
+        f.page.keyboard.press("Escape")
+        expect(f.page.query_selector(".rc-large") is None, "ESC schliesst das grosse Bild nicht")
+
+    show(active=False, index=13, point={}, reason="alle Punkte durch", auto=12, applied=True)
+    expect("ALLE PUNKTE DURCH" in f.text(".tools-output-header").upper(),
+           "Ende nennt den Grund nicht")
+    expect("gespeichert" in f.text("#tools-reclick-output"), "Ende sagt nicht, ob gespeichert")
+    f.image("tools_reclick_ende")
+    f.page.set_viewport_size({"width": 1480, "height": 900})
+
+
 def run():
     b = setup()
     error = []
@@ -197,30 +305,21 @@ def run():
                    f.page.query_selector_all("#tools-middle button.btn")]
         expect(len(buttons) == 3,
                f"starten + uebernehmen + verwerfen erwartet, da: {buttons}")
-        # Was mit stimmenden Punkten passiert, ist eine Wahl aus zwei Kacheln
-        # (gewünscht am 13.12.2026: auch stimmende Punkte besser setzen).
-        tiles = [k.inner_text() for k in
-                 f.page.query_selector_all("#tools-middle .segment button")]
-        expect(tiles == ["selbst bestätigen", "jeden von Hand"],
-               f"Wahl fuer stimmende Punkte fehlt: {tiles}")
-        # Die vier Griffe stehen als TABELLE da, nicht als Absatz - man schlaegt
+        # Die Griffe stehen als TABELLE da, nicht als Absatz - man schlaegt
         # sie mitten im Klicken nach.
         keys_list = [z.inner_text() for z in
                   f.page.query_selector_all("#tools-middle .tools-keys .tools-key")]
-        expect(len(keys_list) == 4, f"vier Hotkeys erwartet, da: {keys_list}")
+        expect(len(keys_list) == 5 and keys_list[0] == "ESC",
+               f"ESC und vier Hotkeys erwartet, da: {keys_list}")
         expect("CTRL+ALT+J" in keys_list, f"Uebernehmen-Taste fehlt: {keys_list}")
         expect("übernimmst" in f.text("#tools-middle .tools-rule"),
                "die Regel 'nichts wird geschrieben' fehlt")
-        f.click_text("#tools-middle .segment button", "jeden von Hand")
-        expect(f.page.evaluate("toolsReclickByHand") is True,
-               "die Kachel setzt die Wahl nicht")
         f.click_text("#tools-middle button", "Runde starten")
         expect("Farm" in f.status(), f"Start nennt die Sequenz nicht: {f.status()!r}")
         from autoclicker.mailbox import COMMAND_PATH
         sent = json.loads(Path(COMMAND_PATH).read_text(encoding="utf-8"))
-        expect(sent["arguments"].get("by_hand") == "1",
-               f"die Wahl kommt nicht im Befehl an: {sent}")
-        expect("jedem Punkt" in f.status(), f"Start sagt die Wahl nicht: {f.status()!r}")
+        expect(sent["command"] == "reclick" and sent["arguments"].get("file"),
+               f"der Befehl kommt nicht an: {sent}")
         # Verwerfen ist der Ausgang, der NICHTS schreibt - und er muss es sagen.
         f.click_text("#tools-middle button", "Verwerfen")
         expect("sequence.json" in f.status(), f"Verwerfen: {f.status()!r}")
@@ -228,40 +327,7 @@ def run():
         expect("bernommen" in f.status(), f"Uebernehmen: {f.status()!r}")
         f.image("tools_reclick")
 
-        # --- Wartet die Runde auf einen, steht das oben in einem Wort ---
-        # Gemeldet am 12.12.2026: mit nur „LÄUFT" wusste man nicht, ob die
-        # Runde lief und an welchem Punkt sie hing.
-        header = f.page.evaluate("""() => {
-          const point = {id: 12, name: "Raid Menü", x: 3488, y: 201,
-                         color: [126, 77, 55]};
-          toolsReclickLive = {active: true, paused: false, index: 0, total: 13,
-            point: Object.assign({changed: true, seen: [40, 40, 40]}, point),
-            history: [], changed: 0, auto: 0};
-          const out = document.getElementById("tools-reclick-output");
-          toolsFillReclickOutput(out);
-          const waiting = [out.querySelector(".tools-output-header").innerText,
-                           (out.querySelector(".rc-changed") || {}).innerText || ""];
-          toolsReclickLive = Object.assign({}, toolsReclickLive,
-            {point: point, history: [{id: 1, kind: "auto", name: "Start"}], index: 1});
-          toolsFillReclickOutput(out);
-          const checking = out.querySelector(".tools-output-header").innerText;
-          const row = out.querySelector(".rc-row .rc-target").innerText;
-          toolsReclickLive = {active: false, index: 13, total: 13, history: [],
-                              point: {}, reason: "alle Punkte durch", auto: 13};
-          toolsFillReclickOutput(out);
-          return {waiting, checking, row,
-                  done: out.querySelector(".tools-output-header").innerText};
-        }""")
-        expect("WARTET AUF DEINEN KLICK" in header["waiting"][0].upper(),
-               f"wartende Runde sagt es nicht: {header['waiting'][0]!r}")
-        expect("Geändert" in header["waiting"][1] and "40, 40, 40" in header["waiting"][1],
-               f"Kasten zum geänderten Punkt fehlt: {header['waiting'][1]!r}")
-        expect("PRÜFT PUNKT 2" in header["checking"].upper(),
-               f"prüfende Runde nennt den Punkt nicht: {header['checking']!r}")
-        expect("selbst bestätigt" in header["row"],
-               f"Verlauf nennt das Selbst-Bestätigen nicht: {header['row']!r}")
-        expect("ALLE PUNKTE DURCH" in header["done"].upper(),
-               f"Ende nennt den Grund nicht: {header['done']!r}")
+        check_reclick_live(f, expect)
 
         # --- Der Aufnahme-Waechter fragt erst, wenn es etwas zu finden gibt ---
         # `sequence_list()` laedt JEDE Sequenzdatei einzeln — genau deshalb

@@ -1448,7 +1448,7 @@ Betriebssystem: der Scans-Reiter nimmt Screenshots auf, `point_capture()` liest
 die Mausposition über eine globale Taste. Genau diese zwei Griffe braucht eine
 Kalibrierung, also läuft sie im Fenster. Die Klick-Runde braucht dagegen einen
 **systemweiten Maus-Hook**, und der gehört dem Prozess, der auch die Hotkeys pumpt
-— sonst gingen `CTRL+ALT+K`/`U`/`H`/`J` ins Leere. Nur dafür gibt es den
+— sonst gingen ESC und `CTRL+ALT+K`/`U`/`H`/`J` ins Leere. Nur dafür gibt es den
 Briefkasten-Befehl `reclick`.
 
 **Und weil sie drüben läuft, gibt es einen Rückkanal** (`.reclick.json`,
@@ -1479,6 +1479,29 @@ Drei Regeln dazu:
 Ein Stand, der `active` behauptet und älter als 5 s ist, gilt als **verwaist** —
 dieselbe Rechnung wie beim Laufstatus, und aus demselben Grund: ein abgestürzter
 Hauptprozess hinterlässt sonst eine Runde, der niemand mehr zusieht.
+
+**Während der Runde schaut man nur aus dem Augenwinkel her** (umgebaut am
+16.12.2026; der Nutzer: „für mich ist das visuelle sowieso wichtig, da ich damit
+am schnellsten fehler sehe“). Daran hängt die Ansicht:
+
+- **Vier Zustände, vier Farben** (`toolsReclickState()`, aus dem Feld `phase`):
+  grün „Läuft“, amber „Jetzt reagieren“ mit Countdown, blau „Du platzierst“,
+  rot „Wartet auf deinen Klick“. Die Frage „bin ich schon in der Reagierphase?“
+  muss ohne Lesen beantwortet sein; darunter steht ein Satz, was man tun kann.
+- **Der Countdown läuft in der Seite**, aus `until` (Wanduhr) gerechnet. Der
+  Stand wird nur bei einem Wechsel geschrieben, nicht pro Zehntelsekunde.
+- **Gezeichnet wird nur, wenn sich der Stand ohne `stamp` geändert hat**
+  (`toolsReclickShown`). Gepollt wird alle 200 ms, denn eine Phase von 2 s
+  verträgt keine halbe Sekunde Verzug; jedes Mal neu gebaut, flackerten die
+  Bilder und der Balken finge von vorn an.
+- **Vorher und Nachher nebeneinander**, ein Klick vergrössert beide. Geholt
+  werden sie einzeln über `reclick_shot(name)`, nicht im Stand. Der Name ist je
+  Bild eindeutig (Runde + Zähler), also darf die Seite ihn für immer merken; die
+  Brücke nimmt nur seinen letzten Teil, ein Pfad führt nirgends hin.
+- **Solange die Runde läuft, sind Werkzeugkopf und Bezug ausgeblendet**, und die
+  Anleitung rutscht unter den Stand. Sonst lägen die Bilder bei 960×540 unter
+  dem Rand; der Rauchtest misst das am längsten Text („Wartet auf deinen
+  Klick“), bei 960×540 und 1280×720.
 
 
 **Ein Griff mit der Maus sagt, dass er wartet** (`WAIT_ACTIONS` in `app.js`,

@@ -24,9 +24,9 @@ from autoclicker.winapi import (
     HOTKEY_IMPORT_EXPORT, HOTKEY_RECORD_SEQ, HOTKEY_RECORD_PAUSE,
     HOTKEY_SEQUENCE_STUDIO, HOTKEY_STUDIO_SCANS, HOTKEY_HELP, HOTKEY_RECORD_COLOR,
     HOTKEY_RECORD_SCREENSHOT, HOTKEY_REC_PHASE, HOTKEY_REC_REGION, HOTKEY_REC_WATCH,
-    HOTKEY_SKIP_STEP,
+    HOTKEY_SKIP_STEP, HOTKEY_RECLICK_KEEP,
     register_hotkeys, unregister_hotkeys, flush_hotkey_messages,
-    poll_hotkey, platform_name, environment_warnings,
+    grab_escape, poll_hotkey, platform_name, environment_warnings,
     PlatformError,
 )
 from autoclicker.persistence import (
@@ -49,7 +49,7 @@ from autoclicker.handlers import (
     start_next_if_pending, COMMANDS, REMOTE_COMMANDS
 )
 from autoclicker.mailbox import fetch_command, discard_command
-from autoclicker.editors.reclick import reclick_heartbeat
+from autoclicker.editors.reclick import reclick_heartbeat, reclick_keep, wants_escape
 from autoclicker.remote.bot import start_bot
 from autoclicker.remote.settings import load_settings as load_remote_settings
 
@@ -213,6 +213,28 @@ def _check_commands(state) -> None:
     # blockiert nicht — er lädt höchstens eine Datei und startet einen Thread.
     # Würde hier geflusht, verschluckte ein zufällig gleichzeitiger Tastendruck.
     run_safely(f"Befehl '{name}' aus dem Studio", fn, state, command["arguments"])
+
+
+# Ob ESC gerade der Klick-Runde gehört (`_sync_escape`).
+_escape_wanted = False
+
+
+def _sync_escape(state) -> None:
+    """ESC nur so lange belegen, wie der Lauf der Klick-Runde auf jemanden wartet.
+
+    Hier in der Schleife und nicht im Lauf: Windows stellt einen Hotkey dem
+    Thread zu, der ihn angemeldet hat, und abgeholt wird er hier. Dauerhaft
+    belegt käme ESC im Spiel nie an. Nur beim Wechsel, damit ein verweigertes
+    Anmelden nicht hundertmal pro Sekunde wiederholt wird.
+    """
+    global _escape_wanted
+    wanted = wants_escape(state)
+    if wanted == _escape_wanted:
+        return
+    _escape_wanted = wanted
+    if not grab_escape(wanted) and wanted:
+        print(f"  {info('ESC ist von einem anderen Programm belegt')} "
+              f"{hint('— CTRL+ALT+K lässt die Stelle ebenso.')}")
 
 
 # Der Discord-Bot (`autoclicker/remote/`), sobald `main()` ihn gestartet hat.
@@ -496,6 +518,7 @@ def _hotkey_handlers() -> dict:
         HOTKEY_PAUSE: handle_pause,
         HOTKEY_SKIP: handle_skip,
         HOTKEY_SKIP_STEP: handle_skip_step,
+        HOTKEY_RECLICK_KEEP: reclick_keep,
         HOTKEY_SWITCH: handle_switch,
         HOTKEY_SCHEDULE: handle_schedule,
         HOTKEY_ANALYZE: handle_analyze,
@@ -549,6 +572,7 @@ def _event_loop(state) -> None:
     try:
         # Haupt-Event-Loop
         while not state.quit_event.is_set():
+            _sync_escape(state)
             hk_id = poll_hotkey()
             if hk_id is None:
                 _check_commands(state)

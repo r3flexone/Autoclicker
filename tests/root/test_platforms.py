@@ -6,6 +6,7 @@ Windows- bzw. X11-Sitzung zu prüfen — automatisieren lässt sich das hier nic
 """
 
 import contextlib
+import ctypes
 import io
 import os
 import sys
@@ -20,7 +21,7 @@ install_platform_stubs()
 from autoclicker import winapi
 from autoclicker.platforms import load_backend
 from autoclicker.platforms.base import BACKEND_FUNCTIONS
-from autoclicker.platforms.common import PlatformError
+from autoclicker.platforms.common import HOTKEY_RECLICK_KEEP, PlatformError
 from autoclicker.platforms import linux_x11, windows
 
 
@@ -105,6 +106,62 @@ class LinuxBackendTests(unittest.TestCase):
             self.assertTrue(linux_x11.register_hotkeys())
             captured["<ctrl>+<alt>+a"]()
             self.assertEqual(1, linux_x11.poll_hotkey())
+
+    def test_esc_wird_exklusiv_geholt_und_wieder_freigegeben(self):
+        """ESC in der Klick-Runde: ein Grab, kein Mithören — sonst käme die
+        Taste auch im Spiel an. Das Schliessen der Verbindung gibt sie frei."""
+        events = [SimpleNamespace(type=2), SimpleNamespace(type=3)]
+        root, display = MagicMock(), MagicMock()
+        display.screen.return_value.root = root
+        display.pending_events.side_effect = lambda: len(events)
+        display.next_event.side_effect = lambda: events.pop(0)
+        caught = SimpleNamespace(get_error=lambda: None)
+        xlib = SimpleNamespace(
+            X=SimpleNamespace(AnyModifier=32768, GrabModeAsync=1, KeyPress=2),
+            XK=SimpleNamespace(XK_Escape=0xFF1B),
+            error=SimpleNamespace(CatchError=lambda *_a: caught, BadAccess=object()))
+        with patch.dict(sys.modules, {"Xlib": xlib}), \
+                patch.object(linux_x11, "_x_display", return_value=display):
+            try:
+                self.assertTrue(linux_x11.grab_escape(True))
+                root.grab_key.assert_called_once()
+                self.assertEqual(HOTKEY_RECLICK_KEEP, linux_x11.poll_hotkey())
+                # Nur der Druck zählt, nicht das Loslassen.
+                self.assertIsNone(linux_x11.poll_hotkey())
+                self.assertTrue(linux_x11.grab_escape(False))
+                display.close.assert_called_once()
+                # Hält schon ein anderes Programm die Taste, heisst das False.
+                caught.get_error = lambda: "BadAccess"
+                self.assertFalse(linux_x11.grab_escape(True))
+            finally:
+                linux_x11._escape_display = None
+
+    def test_maushook_meldet_das_loslassen(self):
+        captured = {}
+
+        class Listener:
+            def __init__(self, on_click):
+                captured["click"] = on_click
+
+            def start(self):
+                return None
+
+        mouse = SimpleNamespace(Listener=Listener,
+                                Button=SimpleNamespace(left=1, right=2))
+        seen = []
+        linux_x11._mouse_listener = None
+        try:
+            with patch.object(linux_x11, "_pynput", return_value=(object(), mouse)), \
+                    patch.object(linux_x11, "get_screen_pixel", return_value=None):
+                self.assertTrue(linux_x11.install_mouse_hook(
+                    lambda x, y, color: seen.append("down"),
+                    on_lbutton_up=lambda: seen.append("up")))
+                captured["click"](5, 6, 1, True)
+                captured["click"](5, 6, 1, False)
+                captured["click"](5, 6, 2, False)
+            self.assertEqual(["down", "up"], seen)
+        finally:
+            linux_x11._mouse_listener = None
 
     def test_tastaturhook_ignoriert_tasten_bei_gehaltenem_alt_oder_strg(self):
         """Der Hook baut seine Modifikator-Mengen aus echten pynput-Namen.
@@ -267,6 +324,44 @@ class WindowsBackendTests(unittest.TestCase):
         with patch.object(windows, "set_cursor_pos", return_value=True),                 patch.object(windows.user32, "SendInput", return_value=2) as send_input:
             self.assertTrue(windows.send_click(10, 20, 0.01, 0, lambda: True))
         send_input.assert_called_once()
+
+    def test_windows_esc_wird_nur_bei_wechsel_an_und_abgemeldet(self):
+        windows._escape_grabbed = False
+        try:
+            with patch.object(windows.user32, "RegisterHotKey", return_value=1) as on, \
+                    patch.object(windows.user32, "UnregisterHotKey") as off:
+                self.assertTrue(windows.grab_escape(True))
+                self.assertTrue(windows.grab_escape(True))
+                on.assert_called_once()
+                self.assertEqual((None, HOTKEY_RECLICK_KEEP), on.call_args.args[:2])
+                self.assertEqual(0x1B, on.call_args.args[3])
+                off.assert_not_called()
+                self.assertTrue(windows.grab_escape(False))
+                off.assert_called_once_with(None, HOTKEY_RECLICK_KEEP)
+            # Hält sie schon ein anderes Programm, heisst das False.
+            with patch.object(windows.user32, "RegisterHotKey", return_value=0):
+                self.assertFalse(windows.grab_escape(True))
+        finally:
+            windows._escape_grabbed = False
+
+    def test_windows_maushook_meldet_druecken_und_loslassen(self):
+        seen = []
+        windows._mouse_hook_handle = None
+        try:
+            with patch.object(windows.user32, "SetWindowsHookExW", return_value=1), \
+                    patch.object(windows.user32, "CallNextHookEx", return_value=0), \
+                    patch.object(windows, "get_screen_pixel", return_value=(1, 2, 3)):
+                self.assertTrue(windows.install_mouse_hook(
+                    lambda x, y, color: seen.append(("down", x, y, color)),
+                    on_lbutton_up=lambda: seen.append("up")))
+                info = windows.MSLLHOOKSTRUCT()
+                info.pt.x, info.pt.y = -40, 70
+                for message in (windows.WM_LBUTTONDOWN, windows.WM_LBUTTONUP,
+                                windows.WM_RBUTTONDOWN):
+                    windows._mouse_hook_proc(0, message, ctypes.addressof(info))
+            self.assertEqual([("down", -40, 70, (1, 2, 3)), "up"], seen)
+        finally:
+            windows._mouse_hook_handle = windows._mouse_hook_proc = None
 
     def test_windows_skalierung_kommt_aus_der_system_dpi(self):
         with patch.object(windows.user32, "GetDpiForSystem", return_value=144):

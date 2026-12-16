@@ -100,6 +100,18 @@ CASES = {
         "screen[0] / scale, screen[1] / scale", "screen[0], screen[1]",
         "test_studio_close.StudioStartGeometryTest."
         "test_skalierter_bildschirm_bleibt_mittig_und_passt"),
+    # ESC gehört dem Spiel, ausser die Klick-Runde fragt gerade: holt das Backend
+    # sie nicht wieder ab, ist die Taste nach der Runde systemweit tot.
+    "escape-released": (
+        "autoclicker.platforms.windows", "grab_escape",
+        "user32.UnregisterHotKey(None, HOTKEY_RECLICK_KEEP)", "pass",
+        "test_platforms.WindowsBackendTests."
+        "test_windows_esc_wird_nur_bei_wechsel_an_und_abgemeldet"),
+    "mouse-release-reported": (
+        "autoclicker.platforms.windows", "install_mouse_hook",
+        "if on_lbutton_up is not None:", "if False:",
+        "test_platforms.WindowsBackendTests."
+        "test_windows_maushook_meldet_druecken_und_loslassen"),
     "console-read-shows": (
         "autoclicker.utils.io", "safe_input",
         "    show_console()\n    flush_input_buffer()", "    flush_input_buffer()",

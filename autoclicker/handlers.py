@@ -1211,8 +1211,7 @@ def command_reclick(state: AutoClickerState, arguments: dict) -> None:
               f"{hint('(im Studio gespeichert?)')}")
         return
 
-    # Jeden Punkt fragen, auch einen stimmenden — die Wahl im Studio.
-    start_reclick(state, seq, by_hand=str(arguments.get("by_hand") or "") == "1")
+    start_reclick(state, seq)
 
 
 def command_recording(state: AutoClickerState, arguments: dict) -> None:

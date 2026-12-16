@@ -654,14 +654,6 @@ try:
     check("und der Knopf sagt, welche er meint",
           "Farm" in _b.reclick_start()["message"])
     _bf.fetch_command()
-    check("ohne Wahl bestätigt die Runde stimmende Punkte selbst",
-          _job["arguments"].get("by_hand") == "0")
-    # „jeden von Hand“ (gewünscht am 13.12.2026): die Wahl reist im Befehl mit.
-    _b.reclick_start({"by_hand": True})
-    _job_h = _bf.fetch_command()
-    check("die Wahl „jeden von Hand“ kommt mit",
-          _job_h is not None and _job_h["arguments"].get("by_hand") == "1")
-
     # Ungespeichertes zuerst: die Runde klickt die Sequenz von PLATTE nach.
     _b._dirty = True
     _res = _b.reclick_start()
@@ -672,6 +664,26 @@ try:
     _b._dirty = False
     _b._running = lambda: True
     check("waehrend eines Laufs auch nicht", _b.reclick_start()["ok"] is False)
+finally:
+    _os.chdir(_cwd)
+
+
+section("Studio-Werkzeuge: die Bilder der Klick-Runde")
+try:
+    _sandbox, _b = _sandbox_dir()
+    from autoclicker.config import RECLICK_SHOTS_DIR as _SHOTS
+    _P(_SHOTS).mkdir()
+    (_P(_SHOTS) / "1-001-1-before.png").write_bytes(b"bild")
+    _P("geheim.png").write_bytes(b"fremd")
+    check("ein Bild der Runde kommt als data:-URL",
+          _b.reclick_shot({"name": "1-001-1-before.png"})["image"]
+          == "data:image/png;base64,YmlsZA==")
+    check("ein fehlendes ist leer, kein Fehler",
+          _b.reclick_shot({"name": "weg.png"}) == {"image": ""}
+          and _b.reclick_shot({}) == {"image": ""})
+    check("aus dem Ordner heraus führt kein Name",
+          _b.reclick_shot({"name": "../geheim.png"}) == {"image": ""}
+          and _b.reclick_shot({"name": "..\\geheim.png"}) == {"image": ""})
 finally:
     _os.chdir(_cwd)
 
@@ -693,9 +705,8 @@ try:
     import autoclicker.editors.reclick as _nk
     _started = {}
 
-    def _fake_start(state, seq=None, by_hand=False):
+    def _fake_start(state, seq=None):
         _started["name"] = seq.name if seq is not None else None
-        _started["by_hand"] = by_hand
         return True
 
     _real = _nk.start_reclick
@@ -705,9 +716,6 @@ try:
         _bn(_st2, {"file": _farm_path})
         check("die Reihenfolge kommt aus der mitgeschickten Datei",
               _started.get("name") == "Farm")
-        check("ohne Wahl selbst bestätigen", _started.get("by_hand") is False)
-        _bn(_st2, {"file": _farm_path, "by_hand": "1"})
-        check("„jeden von Hand“ kommt bei der Runde an", _started.get("by_hand") is True)
         # **Die geladene Sequenz wechselt dabei NICHT.** Die Runde arbeitet auf
         # Punkten; welche Sequenz der Hauptprozess scharf hat, geht sie nichts
         # an - sonst startete CTRL+ALT+S danach etwas anderes als vorher.

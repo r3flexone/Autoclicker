@@ -905,7 +905,17 @@ Für einen anderen Bildschirm gibt es die zwei Wege, die wirklich rechnen:
 
 Passt gar nichts mehr zusammen (Spiel-Update, neue Fensterlage pro Element),
 hilft kein Versatz: dann die **Klick-Runde** nehmen (Studio → Werkzeuge oder
-Punkte-Menü → `reclick`) und die Sequenz einmal von Hand nachklicken.
+Punkte-Menü → `reclick`). Die Sequenz läuft dabei einmal ganz normal ab, und
+vor jedem Klick steht der Mauszeiger 2 Sekunden auf der Stelle:
+
+- **nichts tun** — stimmt die Farbe noch, klickt der Lauf selbst; stimmt sie
+  nicht, wartet er auf deinen Klick
+- **Maus bewegen** — der Countdown hält an, du platzierst in Ruhe und klickst
+- **ESC** — die Stelle bleibt, wie sie war, und der Lauf geht weiter
+
+Das Studio zeigt dazu gross, was gerade gilt, und je Punkt ein Bild vor und
+nach dem Klick. Gespeichert wird erst mit „Übernehmen“ oder wenn der Lauf
+durch ist.
 
 ## Fernstart über Discord
 
