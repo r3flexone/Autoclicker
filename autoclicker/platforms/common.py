@@ -58,6 +58,8 @@ HOTKEY_SKIP_STEP = 28
 # nur angemeldet, solange der Lauf auf eine Reaktion wartet (`grab_escape`), und
 # gehört sonst ganz dem Spiel.
 HOTKEY_RECLICK_KEEP = 29
+HOTKEY_RECLICK_ADD = 30
+HOTKEY_RECLICK_REMOVE = 31
 
 
 def desktop_origin(desktop) -> tuple[int, int]:
@@ -115,4 +117,8 @@ HOTKEY_BINDINGS = {
     HOTKEY_REC_REGION: "<ctrl>+<alt>+<shift>+r",
     HOTKEY_REC_WATCH: "<ctrl>+<alt>+<shift>+b",
     HOTKEY_SKIP_STEP: "<ctrl>+<alt>+<shift>+k",
+    # Klick-Runde: Einfügen und Weg — beide mit der linken Hand zu greifen, die
+    # rechte liegt auf der Maus. Nicht A/X: CTRL+ALT+X ist der Factory Reset.
+    HOTKEY_RECLICK_ADD: "<ctrl>+<alt>+<shift>+e",
+    HOTKEY_RECLICK_REMOVE: "<ctrl>+<alt>+<shift>+w",
 }

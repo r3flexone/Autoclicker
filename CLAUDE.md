@@ -181,7 +181,8 @@ SHIFT-Ebene gezogen sind. Wer eine neue Taste braucht, nimmt **nicht** die letzt
 vier, sondern eine Ebene mit `MOD_SHIFT`. Dafür gibt es `MOD_REC`
 (`CTRL+ALT+SHIFT+…`), und die trägt eine Bedeutung: **was dort liegt, wirkt nur während
 eines laufenden Vorgangs** — die Marker während einer Aufnahme, `SHIFT+K` während
-eines Laufs. Der Buchstabe darf derselbe bleiben wie in der Basis-Ebene,
+eines Laufs, `SHIFT+E` und `SHIFT+W` (Klick fehlt / Klick weg) während einer
+Klick-Runde. Der Buchstabe darf derselbe bleiben wie in der Basis-Ebene,
 solange die Bedeutung verwandt ist — `K`/`SHIFT+K` sind beide „überspringen" (die
 Wartezeit bzw. den ganzen Block), und `SHIFT+M` („warte auf eine Farbe") und `SHIFT+D`
 („Screenshot") tragen die Buchstaben, die diese beiden früher in der Basis-Ebene hatten.

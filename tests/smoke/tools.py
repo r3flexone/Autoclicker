@@ -137,6 +137,25 @@ def check_reclick_live(f, expect):
     expect("Geändert" in text and "40, 40, 40" in text, f"geänderter Punkt: {text!r}")
     expect("ESC" in text, f"der Ausweg fehlt: {text!r}")
 
+    # „Klick fehlt“: eigener Zustand, und die beiden Griffe stehen nur jetzt da.
+    cls, text = show(phase="add")
+    expect("Klick den neuen Knopf" in text and "vor" in text, f"Einfügen: {text!r}")
+    visible = f.page.evaluate("""() => [...document.querySelectorAll(".rc-actions .btn")]
+      .filter((b) => b.offsetWidth).map((b) => b.textContent)""")
+    expect("Klick fehlt" in visible and "Klick weg" in visible
+           and not any("starten" in t for t in visible), f"Knöpfe der Runde: {visible}")
+    show(phase="wait", added=1, removed=1, history=[
+        {"id": 14, "kind": "added", "name": "P14", "where": "Raid, vor „Start“", "shots": shots},
+        {"id": 12, "kind": "removed", "name": "Raid Menü", "where": "Raid",
+         "shots": {"before": shots["before"]} if shots else {}}])
+    rows = f.text(".rc-view")
+    expect("neuer Klick" in rows and "vor „Start“" in rows and "Klick entfernt" in rows,
+           f"Umbau im Verlauf: {rows!r}")
+    expect("wird nicht mehr geklickt" in f.text(".rc-shots") or not shots,
+           "der entfernte Klick sagt nicht, warum das Nachher fehlt")
+    f.image("tools_reclick_umbau")
+    show(phase="ask", **asked)
+
     # Ein älterer Punkt zeigt auf Klick seine eigenen Bilder.
     f.page.query_selector_all(".rc-row")[1].click()
     f.settle()
@@ -153,7 +172,11 @@ def check_reclick_live(f, expect):
         f.page.keyboard.press("Escape")
         expect(f.page.query_selector(".rc-large") is None, "ESC schliesst das grosse Bild nicht")
 
-    show(active=False, index=13, point={}, reason="alle Punkte durch", auto=12, applied=True)
+    show(active=False, index=13, point={}, reason="alle Punkte durch", auto=12, applied=True,
+         added=1, removed=2)
+    expect("1 Klick neu" in f.text("#tools-reclick-output")
+           and "2 Klicks entfernt" in f.text("#tools-reclick-output"),
+           "das Ende zählt neue und entfernte Klicks nicht")
     expect("ALLE PUNKTE DURCH" in f.text(".tools-output-header").upper(),
            "Ende nennt den Grund nicht")
     expect("gespeichert" in f.text("#tools-reclick-output"), "Ende sagt nicht, ob gespeichert")
@@ -302,15 +325,15 @@ def run():
         expect("die offene Sequenz" in f.text("#tools-middle"), "Bezug fehlt")
         expect("Farm" in f.text("#tools-middle"), "Sequenzname fehlt")
         buttons = [k.inner_text() for k in
-                   f.page.query_selector_all("#tools-middle button.btn")]
+                   f.page.query_selector_all("#tools-middle button.btn") if k.is_visible()]
         expect(len(buttons) == 3,
                f"starten + uebernehmen + verwerfen erwartet, da: {buttons}")
         # Die Griffe stehen als TABELLE da, nicht als Absatz - man schlaegt
         # sie mitten im Klicken nach.
         keys_list = [z.inner_text() for z in
                   f.page.query_selector_all("#tools-middle .tools-keys .tools-key")]
-        expect(len(keys_list) == 5 and keys_list[0] == "ESC",
-               f"ESC und vier Hotkeys erwartet, da: {keys_list}")
+        expect(len(keys_list) == 7 and keys_list[0] == "ESC",
+               f"ESC und sechs Hotkeys erwartet, da: {keys_list}")
         expect("CTRL+ALT+J" in keys_list, f"Uebernehmen-Taste fehlt: {keys_list}")
         expect("übernimmst" in f.text("#tools-middle .tools-rule"),
                "die Regel 'nichts wird geschrieben' fehlt")

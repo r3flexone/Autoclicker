@@ -58,17 +58,24 @@ def _inside(region, spot, margin: int = 0) -> bool:
             and region[1] + margin <= spot[1] < region[3] - margin)
 
 
-def annotate(image, region, spot, old=None):
-    """Zeichnet Klickstelle, Zeiger und (wenn im Bild) die alte Stelle ein."""
+def annotate(image, region, spot, old=None, gone=False):
+    """Zeichnet Klickstelle, Zeiger und (wenn im Bild) die alte Stelle ein.
+
+    `gone`: hier wird nicht mehr geklickt — dann nur das Kreuz der alten Stelle.
+    """
     from PIL import ImageDraw
     marked = image.convert("RGB")
     draw = ImageDraw.Draw(marked)
-    if old is not None and tuple(old) != tuple(spot) and _inside(region, old):
+    moved = old is not None and tuple(old) != tuple(spot) and _inside(region, old)
+    if gone or moved:
+        old = spot if gone else old
         ox, oy = old[0] - region[0], old[1] - region[1]
         # Erst dunkel und breiter, dann die Farbe: auf jedem Untergrund zu sehen.
         for width, color in ((5, (0, 0, 0)), (2, _OLD)):
             draw.line((ox - 9, oy - 9, ox + 9, oy + 9), fill=color, width=width)
             draw.line((ox - 9, oy + 9, ox + 9, oy - 9), fill=color, width=width)
+    if gone:
+        return marked
     x, y = spot[0] - region[0], spot[1] - region[1]
     for radius, width, color in ((21, 4, (0, 0, 0)), (20, 2, _HIT)):
         draw.ellipse((x - radius, y - radius, x + radius, y + radius),
@@ -130,8 +137,11 @@ class RoundShots:
         with self._lock:
             self._rolling = (now, region, image) if image is not None else None
 
-    def before(self, point_id: int, spot, old=None) -> None:
-        """Das Vorher-Bild zur Stelle, an der gleich (oder eben) geklickt wird."""
+    def before(self, point_id: int, spot, old=None, gone: bool = False) -> None:
+        """Das Vorher-Bild zur Stelle, an der gleich (oder eben) geklickt wird.
+
+        `gone`: der Knopf ist weg — ein Nachher gibt es dann nicht.
+        """
         spot = (int(spot[0]), int(spot[1]))
         with self._lock:
             rolling, self._rolling = self._rolling, None
@@ -143,8 +153,8 @@ class RoundShots:
             image = take_screenshot(region)
         with self._lock:
             self._files.pop(point_id, None)
-            self._awaiting = (point_id, region, spot, old)
-            self._save(point_id, "before", image, region, spot, old)
+            self._awaiting = None if gone else (point_id, region, spot, old)
+            self._save(point_id, "before", image, region, spot, old, gone)
 
     def clicked(self, point_id: int) -> None:
         """Die Stelle ist geklickt: in `AFTER_DELAY` wird nachgesehen."""
@@ -177,7 +187,8 @@ class RoundShots:
             (stop_event or threading.Event()).wait(rest)
         self.tick(force=True)
 
-    def _save(self, point_id: int, kind: str, image, region, spot, old) -> bool:
+    def _save(self, point_id: int, kind: str, image, region, spot, old,
+              gone: bool = False) -> bool:
         """Beschriftet und schreibt. Ein Bild ist Beiwerk: scheitert es, fehlt es."""
         if image is None:
             return False
@@ -186,7 +197,7 @@ class RoundShots:
         name = f"{self._round}-{self._count:03d}-{point_id}-{kind}.png"
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
-            annotate(image, region, spot, old).save(self.folder / name)
+            annotate(image, region, spot, old, gone).save(self.folder / name)
         except (OSError, ValueError, TypeError, AttributeError, ImportError):
             return False
         self._files.setdefault(point_id, {})[kind] = name

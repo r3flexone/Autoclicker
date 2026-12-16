@@ -1488,6 +1488,11 @@ am schnellsten fehler sehe“). Daran hängt die Ansicht:
   grün „Läuft“, amber „Jetzt reagieren“ mit Countdown, blau „Du platzierst“,
   rot „Wartet auf deinen Klick“. Die Frage „bin ich schon in der Reagierphase?“
   muss ohne Lesen beantwortet sein; darunter steht ein Satz, was man tun kann.
+  „Klick den neuen Knopf“ (`add`) ist blau wie das Platzieren: auch da steht der
+  Lauf und wartet auf die Hand des Nutzers.
+- **„Klick fehlt“ und „Klick weg“ stehen dort, wo sonst „Runde starten“ steht**
+  (`rc-busy`/`rc-idle`): vor der Runde gibt es nichts umzubauen, während der
+  Runde nichts zu starten.
 - **Der Countdown läuft in der Seite**, aus `until` (Wanduhr) gerechnet. Der
   Stand wird nur bei einem Wechsel geschrieben, nicht pro Zehntelsekunde.
 - **Gezeichnet wird nur, wenn sich der Stand ohne `stamp` geändert hat**

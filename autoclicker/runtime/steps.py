@@ -1105,7 +1105,11 @@ def execute_step(state: AutoClickerState, step: SequenceStep, step_num: int,
     heisst deshalb hier: dieser Block ist uebersprungen, weiter mit dem
     naechsten.
     """
-    result = _dispatch_step(state, step, step_num, total_steps, phase)
+    state.run_step = step
+    try:
+        result = _dispatch_step(state, step, step_num, total_steps, phase)
+    finally:
+        state.run_step = None
     if result is False and _block_skip(state, phase, step_num, total_steps):
         return True
     return result

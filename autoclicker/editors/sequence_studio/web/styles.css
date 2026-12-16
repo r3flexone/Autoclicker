@@ -1671,6 +1671,8 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 /* Anleitung zuerst, solange nichts läuft; danach zählt nur noch der Stand. */
 .rc-view{display:flex;flex-direction:column}
 .rc-actions{display:flex;gap:8px;margin:4px 0}
+/* „Runde starten“ und die Griffe für die laufende Runde teilen sich den Platz. */
+.rc-view.live .rc-idle,.rc-view:not(.live) .rc-busy{display:none}
 .rc-view.has-round .rc-intro{order:1;margin-top:14px}
 /* Solange die Runde läuft, machen Kopf und Bezug den Bildern Platz: bei 960×540
    lägen sie sonst unter dem Rand. Welche Sequenz dran ist, steht oben rechts. */

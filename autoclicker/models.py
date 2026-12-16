@@ -1084,6 +1084,14 @@ class AutoClickerState:
     # Wiederholungen. Vor jedem Klick fragt er `click_gate` (unten); die Runde
     # prüft dort die Farbe und hält nur bei einer geänderten Stelle an.
     reclick_run: Optional[Sequence] = None
+    # Neue und entfernte Klicks der Runde (`RoundSteps` in `editors/_round_steps.py`).
+    reclick_steps: Optional[object] = None
+    # „Hier fehlt ein Klick“: der Lauf steht, der nächste Klick ist der neue
+    # Knopf. `reclick_added` ist dieser Klick (x, y, Farbe), bis die
+    # Hauptschleife ihn einträgt; danach fängt der Lauf an seiner Stelle neu an.
+    reclick_adding: bool = False
+    reclick_added: Optional[tuple] = None
+    reclick_restart: bool = False
     # Die vor der Runde geladene Sequenz — danach wird sie wieder aktiviert,
     # denn die Runde selbst wechselt die geladene Sequenz nicht.
     reclick_previous: Optional[Sequence] = None
@@ -1140,6 +1148,8 @@ class AutoClickerState:
     after_click: Optional[Callable] = None
     # Ob die Runde am aktuellen Warte-Punkt schon gesagt hat, dass die Zeit um ist.
     reclick_wait_prompted: bool = False
+    # Der Block, den der Worker gerade ausführt — None dazwischen.
+    run_step: Optional[SequenceStep] = None
     # Wie der letzte Lauf endete: (regulär?, Grund) — gesetzt vom Worker beim
     # Aufräumen, geleert von `launch_worker()`. Die Klick-Runde übernimmt nur
     # nach einem regulären Ende; ein Stopp oder Fehler ist ein Abbruch.

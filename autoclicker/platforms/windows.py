@@ -16,6 +16,7 @@ from .common import (
     HOTKEY_RECORD_PAUSE, HOTKEY_RECORD_SCREENSHOT, HOTKEY_RECORD_SEQ,
     HOTKEY_REC_PHASE, HOTKEY_REC_REGION, HOTKEY_REC_WATCH, HOTKEY_RESET,
     HOTKEY_SCHEDULE, HOTKEY_SEQUENCE_STUDIO, HOTKEY_SHOW, HOTKEY_SKIP,
+    HOTKEY_RECLICK_ADD, HOTKEY_RECLICK_REMOVE,
     HOTKEY_SKIP_STEP, HOTKEY_STUDIO_SCANS, HOTKEY_SWITCH, HOTKEY_TOGGLE,
     HOTKEY_UNDO, PlatformError, desktop_origin, wait_allowed,
 )
@@ -749,6 +750,8 @@ _HOTKEY_DEFINITIONS = [
     (HOTKEY_REC_REGION, MOD_REC, VK_R, "CTRL+ALT+SHIFT+R (Aufnahme: Bereichs-Ecke)"),
     (HOTKEY_REC_WATCH, MOD_REC, VK_B, "CTRL+ALT+SHIFT+B (Aufnahme: beobachten ohne Klick)"),
     (HOTKEY_SKIP_STEP, MOD_REC, VK_K, "CTRL+ALT+SHIFT+K (Lauf: Block überspringen)"),
+    (HOTKEY_RECLICK_ADD, MOD_REC, VK_E, "CTRL+ALT+SHIFT+E (Klick-Runde: Klick fehlt)"),
+    (HOTKEY_RECLICK_REMOVE, MOD_REC, VK_W, "CTRL+ALT+SHIFT+W (Klick-Runde: Klick weg)"),
 ]
 
 # Windows-Fehlercode: Hotkey ist bereits registriert (von einem anderen Programm)

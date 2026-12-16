@@ -768,6 +768,21 @@ class BridgeToolsMixin:
                             "Übernommen — was gesetzt wurde, steht im "
                             "Konsolenfenster.")}
 
+    def reclick_edit(self, data: Optional[dict] = None) -> dict:
+        """„Klick fehlt“ bzw. „Klick weg“ — dieselben Griffe wie die Hotkeys.
+
+        Im Spiel geht es mit der Taste schneller; die Knöpfe sind für den, der
+        ohnehin gerade hier hinsieht. Die Maus hierher zu bewegen hält den
+        Countdown an, der Lauf klickt also nicht weg, was man gerade meint.
+        """
+        from ...mailbox import send_command
+        remove = str((data or {}).get("what") or "") == "remove"
+        if not send_command("reclick_edit", what="remove" if remove else "add"):
+            return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
+        return {"ok": True,
+                "message": ("Klick entfernt — CTRL+ALT+U holt ihn zurück." if remove
+                            else "Klick jetzt im Spiel auf den neuen Knopf.")}
+
     # Aelter als das gilt ein Stand als verwaist — dieselbe Rechnung wie beim
     # Laufstatus. Die Runde schreibt bei jeder Bewegung; bleibt sie laenger
     # stumm, ist der Hauptprozess weg und nicht etwa besonders langsam.

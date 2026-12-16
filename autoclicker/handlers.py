@@ -1315,6 +1315,16 @@ def command_reclick_stop(state: AutoClickerState, arguments: dict) -> None:
         stop_reclick(state, "aus dem Studio übernommen")
 
 
+def command_reclick_edit(state: AutoClickerState, arguments: dict) -> None:
+    """„Klick fehlt“ und „Klick weg“ aus dem Studio — dieselben Griffe wie die
+    beiden Hotkeys der Klick-Runde."""
+    from .editors.reclick import reclick_add, reclick_remove
+    if str(arguments.get("what") or "") == "remove":
+        reclick_remove(state)
+    else:
+        reclick_add(state)
+
+
 def command_step_test(state: AutoClickerState, arguments: dict) -> None:
     """Führt genau einen gespeicherten Block ohne Wartezeit/Trigger aus."""
     if _block_if_recording(state) or _block_if_running(state):
@@ -1371,6 +1381,7 @@ COMMANDS = {
     "quit_program": command_quit,
     "reclick": command_reclick,
     "reclick_stop": command_reclick_stop,
+    "reclick_edit": command_reclick_edit,
     "block_test": command_step_test,
 }
 

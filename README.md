@@ -247,6 +247,8 @@ Im Sequenz-Editor:
 | `CTRL+ALT+G` | Pause/Resume |
 | `CTRL+ALT+K` | Skip (aktuelle Wartezeit überspringen) |
 | `CTRL+ALT+SHIFT+K` | Block überspringen (samt Klick/Taste/Scan — weiter mit dem nächsten) |
+| `CTRL+ALT+SHIFT+E` | Klick-Runde: hier fehlt ein Klick (neuer Knopf im Spiel — danach anklicken) |
+| `CTRL+ALT+SHIFT+W` | Klick-Runde: diesen Klick gibt es nicht mehr |
 | `CTRL+ALT+W` | Quick-Switch (schnell Sequenz wechseln) |
 | `CTRL+ALT+Z` | Zeitplan (Start zu bestimmter Zeit) |
 
@@ -912,6 +914,9 @@ vor jedem Klick steht der Mauszeiger 2 Sekunden auf der Stelle:
   nicht, wartet er auf deinen Klick
 - **Maus bewegen** — der Countdown hält an, du platzierst in Ruhe und klickst
 - **ESC** — die Stelle bleibt, wie sie war, und der Lauf geht weiter
+- **CTRL+ALT+SHIFT+E** — das Spiel fragt neu nach: der Lauf hält an, dein nächster
+  Klick wird als eigener Schritt eingefügt (Wartezeit 2 Sekunden)
+- **CTRL+ALT+SHIFT+W** — diesen Knopf gibt es nicht mehr: der Schritt entfällt
 
 Das Studio zeigt dazu gross, was gerade gilt, und je Punkt ein Bild vor und
 nach dem Klick. Gespeichert wird erst mit „Übernehmen“ oder wenn der Lauf

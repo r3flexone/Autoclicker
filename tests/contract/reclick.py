@@ -806,7 +806,7 @@ import re as _re_nk
 _appjs = (Path(_nk.__file__).resolve().parent
           / "sequence_studio" / "web" / "app.js").read_text(encoding="utf-8")
 _js_block = _appjs[_appjs.index("const TOOLS_KEYS"):_appjs.index("const TOOLS_STEPS")]
-_js_keys = _re_nk.findall(r'\["(ESC|CTRL\+ALT\+\w)",\s*"([^"]+)"', _js_block)
+_js_keys = _re_nk.findall(r'\["(ESC|CTRL\+ALT\+(?:SHIFT\+)?\w)",\s*"([^"]+)"', _js_block)
 check("das Studio nennt dieselben Tasten in derselben Reihenfolge",
       _js_keys == [(t_[0], t_[1]) for t_ in _nk.KEYS])
 check("und CTRL+ALT+J ist das Übernehmen",
@@ -1589,6 +1589,198 @@ check("die Taste führt zum Griff „Stelle lassen“",
       _main_esc._hotkey_handlers().get(_KEEP_ID) is _nk.reclick_keep)
 check("und steht bei keinem Backend unter den dauerhaften Hotkeys",
       _KEEP_ID not in _BIND_ESC)
+
+
+# ---------------------------------------------------------------------------
+section("Nachklicken: ein neuer Knopf wird eingefügt, ein weggefallener entfernt")
+
+# Abgenommen am 16.12.2026: das Spiel fragt nach einem Update einmal mehr nach
+# (oder einmal weniger). Gemessen wird ein echter Lauf mit zwei Wiederholungen:
+# erst der zweite Durchgang zeigt, ob die Änderung wirklich gilt.
+from autoclicker.editors._round_steps import RoundSteps as _RSteps
+
+check("ein neuer Klick wartet zwei Sekunden", _nk.ADDED_DELAY == 2.0)
+
+
+def _until(condition, seconds=8.0):
+    end = _time.monotonic() + seconds
+    while _time.monotonic() < end:
+        if condition():
+            return True
+        _time.sleep(0.005)
+    return False
+
+
+def _edited_round(act, steps=(1, 2, 3), repeat=2):
+    """Ein echter Lauf; `act(state, at)` spielt den Nutzer (samt Hauptschleife).
+    P1 stimmt, P2 und P3 haben keine Farbe und fragen deshalb."""
+    screen = {(100, 100): (200, 10, 10)}
+    sent = []
+    real = (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook,
+            _nk.remove_mouse_hook, _act_g.send_click, _nk.ADDED_DELAY)
+    _nk.get_screen_pixel = lambda x, y: screen.get((x, y))
+    _nk.AUTO_WAIT, _nk.ADDED_DELAY = 0.0, 0.05
+    _nk.install_mouse_hook = lambda *a, **k: True
+    _nk.remove_mouse_hook = lambda *a, **k: None
+    _act_g.send_click = lambda x, y, *a, **k: sent.append((x, y)) or True
+    from autoclicker.persistence import (
+        load_sequence_file as load, save_sequence_file as save, sequence_file)
+    state = _ST()
+    state.config.failsafe_enabled = False
+    state.config.window_focus_title = ""
+    before = _SEQ(name="Vorher", points=[_point(1, 1, 1)],
+                  loop_phases=[_PHASE(name="A", steps=[_STEP(point_id=1)])])
+    state.active_sequence, state.points = before, before.points
+    seq = _SEQ(name="Umbau", loop_phases=[_PHASE(name="Raid", repeat=repeat, steps=[
+        _STEP(point_id=i) for i in steps])],
+        points=[_point(1, 100, 100, (200, 10, 10)), _point(2, 300, 300), _point(3, 500, 500)])
+    path = sequence_file(seq.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _quiet(save, seq, path)
+
+    def at(point_id):
+        return _until(lambda: state.reclick_check is not None
+                      and state.reclick_check[0] == point_id
+                      and state.reclick_answer is None)
+    try:
+        with _cl.redirect_stdout(_io.StringIO()) as out:
+            _nk.start_reclick(state, load(path))
+            thread = state.reclick_thread
+            act(state, at)
+            if thread is not None:
+                thread.join(15)
+        return state, sent, load(path), out.getvalue()
+    finally:
+        if state.reclick_active:
+            _quiet(_stop, state, "Test", apply_result=False)
+        (_nk.get_screen_pixel, _nk.AUTO_WAIT, _nk.install_mouse_hook, _nk.remove_mouse_hook,
+         _act_g.send_click, _nk.ADDED_DELAY) = real
+
+
+_seen = {}
+
+
+def _user(state, at):
+    _seen["at2"] = at(2)
+    _nk.reclick_add(state)
+    _seen["phase"] = _state()["phase"]
+    _seen["esc"] = _nk.wants_escape(state)
+    _time.sleep(0.1)
+    _seen["held"] = state.pause_event.is_set() and state.run_step is not None
+    _click(state, 700, 710, (9, 9, 9))
+    _seen["hook"] = (state.reclick_added, len(state.reclick_run.points))
+    _nk.REACT_SECONDS = 0.3
+    _nk.reclick_heartbeat(state)
+    _seen["status"] = _state()
+    # dieselbe Stelle fragt von vorn, mit voller Reagierzeit
+    _seen["again"] = _until(lambda: state.reclick_phase == "react") and at(2)
+    _nk.REACT_SECONDS = 0.0
+    _click(state, 300, 300, None)
+    _seen["at3"] = at(3)
+    _nk.reclick_remove(state)
+    _seen["removed"] = _state()
+
+
+_se, _sent_e, _disk_e, _out_e = _edited_round(_user)
+check("während des Einfügens steht der Lauf", _seen["at2"] and _seen["held"])
+check("und das Studio sagt es", _seen["phase"] == "add" and _seen["status"]["phase"] != "add")
+check("ESC gehört dann der Runde", _seen["esc"])
+check("im Hook wird nichts umgebaut — nur der Klick abgelegt",
+      _seen["hook"] == ((700, 710, (9, 9, 9)), 3))
+check("danach fragt der Lauf dieselbe Stelle von vorn", _seen["again"])
+_entry = _seen["status"]["history"][-1]
+check("der Verlauf nennt den neuen Klick und wo er steht",
+      _entry["kind"] == "added" and _entry["where"] == "Raid, vor „P2“")
+check("und den entfernten", _seen["removed"]["history"][-1]["kind"] == "removed"
+      and (_seen["removed"]["added"], _seen["removed"]["removed"]) == (1, 1))
+check("der laufende Durchgang klickt nichts doppelt, der nächste klickt den neuen mit",
+      _sent_e == [(100, 100), (100, 100), (700, 710), (300, 300)])
+_steps_e = _disk_e.loop_phases[0].steps
+check("in der Datei steht der neue Schritt an seinem Platz, der entfernte ist weg",
+      [s.point_id for s in _steps_e] == [1, 4, 2])
+check("mit seiner Wartezeit und seiner Farbe",
+      _steps_e[1].delay_before == 0.05 and _disk_e.points[-1].color == (9, 9, 9))
+check("die Wiederholungen der Phase sind unberührt", _disk_e.loop_phases[0].repeat == 2)
+check("der Abschluss nennt beide", "Neuer Klick" in _out_e and "Klick entfernt" in _out_e)
+
+
+def _user_undo(state, at):
+    at(2)
+    _nk.reclick_add(state)
+    _click(state, 700, 710, None)
+    _nk.reclick_heartbeat(state)
+    at(2)
+    _returned(state)                          # doch kein neuer Knopf
+    _seen["undone"] = ([p.id for p in state.reclick_run.points],
+                       [v["id"] for v in _state()["history"]])
+    _nk.reclick_remove(state)                 # P2 entfernen …
+    at(3)
+    _returned(state)                          # … und wieder holen
+    _nk.reclick_add(state)
+    _nk.reclick_add(state)                    # zweimal dieselbe Taste = doch nicht
+    _seen["cancelled"] = not state.reclick_adding and not state.pause_event.is_set()
+    at(3)
+    _click(state, 500, 500, None)
+    at(2)
+    _click(state, 300, 300, None)
+
+
+_su, _sent_u, _disk_u, _out_u = _edited_round(_user_undo)
+check("CTRL+ALT+U nimmt den neuen Klick samt Punkt zurück", _seen["undone"] == ([1, 2, 3], [1]))
+check("dieselbe Taste noch einmal lässt den Lauf weiter", _seen["cancelled"])
+check("nach dem Zurücknehmen läuft alles wie vorher",
+      [s.point_id for s in _disk_u.loop_phases[0].steps] == [1, 2, 3]
+      and _sent_u == [(100, 100), (100, 100), (500, 500)])
+
+# Verwerfen heisst verwerfen, auch beim Umbau.
+_plan_seq = _SEQ(name="Plan", init_steps=[_STEP(point_id=1)], end_steps=[_STEP(point_id=2)],
+                 points=[_point(1, 1, 1), _point(2, 2, 2)],
+                 loop_phases=[_PHASE(name="A", steps=[_STEP(point_id=2), _STEP(point_id=1)])])
+_plan_run = _nk.run_copy(_plan_seq)
+_plan = _RSteps(_plan_seq, _plan_run)
+_running = _plan_run.loop_phases[0].steps
+_plan.remove(_running[0])
+_plan.insert_before(_plan_run.end_steps[0], _STEP(point_id=1), False)
+check("die laufende Liste wird ersetzt, nicht umgebaut", len(_running) == 2)
+check("jede Phase bekommt ihre Änderung",
+      len(_plan_run.loop_phases[0].steps) == 1 and len(_plan_run.end_steps) == 2)
+check("ohne Übernehmen bleibt die Sequenz unberührt",
+      len(_plan_seq.loop_phases[0].steps) == 2 and len(_plan_seq.end_steps) == 1)
+_kept_step = _plan_seq.loop_phases[0].steps[1]
+_plan.apply()
+check("beim Übernehmen bleiben die eigenen Schritte dieselben Objekte",
+      _plan_seq.loop_phases[0].steps[0] is _kept_step
+      and [s.point_id for s in _plan_seq.end_steps] == [1, 2])
+
+# „Klick weg“ ohne Klick vor der Nase darf nichts tun — sonst verschwände ein Scan.
+_sw_ = _simple(_ST(), "Scan", [_point(1, 1, 1)])
+_sw_.reclick_run = _nk.run_copy(_sw_.reclick_sequence)
+_sw_.reclick_steps = _RSteps(_sw_.reclick_sequence, _sw_.reclick_run)
+_sw_.run_step = _STEP(item_scan="Inventar")
+_quiet(_nk.reclick_remove, _sw_)
+check("ein Scan verschwindet nicht über „Klick weg“",
+      _sw_.reclick_steps.changes == [] and not _sw_.skip_step_event.is_set())
+# Während eines Scans ist ESC sonst das des Spiels — hier ist es der Ausweg.
+check("ausserhalb gehört ESC dem Spiel", not _nk.wants_escape(_sw_))
+_quiet(_nk.reclick_add, _sw_)
+check("wartet die Runde auf den neuen Knopf, gehört es ihr", _nk.wants_escape(_sw_))
+_quiet(_nk.reclick_keep, _sw_)
+check("und bricht das Einfügen ab",
+      not _sw_.reclick_adding and not _sw_.pause_event.is_set())
+_quiet(_stop, _sw_, "Test", apply_result=False)
+
+# Beide Tasten müssen auf beiden Systemen ankommen.
+from autoclicker.platforms import common as _common_nk
+_root_nk = Path(__file__).resolve().parent.parent.parent
+_main_nk = (_root_nk / "main.py").read_text(encoding="utf-8")
+_win_nk = (_root_nk / "autoclicker/platforms/windows.py").read_text(encoding="utf-8")
+for _id, _key, _fn in (("HOTKEY_RECLICK_ADD", "e", "reclick_add"),
+                       ("HOTKEY_RECLICK_REMOVE", "w", "reclick_remove")):
+    check(f"CTRL+ALT+SHIFT+{_key.upper()} ist auf beiden Systemen verdrahtet",
+          _common_nk.HOTKEY_BINDINGS.get(getattr(_common_nk, _id))
+          == f"<ctrl>+<alt>+<shift>+{_key}"
+          and f"({_id}, MOD_REC, VK_{_key.upper()}," in _win_nk
+          and f"{_id}: {_fn}," in _main_nk)
 
 
 # ---------------------------------------------------------------------------

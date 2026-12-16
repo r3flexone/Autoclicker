@@ -8713,10 +8713,12 @@ function toolsScopeBox() {
  * und dann liest ihn niemand. */
 const TOOLS_KEYS = [
   ["ESC", "Stelle lassen", "bleibt, wie sie war, der Lauf geht weiter"],
+  ["CTRL+ALT+SHIFT+E", "Klick fehlt", "Lauf hält an — den neuen Knopf anklicken"],
+  ["CTRL+ALT+SHIFT+W", "Klick weg", "diesen Knopf gibt es nicht mehr"],
   ["CTRL+ALT+K", "überspringen", "die Wartezeit — am Punkt selbst wie ESC"],
-  ["CTRL+ALT+U", "zurück", "letzte Stelle vergessen, beim nächsten Mal von Hand"],
+  ["CTRL+ALT+U", "zurück", "den letzten Eintrag zurücknehmen"],
   ["CTRL+ALT+H", "pausieren", "Lauf anhalten, im Spiel navigieren"],
-  ["CTRL+ALT+J", "übernehmen", "fertig — JETZT werden die Punkte geschrieben"],
+  ["CTRL+ALT+J", "übernehmen", "fertig — JETZT wird geschrieben"],
 ];
 
 /* Was die Runde tut, in der Reihenfolge, in der es passiert. Drei Schritte statt
@@ -8728,6 +8730,9 @@ const TOOLS_STEPS = [
              + "Reagieren. Maus bewegen hält den Countdown an: in Ruhe platzieren "
              + "und klicken. Nichts tun heisst: stimmt die Farbe noch, klickt der "
              + "Lauf selbst, sonst wartet er auf deinen Klick."],
+  ["Umbauen", "Fragt das Spiel neu nach (Bestätigen-Knopf)? CTRL+ALT+SHIFT+E, "
+            + "dann den Knopf anklicken: er wird vor dem nächsten Schritt "
+            + "eingefügt. Gibt es einen Knopf nicht mehr: CTRL+ALT+SHIFT+W."],
   ["Übernehmen", "Ist der Lauf durch, werden die Punkte geschrieben — oder "
                + "früher mit Übernehmen. Vorher ändert sich keine Datei."],
 ];
@@ -8752,6 +8757,8 @@ const TOOLS_RECLICK_KIND = {
   placed: ["→", "rc-set", "neu gesetzt"],
   skipped: ["↷", "rc-skip", "gelassen, wie sie war"],
   missing: ["cross", "rc-missing", "Punkt gibt es nicht mehr"],
+  added: ["plus", "rc-set", "neuer Klick"],
+  removed: ["cross", "rc-missing", "Klick entfernt"],
 };
 
 /** In welchem der vier Zustände die Runde ist — EIN Wort, EINE Farbe, und der
@@ -8763,6 +8770,9 @@ function toolsReclickState(d) {
     "Das Konsolenprogramm antwortet nicht mehr — die Runde ist weg."];
   if (d.paused) return ["off", "Pausiert",
     "Klicks setzen keinen Punkt, und nichts wird selbst geklickt. CTRL+ALT+H macht weiter."];
+  if (d.phase === "add") return ["place", "Klick den neuen Knopf",
+    "Der Lauf steht. Dein nächster Klick im Spiel wird ein eigener Schritt"
+    + (p.name ? " vor „" + p.name + "“" : "") + ". ESC = doch nicht."];
   if (d.phase === "react") return ["react", "Jetzt reagieren",
     "Maus bewegen hält den Countdown an. Nichts tun: der Lauf klickt selbst."];
   if (d.phase === "place") return ["place", "Du platzierst — Countdown angehalten",
@@ -8829,7 +8839,9 @@ function toolsFillReclickOutput(target) {
   target.appendChild(d.active ? toolsReclickPanel(d) : toolsReclickSummary(d));
 
   const history = Array.isArray(d.history) ? d.history : [];
-  const chosen = history.find((v) => v.id === toolsReclickSelected)
+  // Nach dem Platz im Verlauf, nicht nach der Punkt-ID: derselbe Punkt kann
+  // zweimal darin stehen (bestätigt, später entfernt).
+  const chosen = history[toolsReclickSelected]
     || history[history.length - 1];
   if (chosen) target.appendChild(toolsReclickShots(chosen));
   target.appendChild(toolsReclickHistory(history, chosen));
@@ -8884,6 +8896,8 @@ function toolsReclickSummary(d) {
   const recolored = (d.history || []).filter((v) => v.recolored).length;
   return el("div", {class: "hint rc-hint"},
     countText(d.changed || 0, "Stelle", "Stellen") + " geändert"
+    + (d.added ? ", " + countText(d.added, "Klick", "Klicks") + " neu" : "")
+    + (d.removed ? ", " + countText(d.removed, "Klick", "Klicks") + " entfernt" : "")
     + (recolored ? ", " + countText(recolored, "Farbe", "Farben") + " erneuert" : "")
     + (d.auto ? ", " + countText(d.auto, "Punkt", "Punkte") + " selbst bestätigt" : "")
     + (d.applied ? ". Übernommen und gespeichert." : ". Verworfen — nichts geschrieben.")
@@ -8905,10 +8919,12 @@ function toolsReclickShots(entry) {
       el("span", {class: "num"}, "#" + entry.id),
       el("span", {class: "rc-name"}, entry.name || ""),
       el("span", {class: "rc-legend"},
-        el("span", {class: "rc-key-hit"}), "geklickt",
+        entry.kind === "removed" ? [el("span", {class: "rc-key-old"}, icon("cross")), "war hier"]
+          : [el("span", {class: "rc-key-hit"}), "geklickt"],
         entry.old ? [el("span", {class: "rc-key-old"}, icon("cross")), "vorher dort"] : null)),
     frame("before", "Vor dem Klick", "kein Bild"),
-    frame("after", "Nach dem Klick", shots.before ? "kommt gleich …" : "kein Bild"));
+    frame("after", "Nach dem Klick", entry.kind === "removed" ? "wird nicht mehr geklickt"
+      : shots.before ? "kommt gleich …" : "kein Bild"));
 }
 
 /** Ein Bild, das sich selbst holt — aus dem Merker, wenn es schon da war. */
@@ -8947,7 +8963,8 @@ function toolsReclickHistory(history, chosen) {
       class: "rc-row" + (v === chosen ? " selected" : ""), type: "button",
       title: "Bilder zu diesem Punkt zeigen",
       onclick: () => {
-        toolsReclickSelected = v === history[history.length - 1] ? null : v.id;
+        const at = history.indexOf(v);
+        toolsReclickSelected = at === history.length - 1 ? null : at;
         toolsFillReclickOutput($("tools-reclick-output"));
       }},
       el("span", {class: "rc-kind " + cls, title: what}, ICONS[glyph] ? icon(glyph) : glyph),
@@ -8955,7 +8972,7 @@ function toolsReclickHistory(history, chosen) {
       el("span", {class: "rc-name"}, v.name || ""),
       el("span", {class: "rc-target"}, v.old && v.new
         ? "(" + v.old[0] + ", " + v.old[1] + ") → (" + v.new[0] + ", " + v.new[1] + ")"
-        : what + (v.recolored ? ", neue Farbe" : ""))));
+        : what + (v.where ? " · " + v.where : "") + (v.recolored ? ", neue Farbe" : ""))));
   }
   return rows;
 }
@@ -9011,17 +9028,27 @@ function toolsBuildReclick() {
     el("span", {}, icon("warn", 14)),
     el("span", {}, el("b", {}, "Nichts wird geschrieben, bis du übernimmst. "),
       "Fenster zu, Programm aus oder „Verwerfen“ = die Runde ist weg und "
-      + "sequence.json bleibt, wie sie war. Geändert wird ohnehin nur die "
-      + "Stelle: Wartezeiten, Bedingungen, ELSE und Scans bleiben unangetastet.")));
+      + "sequence.json bleibt, wie sie war. Geändert werden nur Stellen und "
+      + "die Klicks, die du einfügst oder entfernst; Wartezeiten, Bedingungen, "
+      + "ELSE und Scans bleiben unangetastet.")));
 
   const strip = el("div", {class: "rc-actions"});
   strip.appendChild(el("button", {
-    class: "btn primary",
+    class: "btn primary rc-idle",
     // Wie beim Start einer Sequenz: der Befehl geht in den Briefkasten, und ob
     // ihn jemand abholt, sieht man erst daran, dass er verschwindet.
     onclick: async () => { await callTool("reclick_start"); mailboxFollowUp(); },
     title: "Startet die Runde im Hauptprozess — geklickt wird danach im Spiel",
   }, "Runde starten"));
+  // Waehrend der Runde stehen an derselben Stelle die zwei Griffe, die sie
+  // umbauen. Dieselben wie die Hotkeys.
+  for (const [what, label, title] of [
+    ["add", "Klick fehlt", "Das Spiel fragt neu nach: Lauf anhalten, den neuen "
+                           + "Knopf anklicken (= CTRL+ALT+SHIFT+E)"],
+    ["remove", "Klick weg", "Den Knopf, auf dem der Zeiger steht, gibt es nicht "
+                            + "mehr (= CTRL+ALT+SHIFT+W)"]])
+    strip.appendChild(el("button", {class: "btn rc-busy", title,
+      onclick: () => callTool("reclick_edit", {what})}, label));
   // Zwei Ausgaenge, weil es zwei Absichten gibt. Ein einzelner „Beenden"-Knopf
   // muesste sich fuer eine entscheiden und laege in der Haelfte der Faelle
   // falsch. Ob gerade eine Runde laeuft, weiss dieses Fenster nicht (der Zustand

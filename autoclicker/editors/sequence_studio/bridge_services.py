@@ -442,7 +442,8 @@ class BridgeServicesMixin:
     ALL_COMMANDS = RUN_COMMANDS + ("show", "config", "data_reload", "recording",
                                    "recording_stop",
                                    "quit_program",
-                                   "reclick", "reclick_stop", "block_test", "start_from",
+                                   "reclick", "reclick_stop", "reclick_edit",
+                                   "block_test", "start_from",
                                    "record_from")
 
     def recording_start(self, data: Optional[dict] = None) -> dict:

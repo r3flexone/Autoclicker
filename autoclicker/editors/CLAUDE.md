@@ -467,6 +467,28 @@ bereit (`roll`). Nachher heisst 0,6 s nach dem Klick, oder sofort, wenn der
 nächste kommt. Sie liegen in `.reclick-shots/`, nie bei der Sequenz und nie im
 Export, und die nächste Runde räumt sie weg.
 
+**Ein neuer Knopf wird eingefügt, ein weggefallener entfernt** (abgenommen am
+16.12.2026: ein Update bringt oft genau eine Rückfrage mehr).
+`CTRL+ALT+SHIFT+E` hält den Lauf an, der nächste Klick wird ein eigener Schritt
+VOR dem, der dran ist (`ADDED_DELAY`, 2 s Wartezeit); `CTRL+ALT+SHIFT+W` nimmt
+den Klick heraus, vor dem der Lauf steht. Die Studio-Knöpfe schicken dasselbe
+als `reclick_edit`. Geführt wird das in `editors/_round_steps.py`:
+
+- **Ein Plan je Phase, keine zwei Listen zum Vergleichen.** Er kennt jeden
+  Schritt der Kopie samt Original; daraus entstehen die Liste des Laufs und beim
+  Übernehmen die der Sequenz. Zurücknehmen (`undo_last`) geht immer rückwärts,
+  wie der Verlauf.
+- **Eine Liste wird ersetzt, nie umgebaut.** Der Worker läuft gerade über sie;
+  ein Einfügen an Ort und Stelle schöbe ihm den laufenden Schritt noch einmal
+  unter. So gilt die Änderung ab der nächsten Wiederholung.
+- **Der Hook legt den Klick nur ab** (`reclick_added`), eingetragen wird er in
+  der Hauptschleife (`_take_added` aus `reclick_heartbeat`). Danach fängt die
+  Stelle, vor der der Lauf stand, von vorn an (`reclick_restart`): bis eben lag
+  ein Fenster darüber.
+- **Entfernen kann man nur Klicks und Warte-Punkte** (`run_step`), keinen Scan
+  und keine Taste. Beendet wird der Block über denselben `skip_step_event` wie
+  beim Block-Skip.
+
 **Jeder Punkt wird einmal geprüft** (`reclick_done`). Danach klickt der Lauf
 ihn ohne Frage — in der zweiten Wiederholung einer Phase also schon an der
 neuen Stelle, denn die Korrektur steht sofort in der Kopie (`_move_in_run`,
@@ -546,10 +568,10 @@ sie dieselbe Sequenz ist wie die geladene.
 
 Fünf Regeln, an denen die Klick-Runde hängt:
 
-- **Geändert wird nur die Stelle.** Wartezeiten, Farb-Bedingungen,
-  Nachprüfungen, ELSE, Scans und die Reihenfolge bleiben — die Runde fasst die
-  Reihenfolge und die Schritte überhaupt nicht an, sie schreibt `x`, `y` und (nur
-  wenn der Punkt schon eine hatte) die Farbe in den Punkt. **Auch eine nur
+- **An einem vorhandenen Schritt ändert sich nur die Stelle.** Wartezeiten,
+  Farb-Bedingungen, Nachprüfungen, ELSE und Scans bleiben — die Runde schreibt
+  `x`, `y` und (nur wenn der Punkt schon eine hatte) die Farbe in den Punkt.
+  Schritte kommen und gehen nur über die beiden Griffe oben. **Auch eine nur
   bestätigte Stelle übernimmt ihre neue Farbe** (`reclick_colors`, ab
   `COLOR_NOISE`): bliebe die alte stehen, fragte die nächste Runde denselben
   Punkt wieder, und ein Block, der auf diese Farbe wartet, hinge im normalen
@@ -607,7 +629,8 @@ Fünf Regeln, an denen die Klick-Runde hängt:
   an einer Stelle, an der er wartet, klickt der Lauf nicht. Bevor er selbst
   klickt, nimmt er die Frage zurück (`_withdraw`); liegt schon eine Antwort da,
   gewinnt sie.
-- **Neu ist nur ESC, die vier Hotkeys sind geliehen**: `CTRL+ALT+J` beendet (dieselbe
+- **Neu sind nur ESC und die beiden Umbau-Griffe, die vier übrigen Hotkeys sind
+  geliehen**: `CTRL+ALT+J` beendet (dieselbe
   Bedeutung wie bei der Aufnahme), `CTRL+ALT+H` pausiert (navigieren, ohne einen
   Punkt zu verbrauchen — der Lauf hält mit an, `pause_event`), `CTRL+ALT+K`
   überspringt (die laufende Wartezeit, wie in jedem Lauf; fragt die Runde

@@ -24,7 +24,7 @@ from autoclicker.winapi import (
     HOTKEY_IMPORT_EXPORT, HOTKEY_RECORD_SEQ, HOTKEY_RECORD_PAUSE,
     HOTKEY_SEQUENCE_STUDIO, HOTKEY_STUDIO_SCANS, HOTKEY_HELP, HOTKEY_RECORD_COLOR,
     HOTKEY_RECORD_SCREENSHOT, HOTKEY_REC_PHASE, HOTKEY_REC_REGION, HOTKEY_REC_WATCH,
-    HOTKEY_SKIP_STEP, HOTKEY_RECLICK_KEEP,
+    HOTKEY_SKIP_STEP, HOTKEY_RECLICK_KEEP, HOTKEY_RECLICK_ADD, HOTKEY_RECLICK_REMOVE,
     register_hotkeys, unregister_hotkeys, flush_hotkey_messages,
     grab_escape, poll_hotkey, platform_name, environment_warnings,
     PlatformError,
@@ -49,7 +49,8 @@ from autoclicker.handlers import (
     start_next_if_pending, COMMANDS, REMOTE_COMMANDS
 )
 from autoclicker.mailbox import fetch_command, discard_command
-from autoclicker.editors.reclick import reclick_heartbeat, reclick_keep, wants_escape
+from autoclicker.editors.reclick import (
+    reclick_add, reclick_heartbeat, reclick_keep, reclick_remove, wants_escape)
 from autoclicker.remote.bot import start_bot
 from autoclicker.remote.settings import load_settings as load_remote_settings
 
@@ -115,6 +116,8 @@ def print_help() -> None:
     print(f"  {col('CTRL+ALT+G', 'yellow')}  Pause/Resume")
     print(f"  {col('CTRL+ALT+K', 'yellow')}  Skip {hint('(aktuelle Wartezeit überspringen)')}")
     print(f"  {col('CTRL+ALT+SHIFT+K', 'yellow')}  Block überspringen {hint('(samt Klick/Taste/Scan, weiter mit dem nächsten)')}")
+    print(f"  {col('CTRL+ALT+SHIFT+E', 'yellow')}  Nachklicken: hier fehlt ein Klick {hint('(neuer Knopf im Spiel — anklicken)')}")
+    print(f"  {col('CTRL+ALT+SHIFT+W', 'yellow')}  Nachklicken: diesen Klick gibt es nicht mehr")
     print(f"  {col('CTRL+ALT+W', 'yellow')}  Quick-Switch {hint('(schnell Sequenz wechseln)')}")
     print(f"  {col('CTRL+ALT+Z', 'yellow')}  Zeitplan {hint('(Start zu bestimmter Zeit)')}")
     print()
@@ -519,6 +522,8 @@ def _hotkey_handlers() -> dict:
         HOTKEY_SKIP: handle_skip,
         HOTKEY_SKIP_STEP: handle_skip_step,
         HOTKEY_RECLICK_KEEP: reclick_keep,
+        HOTKEY_RECLICK_ADD: reclick_add,
+        HOTKEY_RECLICK_REMOVE: reclick_remove,
         HOTKEY_SWITCH: handle_switch,
         HOTKEY_SCHEDULE: handle_schedule,
         HOTKEY_ANALYZE: handle_analyze,
