@@ -62,9 +62,13 @@ class _ScanReport:
     """Was ein Item-Scan-Block gesehen und geklickt hat — für den Live-Run."""
 
     def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
         self.seen: list = []        # (Slot, Item oder None, Bild) je gescanntem Slot
         self.clicked: list = []     # (Item-Name, Klickstelle), in Klick-Reihenfolge
         self.frame = None           # (Bild, Region) um alle Slots, einmal je Block
+        self.interrupted = False    # vor dem letzten Slot abgebrochen (Skip, Stopp)
 
 
 def _report_last_scan(state: AutoClickerState, scan_name: str, report: _ScanReport) -> None:
@@ -180,7 +184,11 @@ def _item_scan_step(state: AutoClickerState, step: SequenceStep, step_num: int,
         return _execute_item_scan_immediate(state, step, step_num, total_steps, phase, mode,
                                             debug, report)
 
-    scan_results = execute_item_scan(state, step.item_scan, mode, report=report)
+    scan_results, go_on = _scan_with_round(
+        state, step, report,
+        lambda: execute_item_scan(state, step.item_scan, mode, report=report))
+    if not go_on:
+        return False
     if state.skip_step_event.is_set():
         # Block-Skip waehrend des Scans: weder die gefundenen Items noch die
         # ELSE-Aktion — `execute_step` verbraucht das Signal und macht weiter.
@@ -204,17 +212,66 @@ def _item_scan_step(state: AutoClickerState, step: SequenceStep, step_num: int,
     return True
 
 
+def _scan_with_round(state: AutoClickerState, step: SequenceStep, report: _ScanReport,
+                     scan) -> tuple:
+    """Führt `scan()` aus und zeigt der Klick-Runde, was er sah: `(Ergebnis, weiter?)`.
+
+    Antwortet sie GATE_HOLD, hat sie die Slots neu ausgerichtet, und der Scan
+    läuft noch einmal — höchstens einmal je Block, sonst stünde der Lauf hier.
+    """
+    result = scan()
+    verdict = _ask_round(state, step, report, False)
+    if verdict == GATE_HOLD:
+        report.reset()
+        result = scan()
+        verdict = _ask_round(state, step, report, True)
+    return result, verdict != GATE_STOP
+
+
+def _ask_round(state: AutoClickerState, step: SequenceStep, report: _ScanReport,
+               again: bool) -> str:
+    gate = state.scan_gate
+    if gate is None or state.skip_step_event.is_set():
+        return GATE_RUN
+    return gate(state, step, report, again)
+
+
 def _execute_item_scan_immediate(state: AutoClickerState, step: SequenceStep,
                                   step_num: int, total_steps: int, phase: str,
                                   mode: str, debug: bool, report: _ScanReport) -> bool:
     """Immediate-Modus: Scan→Klick pro Slot statt alle scannen, dann alle klicken."""
+    clicked, go_on = _scan_with_round(
+        state, step, report, lambda: _immediate_pass(state, step, mode, debug, report))
+    if not go_on:
+        return False
+    if clicked is None:
+        return True          # kann nicht laufen — schon gemeldet
+    if clicked < 0 or state.skip_step_event.is_set():
+        return False         # Skip im letzten Slot: dann auch kein ELSE
+
+    if clicked > 0:
+        _step_status(debug, phase, step_num, total_steps,
+                     f"{clicked} Item(s)!", f"Scan fertig: {clicked} Item(s) geklickt (immediate)")
+    else:
+        if step.else_config:
+            return execute_else_action(state, step, phase, step_num, total_steps)
+        _step_status(debug, phase, step_num, total_steps,
+                     "Scan: kein Item gefunden", "Scan fertig: kein Item gefunden (immediate)")
+
+    return True
+
+
+def _immediate_pass(state: AutoClickerState, step: SequenceStep, mode: str,
+                    debug: bool, report: _ScanReport) -> Optional[int]:
+    """Ein Durchgang über alle Slots: Zahl der Klicks, -1 = abgebrochen,
+    None = der Scan kann nicht laufen."""
     # Dieselbe Prüfung wie im normalen Pfad — inklusive Meldung. Hier stand vorher
     # eine eigene, stumme Abbruchbedingung: sie verlangte Items (ein reiner Lern-Scan
     # tat damit gar nichts) und schwieg bei einem Tippfehler im Scan-Namen.
     with state.lock:
         config = runnable_scan_config(state, step.item_scan)
         if config is None:
-            return True
+            return None
         slots = [slot for slot in config.slots if slot.enabled]
         backwards = config.reverse
     if backwards:
@@ -237,31 +294,19 @@ def _execute_item_scan_immediate(state: AutoClickerState, step: SequenceStep,
         # Der Block-Skip gilt dem ganzen Block, nicht dem einen Slot, der gerade
         # dran ist — `execute_step` verbraucht ihn und macht mit dem naechsten weiter.
         if state.stop_event.is_set() or state.skip_step_event.is_set():
-            return False
+            return -1
 
         results = execute_item_scan(state, step.item_scan, mode, slots_override=[slot],
                                     session=session, report=report)
         for pos, item, priority in results:
             if state.stop_event.is_set():
-                return False
+                return -1
             if not _click_scan_result(state, pos, item, priority, debug):
-                return False
+                return -1
             report.clicked.append((item.name, tuple(pos)))
             total_clicked += 1
             session.invalidate()
-    if state.skip_step_event.is_set():
-        return False     # kam im letzten Slot — dann auch kein ELSE
-
-    if total_clicked > 0:
-        _step_status(debug, phase, step_num, total_steps,
-                     f"{total_clicked} Item(s)!", f"Scan fertig: {total_clicked} Item(s) geklickt (immediate)")
-    else:
-        if step.else_config:
-            return execute_else_action(state, step, phase, step_num, total_steps)
-        _step_status(debug, phase, step_num, total_steps,
-                     "Scan: kein Item gefunden", "Scan fertig: kein Item gefunden (immediate)")
-
-    return True
+    return total_clicked
 
 
 # =============================================================================

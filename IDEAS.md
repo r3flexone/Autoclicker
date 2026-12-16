@@ -237,9 +237,9 @@ Bei niedrigem HP automatisch Food klicken (Pixel-Farbtest auf HP-Bar).
   Sekunden statt nach einer Stunde Fehlklicks. Haken: die meisten Punkte liegen in
   Untermenüs, die gerade nicht offen sind — ohne eine Regel dafür meldet der Test fast alles
   als „weicht ab" und ist damit wertlos. Tragfähig wohl nur für die Punkte der INIT-Phase.
-- **Klick-Runde auch für Scan-Regionen**: heute setzt sie nur Punkte, Slots bleiben `repair`
-  vorbehalten. Eine Runde, die auch eine Region neu aufziehen lässt, spart den Wechsel
-  zwischen zwei Werkzeugen — misst aber schlechter, als `repair` es kann.
+- **Klick-Runde auch für Boss- und Icon-Scans**: verschobene Slots eines Item-Scans richtet
+  sie selbst aus; die eine Region eines Boss- oder Icon-Scans nicht. Dort fehlt ein Raster,
+  an dem sich die neue Lage eindeutig ablesen liesse.
 - **Overlay während des Laufs**: ein durchklickbares Fenster, das die nächste Klickstelle
   markiert. Beim Suchen eines hängenden Schritts unschlagbar, kostet aber ein zweites
   GUI-Fenster samt plattformspezifischer Klick-Durchlässigkeit.

@@ -379,24 +379,12 @@ class ScanCaptureMixin:
     def _photo_remember(self, image, left: int, top: int) -> None:
         """Legt den Screenshot beim offenen Scan ab — für das nächste Öffnen.
 
-        Der Ursprung des virtuellen Desktops steht IM PNG (Text-Chunk), nicht in
-        einer Datei daneben: zwei Dateien, die zusammengehören, laufen irgendwann
-        auseinander, und dann sind alle Koordinaten um einen Monitor verschoben.
-
         Ohne offenen Scan wird nichts abgelegt — welches Spiel gemeint ist, sagt der Scan.
         """
         if not self.open_scan:
             return
-        try:
-            from PIL import PngImagePlugin
-            info = PngImagePlugin.PngInfo()
-            info.add_text("left", str(int(left)))
-            info.add_text("top", str(int(top)))
-            path = self._photo_path(self.open_scan)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            image.save(path, "PNG", pnginfo=info)
-        except (ImportError, OSError, ValueError):
-            pass      # ein fehlendes Erinnerungsbild ist kein Grund, den Reiter zu stören
+        from ..scan_services import remember_photo
+        remember_photo(self._photo_path(self.open_scan), image, left, top)
 
     def _photo_load(self, scan: str) -> bool:
         """Holt den zuletzt abgelegten Screenshot dieses Scans zurück."""

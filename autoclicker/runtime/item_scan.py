@@ -18,7 +18,7 @@ logger = logging.getLogger("autoclicker")
 
 from ..imaging import (
     take_consistent_window_screenshot, take_screenshot, find_color_in_image,
-    match_template_in_image, template_size,
+    fit_to_template, fits_template, match_template_in_image, template_size,
 )
 from ..models import (
     AutoClickerState, ItemProfile, ItemSlot, SCAN_MODE_ALL, SCAN_MODE_EVERY,
@@ -72,12 +72,15 @@ def _check_profile_match(profile, img, color_tolerance: int,
     if templates_list:
         if is_item:
             # Ein Item wird nur mit einer fuer diesen Slot gelernten Variante
-            # verglichen. Damit gibt es keine halbgültigen Resize-Ergebnisse.
-            candidates = [name for name in templates_list
-                           if template_size(name, template_root) == tuple(img.size)]
+            # verglichen (oder mit einer, die nur gleichmässig skaliert ist).
+            # Damit gibt es keine halbgültigen Resize-Ergebnisse.
+            candidates = [(name, fit_to_template(img, size)) for name, size in
+                          ((name, template_size(name, template_root))
+                           for name in templates_list)
+                          if fits_template(size, img.size)]
         else:
             # Boss-/Icon-Profile behalten ihr bisheriges Resize-Verhalten.
-            candidates = templates_list
+            candidates = [(name, img) for name in templates_list]
 
         if not candidates:
             template_ok = False
@@ -86,12 +89,12 @@ def _check_profile_match(profile, img, color_tolerance: int,
         else:
             results_list = [
                 match_template_in_image(
-                    img, name, profile.min_confidence,
+                    picture, name, profile.min_confidence,
                     resize_template=not is_item,
                     report_size_mismatch=not is_item,
                     template_root=template_root,
                 )
-                for name in candidates
+                for name, picture in candidates
             ]
             match, confidence, _pos = max(results_list, key=lambda value: value[1])
             template_ok = match
@@ -272,6 +275,8 @@ def _scan_slots(state: AutoClickerState, scan_name: str, plan: '_ScanPlan',
     scan_delay = state.config.scan_slot_delay
     for idx, slot in enumerate(slots):
         if _scan_interrupted(state, scan_name):
+            if report is not None:
+                report.interrupted = True
             break
         if window_image is None and scan_delay > 0 and idx > 0:
             if state.stop_event.wait(scan_delay):

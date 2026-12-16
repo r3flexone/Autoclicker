@@ -378,7 +378,7 @@ class ItemscanEditorUxTest(unittest.TestCase):
             self.assertEqual(learned.size, (50, 50))
         self.assertIn("Roter Helm", self.bridge.scans["Inventar"].item_names)
 
-    def test_item_matching_uses_only_the_exact_slot_size(self):
+    def test_item_matching_uses_only_a_fitting_slot_size(self):
         from autoclicker.imaging import OPENCV_AVAILABLE
         if not OPENCV_AVAILABLE:
             self.skipTest("OpenCV nicht installiert")
@@ -406,8 +406,12 @@ class ItemscanEditorUxTest(unittest.TestCase):
             item, matching, 40, state, False, template_root=templates))
         with self.assertNoLogs("autoclicker", level="WARNING"):
             self.assertFalse(_check_profile_match(
-                item, pattern((51, 50), 1), 40, state, False,
+                item, pattern((50, 57), 1), 40, state, False,
                 template_root=templates))
+        # Gleichmässig kleiner ist dieselbe Vorlage: das Spiel zeichnet das
+        # Inventar nach einem Update ein paar Prozent kleiner.
+        self.assertTrue(_check_profile_match(
+            item, matching.resize((47, 47)), 40, state, False, template_root=templates))
 
         data = self.bridge._item_json(item)
         self.assertEqual(data["template_sizes"], [[62, 57], [50, 50]])

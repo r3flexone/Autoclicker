@@ -428,8 +428,8 @@ def _points_reclick(state: AutoClickerState, user_input: str) -> bool:
     # Maus-Hook, und der braucht die Message-Pump des Main-Threads;
     # ein blockierendes input() hier bekaeme keinen einzigen Klick zu
     # sehen. Dieselbe Regel wie bei der Aufnahme.
-    from .editors.reclick import discard_review, review_open, start_reclick
-    if review_open(state):
+    from .editors.reclick import discard_review, review_pending, start_reclick
+    if review_pending(state):
         print(f"  {warn('Die Änderungen der letzten Klick-Runde sind noch nicht übernommen.')}")
         if not confirm("Verwerfen und neu anfangen?"):
             return False

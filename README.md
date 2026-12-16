@@ -918,6 +918,12 @@ vor jedem Klick steht der Mauszeiger 2 Sekunden auf der Stelle:
   Klick wird als eigener Schritt eingefügt (Wartezeit 2 Sekunden)
 - **CTRL+ALT+SHIFT+W** — diesen Knopf gibt es nicht mehr: der Schritt entfällt
 
+Item-Scans laufen dabei einfach mit. Findet einer nichts, sagt die Runde,
+warum. Sind die Slots verschoben (etwa 14 statt 13 je Reihe), richtet sie sie
+selbst neu aus und scannt gleich noch einmal. Ist es etwas anderes, endet der
+Lauf mit Grund, Bild und einem Knopf direkt zum Scan; was du bis dahin gesetzt
+hast, bleibt erhalten.
+
 Das Studio zeigt dazu gross, was gerade gilt, und je Punkt ein Bild vor und
 nach dem Klick. Am Ende — oder früher mit `CTRL+ALT+J` — kommt eine Liste aller
 Änderungen mit diesen Bildern. Einzelne lassen sich abwählen; gespeichert wird
@@ -1456,6 +1462,7 @@ Autoclicker/
 │       ├── sequence_recorder.py       # die Aufnahme (läuft aus dem Maus-Hook)
 │       ├── reclick.py                 # die Klick-Runde (läuft aus dem Maus-Hook)
 │       ├── _round_result.py           # ihre Liste vor dem Speichern
+│       ├── _round_scans.py, _scan_check.py  # warum ein Scan in ihr nichts findet
 │       └── import_export_editor.py    # Wizard für Export/Import + Remapping
 ├── config.json             # Konfiguration (auto-generiert)
 ├── catalog.json            # Item-/Gegner-Katalog (erzeugt von tools/catalog.py, nicht eingecheckt)

@@ -8722,7 +8722,7 @@ const TOOLS_KEYS = [
 ];
 
 /* Was die Runde tut, in der Reihenfolge, in der es passiert. Drei Schritte statt
- * dreier Absätze: der Ablauf IST die Erklärung. */
+ * langer Absätze: der Ablauf IST die Erklärung. */
 const TOOLS_STEPS = [
   ["Starten", "Die Sequenz läuft einmal ab wie ein normaler Lauf — mit "
             + "Wartezeiten, Scans und Wiederholungen (Live-Run zeigt sie)."],
@@ -8733,6 +8733,9 @@ const TOOLS_STEPS = [
   ["Umbauen", "Fragt das Spiel neu nach (Bestätigen-Knopf)? CTRL+ALT+SHIFT+E, "
             + "dann den Knopf anklicken: er wird vor dem nächsten Schritt "
             + "eingefügt. Gibt es einen Knopf nicht mehr: CTRL+ALT+SHIFT+W."],
+  ["Scans", "Findet ein Item-Scan nichts, sagt die Runde, warum. Verschobene "
+          + "Slots richtet sie selbst neu aus. Ist es etwas anderes, endet der "
+          + "Lauf mit Grund, Bild und dem Knopf zum Scan."],
   ["Prüfen", "Am Ende — oder früher mit „Fertig“ — kommt eine Liste mit Bildern. "
            + "Gespeichert wird nur, was du dort übernimmst."],
 ];
@@ -8761,6 +8764,9 @@ const TOOLS_RECLICK_KIND = {
   removed: ["cross", "rc-missing", "Klick entfernt"],
   moved: ["→", "rc-set", "Stelle verschoben"],
   color: ["check", "rc-fits", "Stelle stimmt, neue Farbe"],
+  slots: ["→", "rc-set", "Slots neu ausgerichtet"],
+  problem: ["warn", "rc-missing", "Scan braucht dich"],
+  hint: ["·", "rc-skip", "Hinweis zum Scan"],
 };
 
 /** In welchem der vier Zustände die Runde ist — EIN Wort, EINE Farbe, und der
@@ -8821,6 +8827,7 @@ function toolsFillReclickOutput(target) {
     target.parentNode.classList.toggle("has-round", !!total);
     target.parentNode.classList.toggle("live", running);
     target.parentNode.classList.toggle("review", review);
+    target.parentNode.classList.toggle("nothing", review && !toolsReclickPending(d.review));
   }
 
   target.replaceChildren(el("div", {class: "tools-output-header"},
@@ -8845,6 +8852,7 @@ function toolsFillReclickOutput(target) {
                style: "width:" + Math.round(done / total * 100) + "%"})));
   if (review) { target.appendChild(toolsReclickReview(d)); return; }
   target.appendChild(d.active ? toolsReclickPanel(d) : toolsReclickSummary(d));
+  if (Array.isArray(d.scans) && d.scans.length) target.appendChild(toolsReclickScans(d.scans));
 
   const history = Array.isArray(d.history) ? d.history : [];
   // Nach dem Platz im Verlauf, nicht nach der Punkt-ID: derselbe Punkt kann
@@ -8900,6 +8908,33 @@ function toolsReclickTick() {
   if (rest > 0) toolsReclickTick.timer = setTimeout(toolsReclickTick, 100);
 }
 
+/** Steht in der Liste etwas zum Übernehmen — oder nur, woran ein Scan scheiterte? */
+function toolsReclickPending(rows) {
+  return rows.some((v) => v.kind !== "problem" && v.kind !== "hint");
+}
+
+/** Kennzeichen eines Eintrags: Symbol, Farbe, und im Tooltip das Wort dazu. */
+function toolsReclickMark(kind) {
+  const [glyph, cls, what] = TOOLS_RECLICK_KIND[kind] || ["·", "", kind];
+  return el("span", {class: "rc-kind " + cls, title: what}, ICONS[glyph] ? icon(glyph) : glyph);
+}
+
+/** Was die Item-Scans gemeldet haben, der jüngste zuerst. */
+function toolsReclickScans(notes) {
+  return el("div", {class: "rc-scans"}, ...notes.slice().reverse().map((v) =>
+    el("div", {class: "rc-scan"}, toolsReclickMark(v.kind),
+      el("span", {}, el("b", {}, v.name), " — " + v.text))));
+}
+
+/** Zum Scan, in der Sequenz der Runde. */
+async function toolsReclickOpenScan(sequence, name) {
+  if (S && sequence && S.name !== sequence) {
+    await switchSequence("load", {name: sequence});
+    if (!S || S.name !== sequence) return;
+  }
+  await goTo({view: "scans", kind: "item", name});
+}
+
 /** Was die Runde ändern würde — mit Bildern, jede Zeile einzeln abwählbar. */
 function toolsReclickReview(d) {
   const key = JSON.stringify(d.review);
@@ -8907,17 +8942,20 @@ function toolsReclickReview(d) {
     toolsReclickChoice = {of: key, off: new Set(), delays: {}};
   const {off, delays} = toolsReclickChoice;
   const rows = d.review.map((v) => {
-    const [glyph, cls, what] = TOOLS_RECLICK_KIND[v.kind] || ["·", "", v.kind];
+    if (v.kind === "problem" || v.kind === "hint") return toolsReclickScanRow(d, v);
     const box = el("input", {type: "checkbox", title: "Übernehmen"});
     box.checked = !off.has(v.key);
-    const row = el("div", {class: "rc-item" + (box.checked ? "" : " off")},
+    const slots = v.kind === "slots";
+    const row = el("div", {class: "rc-item" + (slots ? " rc-item-scan" : "")
+                                  + (box.checked ? "" : " off")},
       el("label", {class: "rc-item-what"}, box,
-        el("span", {class: "rc-kind " + cls, title: what}, ICONS[glyph] ? icon(glyph) : glyph),
+        toolsReclickMark(v.kind),
         el("span", {class: "rc-item-text"},
-          el("span", {class: "rc-item-name"}, el("span", {class: "num"}, "#" + v.id),
+          el("span", {class: "rc-item-name"}, el("span", {class: "num"}, toolsReclickLabel(v)),
             el("span", {}, v.name)),
           el("span", {class: "rc-item-change"}, v.text, toolsReclickColors(v.color)))),
-      toolsReclickThumb(v, "before", "Vorher"), toolsReclickThumb(v, "after", "Nachher"),
+      ...(slots ? toolsReclickStrips(v)
+        : [toolsReclickThumb(v, "before", "Vorher"), toolsReclickThumb(v, "after", "Nachher")]),
       v.delay === undefined ? null : toolsReclickDelay(v, delays));
     box.addEventListener("change", () => {
       if (box.checked) off.delete(v.key); else off.add(v.key);
@@ -8925,13 +8963,53 @@ function toolsReclickReview(d) {
     });
     return row;
   });
+  const pending = toolsReclickPending(d.review);
   return el("div", {class: "rc-review"},
-    el("div", {class: "rc-state react"},
-      el("div", {class: "rc-state-title"}, "Noch nichts gespeichert"),
-      el("div", {class: "rc-state-text"}, "Haken weg heisst: diese Stelle bleibt, "
-        + "wie sie war. Dann „Übernehmen“."),
+    el("div", {class: "rc-state " + (pending ? "react" : "ask")},
+      el("div", {class: "rc-state-title"}, pending ? "Noch nichts gespeichert"
+        : "Ein Scan braucht dich"),
+      el("div", {class: "rc-state-text"}, pending ? "Haken weg heisst: das bleibt, "
+        + "wie es war. Dann „Übernehmen“."
+        : "Zu speichern gibt es nichts. Scan richten, dann die Runde neu starten."),
       d.note ? el("div", {class: "rc-note"}, icon("warn", 14), d.note) : null),
     ...rows);
+}
+
+/** „#12“ beim Punkt, „Scan“ beim Scan. */
+function toolsReclickLabel(v) {
+  return v.id === null || v.id === undefined ? "Scan" : "#" + v.id;
+}
+
+/** Woran ein Scan scheiterte: Grund, Bild und der Weg dorthin. Nichts zum
+ * Anhaken — zu übernehmen gibt es daran nichts. */
+function toolsReclickScanRow(d, v) {
+  return el("div", {class: "rc-item rc-item-scan"},
+    el("div", {class: "rc-item-what"}, toolsReclickMark(v.kind),
+      el("span", {class: "rc-item-text"},
+        el("span", {class: "rc-item-name"}, el("span", {class: "num"}, "Scan"),
+          el("span", {}, v.name)),
+        el("span", {class: "rc-item-change"}, v.text),
+        v.kind === "problem" ? el("button", {class: "btn rc-item-open", type: "button",
+          onclick: () => toolsReclickOpenScan(d.name, v.name)}, "Scan öffnen") : null)),
+    ...toolsReclickStrips(v));
+}
+
+/* Wie die Bilder eines Scans heissen. */
+const TOOLS_RECLICK_STRIPS = {
+  slots: {before: "Slots vorher", after: "Slots nachher"},
+  problem: {before: "Wo der Scan sucht"},
+};
+
+/** Die Bilder eines Scans. Ein Inventar ist sechsmal so breit wie hoch: neben
+ * dem Text blieben davon zwei Dutzend Pixel Höhe, also untereinander. */
+function toolsReclickStrips(v) {
+  return Object.entries(TOOLS_RECLICK_STRIPS[v.kind] || {})
+    .filter(([kind]) => (v.shots || {})[kind])
+    .map(([kind, label]) => el("figure", {class: "rc-shot rc-strip"},
+      el("figcaption", {}, label),
+      el("button", {class: "rc-shot-open", type: "button", title: label + " — vergrössern",
+                    onclick: () => toolsReclickEnlarge(v)},
+        toolsReclickImage(v.shots[kind], label))));
 }
 
 /** Vorher- und Nachher-Farbe als zwei Felder — nur, wenn sie sich ändert. */
@@ -8963,6 +9041,7 @@ function toolsReclickSummary(d) {
     countText(d.changed || 0, "Stelle", "Stellen") + " geändert"
     + (d.added ? ", " + countText(d.added, "Klick", "Klicks") + " neu" : "")
     + (d.removed ? ", " + countText(d.removed, "Klick", "Klicks") + " entfernt" : "")
+    + (d.slots ? ", " + countText(d.slots, "Scan", "Scans") + " neu ausgerichtet" : "")
     + (recolored ? ", " + countText(recolored, "Farbe", "Farben") + " erneuert" : "")
     + (d.auto ? ", " + countText(d.auto, "Punkt", "Punkte") + " selbst bestätigt" : "")
     + (d.applied ? ". Übernommen und gespeichert."
@@ -9012,8 +9091,10 @@ function toolsReclickEnlarge(entry) {
   const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
   const picture = (name, label) => name ? el("figure", {class: "rc-shot"},
     el("figcaption", {}, label), toolsReclickImage(name, label)) : null;
-  const shell = el("div", {class: "rc-large", onclick: close},
-    picture(shots.before, "Vor dem Klick"), picture(shots.after, "Nach dem Klick"));
+  const strips = TOOLS_RECLICK_STRIPS[entry.kind];
+  const labels = strips || {before: "Vor dem Klick", after: "Nach dem Klick"};
+  const shell = el("div", {class: "rc-large" + (strips ? " rc-large-strips" : ""), onclick: close},
+    picture(shots.before, labels.before), picture(shots.after, labels.after));
   document.addEventListener("keydown", onKey, true);
   document.body.appendChild(shell);
 }
@@ -9024,7 +9105,7 @@ function toolsReclickHistory(history, chosen) {
   if (!history.length)
     rows.appendChild(el("div", {class: "tools-output-empty"}, "Noch kein Punkt erledigt."));
   for (const v of history.slice().reverse()) {
-    const [glyph, cls, what] = TOOLS_RECLICK_KIND[v.kind] || ["·", "", v.kind];
+    const what = (TOOLS_RECLICK_KIND[v.kind] || ["", "", v.kind])[2];
     rows.appendChild(el("button", {
       class: "rc-row" + (v === chosen ? " selected" : ""), type: "button",
       title: "Bilder zu diesem Punkt zeigen",
@@ -9033,7 +9114,7 @@ function toolsReclickHistory(history, chosen) {
         toolsReclickSelected = at === history.length - 1 ? null : at;
         toolsFillReclickOutput($("tools-reclick-output"));
       }},
-      el("span", {class: "rc-kind " + cls, title: what}, ICONS[glyph] ? icon(glyph) : glyph),
+      toolsReclickMark(v.kind),
       el("span", {class: "num"}, "#" + v.id),
       el("span", {class: "rc-name"}, v.name || ""),
       el("span", {class: "rc-target"}, v.old && v.new
@@ -9109,8 +9190,8 @@ function toolsBuildReclick() {
     el("span", {}, el("b", {}, "Nichts wird geschrieben, bis du übernimmst. "),
       "Fenster zu, Programm aus oder „Verwerfen“ = die Liste ist weg und "
       + "sequence.json bleibt, wie sie war. Geändert werden nur Stellen und "
-      + "die Klicks, die du einfügst oder entfernst; Wartezeiten, Bedingungen, "
-      + "ELSE und Scans bleiben unangetastet.")));
+      + "die Klicks, die du einfügst oder entfernst, dazu die Slots eines Scans, "
+      + "wenn sie verschoben waren. Alles andere bleibt unangetastet.")));
 
   const strip = el("div", {class: "rc-actions"});
   strip.appendChild(el("button", {
@@ -9139,12 +9220,17 @@ function toolsBuildReclick() {
     class: "btn primary rc-pending",
     onclick: () => callTool("reclick_end",
       {off: [...toolsReclickChoice.off], delays: {...toolsReclickChoice.delays}}),
-    title: "Schreibt alles Angehakte nach sequence.json",
+    title: "Schreibt alles Angehakte in die Sequenz",
   }, "Übernehmen"));
   strip.appendChild(el("button", {
     class: "btn rc-busy rc-pending", onclick: () => callTool("reclick_end", {discard: true}),
     title: "Wirft alles weg — sequence.json bleibt, wie sie war",
   }, "Verwerfen"));
+  // Nur ein Scan, der den Lauf beendet hat: nichts zu übernehmen, nichts zu
+  // verwerfen. Man richtet ihn und startet neu.
+  strip.appendChild(el("button", {
+    class: "btn rc-close", onclick: () => callTool("reclick_end", {discard: true}),
+  }, "Schliessen"));
   // Der Live-Stand steht bei den Knoepfen: was das Programm gerade macht, sucht
   // man dort, wo man es gerade gestartet hat. Sobald es etwas zu sehen gibt,
   // rutscht die Anleitung darunter (`has-round`) — waehrend der Runde sieht man

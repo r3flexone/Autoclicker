@@ -1672,10 +1672,12 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .rc-view{display:flex;flex-direction:column}
 .rc-actions{display:flex;gap:8px;margin:4px 0}
 /* „Runde starten“ und die Griffe für die laufende Runde teilen sich den Platz. */
-.rc-view:is(.live,.review) .rc-idle,
+.rc-view:is(.live,.review:not(.nothing)) .rc-idle,
 .rc-view:not(.live) .rc-busy:not(.rc-pending),
 .rc-view:not(.review) .rc-pending:not(.rc-busy),
-.rc-view:not(.live,.review) .rc-pending{display:none}
+.rc-view:not(.live,.review) .rc-pending,
+.rc-view:not(.nothing) .rc-close,
+.rc-view.nothing .rc-pending{display:none}
 .rc-view.has-round .rc-intro{order:1;margin-top:14px}
 .rc-view.review .rc-intro,#tools-middle:has(.rc-view.review) .tools-keys{display:none}
 /* Solange die Runde läuft, machen Kopf und Bezug den Bildern Platz: bei 960×540
@@ -1743,10 +1745,23 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .rc-item .rc-shot-open img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
 .rc-colors{display:flex;align-items:center;gap:4px}
 .rc-color{width:14px;height:14px;border-radius:3px;border:1px solid var(--line)}
+/* Ein Scan: seine Bilder sind breite Streifen, also in voller Breite darunter. */
+.rc-item-scan{grid-template-columns:minmax(0,1fr)}
+.rc-item-scan>div.rc-item-what{cursor:default;align-items:flex-start}
+.rc-item .rc-kind{min-width:18px}
+.rc-strip .rc-shot-open img,.rc-large-strips .rc-shot img{aspect-ratio:auto;max-height:240px}
+.rc-large-strips{flex-direction:column}
+.rc-large-strips .rc-shot{flex:none;width:100%;max-width:1400px}
+.rc-large-strips .rc-shot img{max-height:42vh}
+.rc-item-open{align-self:flex-start;margin-top:4px}
+.rc-scans{display:flex;flex-direction:column;gap:4px;margin:8px 10px 0;font-size:12px;
+  max-height:84px;overflow-y:auto;color:var(--muted)}
+.rc-scan{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px}
 .rc-note{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--err)}
 /* Schmales Fenster (960×540): die Bilder unter den Text, dafür je halbe Breite. */
 @media(max-width:1100px){
   .rc-item{grid-template-columns:1fr 1fr}
+  .rc-item-scan{grid-template-columns:minmax(0,1fr)}
   .rc-item-what,.rc-item-delay{grid-column:1/-1}
 }
 /* Eine Zeile je erledigtem Punkt. Feste Spalten, damit die Stellen

@@ -6687,6 +6687,7 @@ import tests.contract.studio_wording       # noqa: F401,E402
 import tests.contract.save_and_continue    # noqa: F401,E402
 import tests.contract.market               # noqa: F401,E402
 import tests.contract.slot_regrid          # noqa: F401,E402
+import tests.contract.round_scans          # noqa: F401,E402
 
 
 import shutil as _shD

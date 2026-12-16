@@ -419,6 +419,14 @@ sein eigenes Ziel klicken. Deshalb geben Vorab-Entscheidungen über einen Schrit
 `GATE_RUN` / `GATE_SKIP` / `GATE_STOP` zurück (Konstanten in `runtime/debug.py`,
 genutzt von `step_gate` und `_execute_wait_for_color`).
 
+**Der Item-Scan fragt die Klick-Runde nach jedem Durchgang**
+(`_scan_with_round()` in `steps.py` → `state.scan_gate`), noch vor dem ELSE: nur
+dort ist zu entscheiden, ob „nichts gefunden“ ein leeres Inventar oder ein
+verstellter Scan ist. `GATE_HOLD` heisst noch einmal scannen, höchstens einmal je
+Block; `GATE_STOP` beendet den Lauf, ohne dass das ELSE noch feuert. Ohne Runde
+ist das Feld `None` und ohne Wirkung. Was sie antwortet, steht in
+`editors/CLAUDE.md`.
+
 ## Nachprüfung: „hat die Aktion gewirkt?"
 
 `wait_condition` fragt **vor** dem Schritt, ob er dran ist. `verify_condition` fragt

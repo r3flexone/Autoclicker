@@ -1092,6 +1092,8 @@ class AutoClickerState:
     reclick_run: Optional[Sequence] = None
     # Neue und entfernte Klicks der Runde (`RoundSteps` in `editors/_round_steps.py`).
     reclick_steps: Optional[object] = None
+    # Was mit den Item-Scans war (`RoundScans` in `editors/_round_scans.py`).
+    reclick_scans: Optional[object] = None
     # „Hier fehlt ein Klick“: der Lauf steht, der nächste Klick ist der neue
     # Knopf. `reclick_added` ist dieser Klick (x, y, Farbe), bis die
     # Hauptschleife ihn einträgt; danach fängt der Lauf an seiner Stelle neu an.
@@ -1152,11 +1154,13 @@ class AutoClickerState:
     wait_gate: Optional[Callable] = None
     # Nach einem Klick des Laufs: `after(state, step)` — fürs Nachher-Bild.
     after_click: Optional[Callable] = None
+    # Nach einem Item-Scan: `gate(state, step, report, wiederholt?)` → GATE_RUN
+    # (weiter), GATE_HOLD (noch einmal scannen) oder GATE_STOP.
+    scan_gate: Optional[Callable] = None
     # Ob die Runde am aktuellen Warte-Punkt schon gesagt hat, dass die Zeit um ist.
     reclick_wait_prompted: bool = False
     # Der Block, den der Worker gerade ausführt — None dazwischen.
     run_step: Optional[SequenceStep] = None
     # Wie der letzte Lauf endete: (regulär?, Grund) — gesetzt vom Worker beim
-    # Aufräumen, geleert von `launch_worker()`. Die Klick-Runde übernimmt nur
-    # nach einem regulären Ende; ein Stopp oder Fehler ist ein Abbruch.
+    # Aufräumen, geleert von `launch_worker()`. Die Klick-Runde nennt den Grund.
     run_end: Optional[tuple] = None

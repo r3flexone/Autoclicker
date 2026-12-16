@@ -98,18 +98,41 @@ def measure_grid(regions: list) -> SlotGrid | None:
     row_y = [median(centers[i][1] for i in row) for row in rows]
     step_y = median(b - a for a, b in zip(row_y, row_y[1:])) if len(rows) > 1 else None
     x0 = min(c[0] for c in centers)
+    x0, step_x = _fit_line([cx for cx, _ in centers], x0, step_x)
+    y0 = row_y[0]
+    if step_y:
+        y0, step_y = _fit_line([cy for _, cy in centers], y0, step_y)
     cells, misfits = [], 0
     for cx, cy in centers:
         col = round((cx - x0) / step_x)
-        row = round((cy - row_y[0]) / step_y) if step_y else 0
+        row = round((cy - y0) / step_y) if step_y else 0
         if (abs(cx - (x0 + col * step_x)) > step_x / 4
-                or (step_y and abs(cy - (row_y[0] + row * step_y)) > step_y / 4)):
+                or (step_y and abs(cy - (y0 + row * step_y)) > step_y / 4)):
             misfits += 1
         cells.append((row, col))
-    return SlotGrid(x=x0, y=row_y[0], step_x=step_x, step_y=step_y,
+    return SlotGrid(x=x0, y=y0, step_x=step_x, step_y=step_y,
                     columns=max(c for _, c in cells) + 1,
                     rows=max(r for r, _ in cells) + 1,
                     cells=tuple(cells), misfits=misfits)
+
+
+def _fit_line(pixels: list, start: float, step: float) -> tuple:
+    """Ausgleichsgerade durch `(Zelle, Pixel)` — `(Anfang, Weite)`.
+
+    Der Median einzelner Abstände ist eine ganze Zahl; ein halber Pixel
+    daneben sind an der 13. Spalte sechs, und ab fünf erkennt der Scan nichts.
+    Was weit neben dem Raster liegt (ein Menü), zieht die Gerade nicht mit.
+    """
+    pairs = [(round((p - start) / step), p) for p in pixels]
+    pairs = [(c, p) for c, p in pairs if abs(p - (start + c * step)) <= step / 4]
+    n = len(pairs)
+    mean_c = sum(c for c, _ in pairs) / n
+    mean_p = sum(p for _, p in pairs) / n
+    spread = sum((c - mean_c) ** 2 for c, _ in pairs)
+    if not spread:
+        return start, step
+    step = sum((c - mean_c) * (p - mean_p) for c, p in pairs) / spread
+    return mean_p - step * mean_c, step
 
 
 def _room_outside(grid: SlotGrid, area) -> str:
@@ -177,14 +200,18 @@ def regrid_centers(old_regions: list, found_regions: list, area=None):
     centers = []
     for row, col in old.cells:
         r, c = divmod(row * old.columns + col, columns)
-        centers.append((round(new.x + c * new.step_x), round(new.y + r * step_y)))
+        # Nicht auf ganze Pixel: die Mitte eines 57 hohen Slots liegt auf einem
+        # halben, gerundet rückte er um einen.
+        centers.append((round(new.x + c * new.step_x, 2), round(new.y + r * step_y, 2)))
     return centers, old, new, columns, hint
 
 
 # Unter dieser Abweichung der Rasterweite bleibt die Slot-Grösse, wie sie ist:
 # die Weite wird an ganzen Pixeln gemessen (79 oder 80), und ein Slot, der
 # davon jedes Mal um einen Pixel wüchse, verlöre die Passung zu seinen Vorlagen.
-REGRID_SAME_SCALE = 0.05
+# Bis zum 16.12.2026 stand hier 0,05 — ein Inventar, das nach einem Update 3,8 %
+# kleiner war (79 → 76), behielt die alte Slot-Grösse und damit fremde Ränder.
+REGRID_SAME_SCALE = 0.02
 
 
 @dataclass(frozen=True)
@@ -226,17 +253,36 @@ def regrid_slots(slots: list, found_regions: list, area=None):
     for slot, (cx, cy) in zip(slots, centers):
         x1, y1, x2, y2 = slot.scan_region
         width, height = round((x2 - x1) * scale), round((y2 - y1) * scale)
-        left, top = cx - width // 2, cy - height // 2
+        left, top = round(cx - width / 2), round(cy - height / 2)
         region = (left, top, left + width, top + height)
         if slot.click_pos:
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             click = (round(cx + (slot.click_pos[0] - mx) * scale),
                      round(cy + (slot.click_pos[1] - my) * scale))
         else:
-            click = (cx, cy)
+            click = (round(cx), round(cy))
         moves.append((slot, region, click))
     return RegridPlan(moves=tuple(moves), old=old, new=new, columns=columns,
                       scale=scale, hint=hint)
+
+
+def remember_photo(path, image, left: int, top: int) -> bool:
+    """Legt den gemerkten Bildschirm eines Scans ab.
+
+    Der Ursprung steht IM PNG (Text-Chunk), nicht in einer Datei daneben: zwei
+    Dateien, die zusammengehören, laufen irgendwann auseinander, und dann sind
+    alle Koordinaten um einen Monitor verschoben.
+    """
+    try:
+        from PIL import PngImagePlugin
+        info = PngImagePlugin.PngInfo()
+        info.add_text("left", str(int(left)))
+        info.add_text("top", str(int(top)))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(path, "PNG", pnginfo=info)
+    except (ImportError, OSError, ValueError):
+        return False      # ein fehlendes Erinnerungsbild ist kein Grund zu stören
+    return True
 
 
 def crop_screen_region(source_img, region: tuple[int, int, int, int],
@@ -290,16 +336,8 @@ def _hsv_mask(hsv_img, hue: int, saturation: int, value: int,
     return mask
 
 
-def detect_slots_in_image(img, slot_color_rgb: tuple, hsv_tolerance: int,
-                          verbose: bool = False, sv_tolerance: int = 50):
-    """Findet Slot-Rechtecke anhand ihrer Hintergrundfarbe.
-
-    Das Ergebnis sind ``(x, y, width, height)`` relativ zum Bild, auf die
-    Median-Grösse normalisiert und zeilenweise sortiert.
-    """
-    import cv2
-    import numpy as np
-
+def _hsv_of(slot_color_rgb: tuple) -> tuple:
+    """RGB → (Hue 0..180, Sättigung, Helligkeit), wie OpenCV zählt."""
     r, g, b = slot_color_rgb
     r_n, g_n, b_n = r / 255, g / 255, b / 255
     max_c, min_c = max(r_n, g_n, b_n), min(r_n, g_n, b_n)
@@ -316,18 +354,32 @@ def detect_slots_in_image(img, slot_color_rgb: tuple, hsv_tolerance: int,
 
     saturation = 0 if max_c == 0 else (diff / max_c) * 255
     value = max_c * 255
-    hue /= 2  # OpenCV Hue: 0-180
+    return int(hue / 2), int(saturation), int(value)  # OpenCV Hue: 0-180
+
+
+def slot_mask(img, slot_color_rgb: tuple, hsv_tolerance: int, sv_tolerance: int = 50):
+    """Maske (0/255): wo das Bild die Hintergrundfarbe der Slots zeigt."""
+    import cv2
+    import numpy as np
+    img_bgr = np.array(img)[:, :, ::-1].copy()
+    hsv_img = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    return _hsv_mask(hsv_img, *_hsv_of(slot_color_rgb), hsv_tolerance, sv_tolerance)
+
+
+def detect_slots_in_image(img, slot_color_rgb: tuple, hsv_tolerance: int,
+                          verbose: bool = False, sv_tolerance: int = 50):
+    """Findet Slot-Rechtecke anhand ihrer Hintergrundfarbe.
+
+    Das Ergebnis sind ``(x, y, width, height)`` relativ zum Bild, auf die
+    Median-Grösse normalisiert und zeilenweise sortiert.
+    """
+    import cv2
+    import numpy as np
 
     if verbose:
-        print(f"  HSV: ({int(hue)}, {int(saturation)}, {int(value)})")
-
-    img_array = np.array(img)
-    img_bgr = img_array[:, :, ::-1].copy()
-    hsv_img = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
-    mask = _hsv_mask(
-        hsv_img, int(hue), int(saturation), int(value),
-        hsv_tolerance, sv_tolerance,
-    )
+        print(f"  HSV: {_hsv_of(slot_color_rgb)}")
+    img_bgr = np.array(img)[:, :, ::-1].copy()
+    mask = slot_mask(img, slot_color_rgb, hsv_tolerance, sv_tolerance)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     detected = []
     for contour in contours:

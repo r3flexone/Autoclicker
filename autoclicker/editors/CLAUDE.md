@@ -388,7 +388,7 @@ Drei Regeln:
   ersten Reihe. Wie viele in eine Reihe passen, zeigt nur eine volle Reihe; ist
   nur eine zu sehen, gelten die alten Spalten, und die Meldung sagt das.
 - **Jeder Slot behält seine Grösse und den Abstand seines Klickpunkts zur Mitte**;
-  beides wird nur mitskaliert, wenn sich die Rasterweite um mehr als 5 % ändert
+  beides wird nur mitskaliert, wenn sich die Rasterweite um mehr als 2 % ändert
   (`REGRID_SAME_SCALE`) — die Weite wird an ganzen Pixeln gemessen, und ein Slot,
   der bei 79 statt 80 jedes Mal einen Pixel wüchse, verlöre die Passung zu seinen
   Vorlagen.
@@ -521,6 +521,53 @@ Abbruch nach acht gesetzten Stellen warf alle acht weg. Regeln dazu:
   Sequenz läuft.
 - **Solange eine Liste offen ist, beginnt keine neue Runde**; die Konsole fragt,
   ob sie verworfen werden soll.
+
+**Item-Scans werden nur ausgeführt — findet einer nichts, sagt die Runde,
+warum** (abgenommen am 16.12.2026: „die Itemscans sollen nur ausgeführt werden
+und melden wieso es nicht geht“). Der Anlass war ein Update, das 14 statt 13
+Slots je Reihe zeigte und den Raid-Scan auf 0 Treffer brachte. Nach jedem
+Item-Scan ruft der Worker `state.scan_gate` → `RoundScans.check()`
+(`editors/_round_scans.py`); ob die Slots noch sitzen, rechnet
+`editors/_scan_check.py` ohne Zustand und ohne Bildschirm. Drei Ausgänge:
+
+| was zu sehen ist | was passiert |
+|---|---|
+| Slots eindeutig woanders | sofort neu ausgerichtet, gleich noch einmal gescannt — **ohne Rückfrage**, im Spiel läuft ein Timer |
+| eingeschaltete Slots leer, oder nur Items, die der Scan nicht kennt | Hinweis, der Lauf geht weiter |
+| nicht eindeutig, Vorlagengrösse passt nicht, Item knapp verfehlt, Fenster fehlt, gar kein Slot zu sehen | der Lauf endet mit Grund, Bild und „Scan öffnen“; was bis dahin gesetzt war, steht in der Liste |
+
+Regeln dazu:
+
+- **Im Zweifel enden, nicht raten.** Ein Raster, das eine Spalte zu spät
+  beginnt, verschiebt jeden Slot um eine Stelle und klickt fremde Items.
+  Deshalb prüft `_complete()` jede Nachbarzelle am Anteil der Slotfarbe: belegte
+  Slots hatten mindestens 13 %, leere Felder höchstens 2 %; was dazwischen
+  liegt, ist „nicht eindeutig“. Liegen zwei gleich grosse Flächen gleich weit
+  weg, ebenso.
+- **Die Suche ist enger als im Studio** (`HUE_TOLERANCE`, `SV_TOLERANCE`): dort
+  zieht der Nutzer den Bereich auf, hier wird das ganze Fenster abgesucht, und
+  mit den dortigen Werten galten auch die Ausrüstungsplätze als Inventar.
+- **Ein leerer Bildschirm ist nicht gleich ein Fehler.** Dreimal nachsehen
+  (`LOOKS`) fängt ein Menü ab, das noch aufgeht. Hat der Scan in dieser Runde
+  schon getroffen oder hat der Block ein ELSE, ist „leer“ ein vorgesehenes
+  Ergebnis.
+- **Höchstens ein zweiter Durchgang je Block** (`again`), sonst stünde der Lauf
+  dort, bis jemand ihn abbricht.
+- **Geschrieben wird auch das erst über die Liste** (`RoundScans.save()`, frisch
+  von der Platte geladen, damit nur Slots und Fenster-Anker sich ändern). Scans
+  und Sequenz gehen zusammen oder gar nicht (`_write_review()`); ein Scan, der
+  inzwischen im Studio geändert wurde, wird nicht überschrieben. Der gemerkte
+  Bildschirm zieht mit, sonst lägen die Slots im Scans-Reiter über dem alten Bild.
+- **Eine Liste, in der nur ein Grund steht, hält nichts auf** (`pending` gegen
+  `found`): nichts zu übernehmen, die nächste Runde ersetzt sie.
+
+Bewusst weggelassen, weil der Timer im Spiel es nutzlos macht: an derselben
+Stelle weitermachen, den Scan wiederholen, Scans in der Runde bearbeiten.
+
+Gemessen an einer Kopie des echten Raid-Bestands: Versätze ab 5 px und
+Skalierungen von 85 bis 110 % brachten den Scan auf 0 Treffer und nach dem
+Ausrichten zurück auf alle 5; am Bild vom 13.12.2026 (14 Spalten) wurden aus 0
+Treffern 3. Gegen das laufende Spiel lief es beim Bau nicht.
 
 **Auch Warte-Punkte werden geprüft** (gemeldet am 12.12.2026: „die Punkte,
 bei denen auf die Farbe gewartet wird, werden beim Nachklicken nicht

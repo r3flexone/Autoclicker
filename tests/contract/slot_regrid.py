@@ -46,6 +46,16 @@ _odd = _grid(4, 2) + [(130, 90, 190, 150)]
 check("ein Rechteck neben dem Raster zählt als Ausreisser",
       measure_grid(_odd).misfits == 1)
 
+# Gemessen wird an ganzen Pixeln, der wahre Abstand ist oft krumm (79,4). Der
+# Median sagt 79, und an der 13. Spalte fehlten dann fünf Pixel — genug, dass
+# ein Scan nichts mehr erkennt.
+_crooked = [(100 + round(c * 79.4), 50 + round(r * 93.3), 162 + round(c * 79.4),
+             107 + round(r * 93.3)) for r in range(6) for c in range(13)]
+_g = measure_grid(_crooked)
+check("ein krummer Abstand stimmt noch in der letzten Spalte und Reihe",
+      abs(_g.x + 12 * _g.step_x - (131 + 12 * 79.4)) < 1
+      and abs(_g.y + 5 * _g.step_y - (78.5 + 5 * 93.3)) < 1)
+
 section("Slots nachziehen: neue Mitten im Lesefluss")
 
 # Der Fall, für den es das gibt: vorher 13 je Reihe, jetzt 14.

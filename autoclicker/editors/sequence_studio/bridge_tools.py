@@ -767,12 +767,16 @@ class BridgeToolsMixin:
                 return {"ok": False, "message": problem}
             delays[str(key)] = value
         off = [str(key) for key in (data or {}).get("off") or ()]
-        review = bool(self.reclick_status().get("review"))
+        review = self.reclick_status().get("review") or []
+        # Dieselbe Regel wie `RoundResult.pending`: ein Grund ist keine Änderung.
+        pending = any(row.get("kind") not in ("problem", "hint") for row in review)
         if not send_command("reclick_stop", discard="1" if discard else "0",
                             reason=reason, off=off, delays=delays):
             return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
         if discard:
             self._reclick_started = False
+            if review and not pending:
+                return {"ok": True, "message": "Liste geschlossen."}
             return {"ok": True, "message": "Verworfen — sequence.json bleibt, wie sie war."}
         # Ob das Speichern geklappt hat, sagt der Stand, den der Hauptprozess
         # danach schreibt — hier ist nur der Auftrag unterwegs.

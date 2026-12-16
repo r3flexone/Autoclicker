@@ -1458,7 +1458,7 @@ genau die Frage, die man beim Klicken hat. Dieselbe Bauart wie `.run.json` und
 `.recording.json`: kein Log, sondern der Stand JETZT, überschrieben bei jeder
 Bewegung der Runde. Gelesen wird er über `reclick_status()` im `ask()`-Kanal.
 
-Drei Regeln dazu:
+Vier Regeln dazu:
 
 - **Der Verlauf ist ein eigenes Feld, kein abgeleiteter Wert**
   (`state.reclick_history`, Einträge `(Punkt-ID, Art)`). Naheliegend wäre,
@@ -1470,6 +1470,10 @@ Drei Regeln dazu:
   leert.** Danach ist der Verlauf weg, und das Fenster zeigte eine leere Runde
   — ausgerechnet in dem Moment, in dem man nachsieht, was sie ergeben hat.
   Dieselbe Regel und derselbe Grund wie bei `status.finish_run()`.
+- **Ein Scan steht in der Liste mit breiten Bildern** (`.rc-strip`). Ein Inventar
+  ist sechsmal so breit wie hoch; in den 16:9-Feldern der Punkte blieben davon
+  zwei Dutzend Pixel Höhe. Ein Grund (`problem`) hat kein Häkchen, dafür „Scan
+  öffnen“; steht nur das da, sind die Knöpfe „Runde starten“ und „Schliessen“.
 - **Geschrieben wird aus dem Hook heraus**, und das widerspricht dem Satz oben
   nur scheinbar: gemeint ist dort das vollständige Speichern am Ende (Sequenz
   plus Punkte serialisieren, mehrere Dateien). Hier geht eine knappe JSON-Zeile

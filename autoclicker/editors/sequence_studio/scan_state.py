@@ -671,7 +671,7 @@ class ScanStateMixin:
 
     def _item_json(self, item: ItemProfile, included: bool = False,
                    detected_in=None) -> dict:
-        from ...imaging import template_size
+        from ...imaging import fits_template, template_size
         templates_list = item.template_names()
         sizes = []
         for name in templates_list:
@@ -689,7 +689,8 @@ class ScanStateMixin:
                 size = [region[2] - region[0], region[3] - region[1]]
                 if size not in scan_sizes:
                     scan_sizes.append(size)
-        missing_sizes = ([g for g in scan_sizes if g not in sizes]
+        missing_sizes = ([g for g in scan_sizes
+                          if not any(fits_template(size, g) for size in sizes)]
                              if templates_list else [])
         return {
             "included": included,

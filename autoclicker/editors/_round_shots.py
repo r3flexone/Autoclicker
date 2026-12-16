@@ -91,7 +91,7 @@ class RoundShots:
     def __init__(self, folder=None) -> None:
         self.folder = Path(folder or RECLICK_SHOTS_DIR)
         self._lock = threading.Lock()
-        self._files: dict = {}          # Punkt-ID → {"before": Name, "after": Name}
+        self._files: dict = {}          # Punkt-ID (oder Scan) → {"before", "after"}
         self._count = 0
         # Im Namen, damit er auch über Runden hinweg nur einmal vorkommt.
         self._round = int(time.time())
@@ -108,9 +108,14 @@ class RoundShots:
         except OSError:
             pass
 
-    def names(self, point_id: int) -> dict:
+    def names(self, point_id) -> dict:
         with self._lock:
             return dict(self._files.get(point_id, {}))
+
+    def add(self, key, kind: str, image) -> None:
+        """Ein fertiges Bild, das zu keinem Punkt gehört (die Slots eines Scans)."""
+        with self._lock:
+            self._write(key, "scan", kind, image)
 
     def forget(self, point_id: int) -> None:
         """Zurück: der Punkt ist wieder ungeprüft, seine Bilder gelten nicht mehr."""
@@ -192,13 +197,20 @@ class RoundShots:
         """Beschriftet und schreibt. Ein Bild ist Beiwerk: scheitert es, fehlt es."""
         if image is None:
             return False
-        self._count += 1
-        # Jeder Name kommt genau einmal vor: die Seite merkt sich Bilder daran.
-        name = f"{self._round}-{self._count:03d}-{point_id}-{kind}.png"
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            annotate(image, region, spot, old, gone).save(self.folder / name)
+            marked = annotate(image, region, spot, old, gone)
         except (OSError, ValueError, TypeError, AttributeError, ImportError):
             return False
-        self._files.setdefault(point_id, {})[kind] = name
+        return self._write(point_id, point_id, kind, marked)
+
+    def _write(self, key, label, kind: str, image) -> bool:
+        self._count += 1
+        # Jeder Name kommt genau einmal vor: die Seite merkt sich Bilder daran.
+        name = f"{self._round}-{self._count:03d}-{label}-{kind}.png"
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            image.save(self.folder / name)
+        except (OSError, ValueError, AttributeError):
+            return False
+        self._files.setdefault(key, {})[kind] = name
         return True

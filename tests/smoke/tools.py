@@ -80,6 +80,8 @@ def check_reclick_live(f, expect):
         folder.mkdir(exist_ok=True)
         picture((44, 52, 66), (240, 135)).save(folder / "1-001-12-before.png")
         picture((30, 70, 50), (240, 135)).save(folder / "1-002-12-after.png")
+        for number, color, shift in ((3, (251, 113, 133), 0), (4, (74, 222, 128), 14)):
+            inventory(color, shift).save(folder / f"1-00{number}-scan.png")
     shots = ({"before": "1-001-12-before.png", "after": "1-002-12-after.png"}
              if with_pictures else {})
     point = {"id": 12, "name": "Raid Menü", "x": 3488, "y": 201, "color": [126, 77, 55]}
@@ -184,6 +186,19 @@ def check_reclick_live(f, expect):
     f.page.set_viewport_size({"width": 1480, "height": 900})
 
 
+def inventory(color, shift):
+    """Ein Inventar wie im Spiel: 13×2 Slots, so breit wie ein echter Scan."""
+    from PIL import Image, ImageDraw
+    image = Image.new("RGB", (1060, 200), (24, 28, 38))
+    draw = ImageDraw.Draw(image)
+    for index in range(26):
+        x, y = 24 + index % 13 * 78, 24 + index // 13 * 92
+        draw.rectangle((x, y, x + 61, y + 56), fill=(30, 127, 106))
+        draw.rectangle((x + 14 - shift, y + 14 - shift, x + 75 - shift, y + 70 - shift),
+                       outline=color, width=2)
+    return image
+
+
 def check_reclick_review(f, expect):
     """Die Liste vor dem Speichern: abwählen, Wartezeit ändern, übernehmen."""
     from autoclicker.config import RECLICK_SHOTS_DIR
@@ -203,7 +218,12 @@ def check_reclick_review(f, expect):
         {"key": "step-0", "kind": "added", "id": 14, "name": "P14", "delay": 2.0,
          "text": "neuer Klick · Raid, vor „Start“", "shots": {**before, **after}},
         {"key": "step-1", "kind": "removed", "id": 7, "name": "Bestätigen",
-         "text": "Klick entfernt · Raid", "shots": before}]
+         "text": "Klick entfernt · Raid", "shots": before},
+        {"key": "scan-0", "kind": "slots", "id": None, "name": "raid_scan",
+         "text": "Slots waren verschoben und sind neu ausgerichtet: 14 statt 13 je Reihe, "
+                 "Abstand 76 statt 79 px.",
+         "shots": {"before": "1-003-scan.png", "after": "1-004-scan.png"}
+                  if with_pictures else {}}]
     stamp = {"active": False, "paused": False, "point": {}, "phase": "", "index": 13,
              "total": 13, "name": "Farm", "history": [], "reason": "Lauf durch",
              "applied": False, "review": rows, "note": ""}
@@ -219,7 +239,7 @@ def check_reclick_review(f, expect):
     f.page.evaluate("toolsStartReclickLive()")
     f.page.wait_for_selector(".rc-item")
     f.settle()
-    expect(len(f.page.query_selector_all(".rc-item")) == 4, "die Liste ist nicht vollständig")
+    expect(len(f.page.query_selector_all(".rc-item")) == 5, "die Liste ist nicht vollständig")
     expect("Noch nichts gespeichert" in f.text(".rc-review"),
            "die Liste sagt nicht, dass nichts gespeichert ist")
     visible = f.page.evaluate("""() => [...document.querySelectorAll(".rc-actions .btn")]
@@ -235,6 +255,14 @@ def check_reclick_review(f, expect):
           .map((n) => n.className)""")
         expect(not wide, f"bei {width}x{height} läuft über: {wide}")
         f.image(f"tools_reclick_liste_{width}")
+    f.page.eval_on_selector(".rc-item-scan", "n => n.scrollIntoView({block: 'end'})")
+    f.settle()
+    f.image("tools_reclick_liste_scan")
+    if with_pictures:
+        f.page.click(".rc-strip .rc-shot-open")
+        f.settle()
+        f.image("tools_reclick_scan_gross")
+        f.page.keyboard.press("Escape")
     # Was man abwählt, muss den nächsten Blick in die Datei überleben.
     f.page.click(".rc-item:nth-of-type(2) input[type=checkbox]")
     field = f.page.query_selector(".rc-item-delay input")
@@ -245,7 +273,7 @@ def check_reclick_review(f, expect):
     f.settle()
     boxes = f.page.evaluate(
         "() => [...document.querySelectorAll('.rc-item input[type=checkbox]')].map((b) => b.checked)")
-    expect(boxes == [False, True, True, True], f"abgewählt blieb nicht abgewählt: {boxes}")
+    expect(boxes == [False, True, True, True, True], f"abgewählt blieb nicht abgewählt: {boxes}")
     expect(f.page.query_selector(".rc-item-delay input").input_value() == "3,5",
            "die geänderte Wartezeit ging verloren")
     f.image("tools_reclick_liste_fehler")
@@ -258,6 +286,58 @@ def check_reclick_review(f, expect):
     f.page.wait_for_function(
         "() => document.getElementById('status').textContent.includes('gespeichert')")
     expect("1 Farbe erneuert" in f.text("#tools-reclick-output"), "die Endzahlen fehlen")
+    f.page.evaluate("toolsReclickPoll++")
+
+
+def check_reclick_scans(f, expect):
+    """Ein Item-Scan findet nichts: Meldung im Lauf, danach Grund, Bild, Sprung."""
+    from autoclicker.config import RECLICK_SHOTS_DIR
+    from autoclicker.editors.reclick import RECLICK_STATUS_FILE
+    import time
+    shots = ({"before": "1-003-scan.png"}
+             if (Path(RECLICK_SHOTS_DIR) / "1-003-scan.png").exists() else {})
+    problem = {"kind": "problem", "name": "Inventar",
+               "text": "„Godlike Bow“ in Slot 4 knapp nicht erkannt: 86%, verlangt sind 90%. "
+                       "Das Item neu lernen oder die Schwelle senken."}
+    note = {"kind": "hint", "name": "Inventar",
+            "text": "3 Slot(s) belegt, aber kein Item dieses Scans dabei."}
+    stamp = {"active": True, "paused": False, "phase": "", "index": 4, "total": 13,
+             "name": "Farm", "point": {}, "history": [], "reason": "", "applied": False,
+             "review": [], "note": "", "slots": 0, "scans": [note]}
+
+    def put(**changes):
+        Path(RECLICK_STATUS_FILE).write_text(
+            json.dumps({**stamp, **changes, "stamp": time.time()}), encoding="utf-8")
+
+    def buttons():
+        return f.page.evaluate("""() => [...document.querySelectorAll(".rc-actions .btn")]
+          .filter((b) => b.offsetWidth).map((b) => b.textContent)""")
+
+    put()
+    f.page.evaluate("toolsStartReclickLive()")
+    f.page.wait_for_selector(".rc-scan")
+    expect("kein Item dieses Scans" in f.text(".rc-scans"),
+           "während des Laufs fehlt die Meldung zum Scan")
+    f.image("tools_reclick_scan_lauf")
+    put(active=False, reason="Lauf beendet (Scan „Inventar“ braucht dich)",
+        scans=[note, problem],
+        review=[{"key": "scan-1", "id": None, "shots": shots, **problem},
+                {"key": "scan-0", "id": None, "shots": {}, **note}])
+    f.page.wait_for_selector(".rc-item-open")
+    f.settle()
+    expect(buttons() == ["Runde starten", "Schliessen"],
+           f"ohne Änderungen gibt es nichts zu übernehmen: {buttons()}")
+    expect(f.count(".rc-item input") == 0, "ein Grund ist nichts zum Anhaken")
+    expect(f.count(".rc-item-open") == 1, "nur das Problem führt zum Scan, der Hinweis nicht")
+    for width, height in ((960, 540), (1280, 720), (1480, 900)):
+        f.page.set_viewport_size({"width": width, "height": height})
+        f.settle()
+        f.image(f"tools_reclick_scan_{width}")
+    f.click_text(".rc-item button", "Scan öffnen")
+    expect(f.page.evaluate("() => view") == "scans", "der Knopf führt nicht in den Scans-Reiter")
+    expect(f.page.evaluate("() => SC && SC.open") == "Inventar",
+           "geöffnet ist nicht der betroffene Scan")
+    f.tab("tools")
     f.page.evaluate("toolsReclickPoll++")
 
 
@@ -424,6 +504,7 @@ def run():
 
         check_reclick_live(f, expect)
         check_reclick_review(f, expect)
+        check_reclick_scans(f, expect)
 
         # --- Der Aufnahme-Waechter fragt erst, wenn es etwas zu finden gibt ---
         # `sequence_list()` laedt JEDE Sequenzdatei einzeln — genau deshalb

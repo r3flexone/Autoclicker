@@ -284,6 +284,16 @@ Die Sperre bleibt: gemeldet wird **einmal je Grössenpaarung** (`_reported_sizes
 sonst stehen zwei Dutzend gleichlautende Zeilen da und die Meldung ist so gut wie
 keine.
 
+**Gleichmässig skaliert zählt als dieselbe Grösse** (`fits_template()`, seit
+16.12.2026). Ein Spiel-Update zeichnete das Inventar 4 % kleiner, aus 62×57
+wurden 60×55, und der Scan verwarf jede Vorlage, ohne einen Pixel zu
+vergleichen. Jetzt passt ein Slot zu seiner Vorlage, wenn Breite und Höhe um
+denselben Faktor abweichen (bis 20 %, auf einen Pixel genau); der Ausschnitt
+wird vor dem Vergleich auf Vorlagengrösse gebracht (`fit_to_template()`). **62×57
+und 62×60 passen weiterhin nicht** — zwei Flächen, kein skaliertes Bild. Laufzeit,
+Lernen, Duplikat-Suche und die Meldung „Vorlagengrösse fehlt“ im Studio fragen
+dieselbe Funktion.
+
 Eine Grenze, die man kennen muss: **eine völlig gleichförmige Fläche hat keine
 Varianz und damit keine Korrelation.** Ein Item, dessen sichtbarer Teil eine
 einzige Farbe ist, kommt maskiert auf 0 — vorher lieferte der Hintergrund die

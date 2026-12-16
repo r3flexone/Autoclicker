@@ -488,6 +488,7 @@ erfindet, gilt dieses Glossar; wer ein neues Wort braucht, trägt es hier ein:
 | Teilen-Ordner | share folder | | Bündel | bundle |
 | Reagierphase | reaction (Phase `react`) | | platzieren | place |
 | Vorher/Nachher-Bild | shot (before/after) | | Liste vor dem Speichern | review |
+| neu ausrichten (Slots) | realign | | Grund (Scan findet nichts) | problem |
 
 ### Altlasten werden entfernt, nicht mitgeschleppt
 

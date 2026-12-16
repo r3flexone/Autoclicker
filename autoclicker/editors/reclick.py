@@ -60,6 +60,7 @@ from ..winapi import (
 from ._click_window import clicked_window
 from ._reaction import Reaction
 from ._round_result import RoundResult, file_key, where_text
+from ._round_scans import HINT, PROBLEM, RoundScans, restore_files
 from ._round_shots import RoundShots
 from ._round_steps import ADDED, REMOVED, RoundSteps
 
@@ -179,6 +180,7 @@ def _status_data(state: AutoClickerState) -> dict:
         shots = state.reclick_shots
         # Je Eintrag „neu“ bzw. „entfernt“ im Verlauf genau eine Änderung.
         changes = list(state.reclick_steps.changes) if state.reclick_steps else []
+        scans = state.reclick_scans
     points = {p.id: p for p in pool}
     data["total"] = len(ids)
     data["point"] = _point_json(points.get(current)) if current is not None else {}
@@ -196,6 +198,8 @@ def _status_data(state: AutoClickerState) -> dict:
          "where": where_text(next(edits)) if kind in (ADDED, REMOVED) else "",
          "shots": shots.names(pid) if shots is not None else {}}
         for pid, kind in history]
+    data["scans"] = list(scans.notes) if scans is not None else []
+    data["slots"] = len(scans.fixes) if scans is not None else 0
     data["changed"] = len(placed)
     data["recolored"] = len(colors)
     data["added"] = sum(1 for c in changes if c.kind == ADDED)
@@ -340,7 +344,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
             return None
         if state.reclick_active:
             return None
-        if state.reclick_review is not None:
+        if state.reclick_review is not None and state.reclick_review.pending:
             print(f"\n{err('Die Liste der letzten Klick-Runde ist noch offen')} "
                   f"{hint('(CTRL+ALT+J übernimmt sie, das Studio kann sie verwerfen)')}")
             return None
@@ -348,6 +352,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
             seq = state.active_sequence
         points = {p.id: p for p in seq.points} if seq is not None else {}
 
+    from ..persistence import sequence_file
     if seq is None:
         print(f"\n{err('Keine Sequenz geladen.')} "
               f"{hint('CTRL+ALT+L lädt eine — die Runde spielt sie ab.')}")
@@ -364,6 +369,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
     target = _target_window(state)
     with state.lock:
         state.reclick_active = True
+        state.reclick_review = None
         state.reclick_paused = False
         state.reclick_points = ids
         state.reclick_index = 0
@@ -373,7 +379,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
         state.reclick_target = target
         state.reclick_name = seq.name
         state.reclick_sequence = seq
-        state.reclick_file = file_key(seq)
+        state.reclick_file = file_key(sequence_file(seq.name))
         state.reclick_previous = state.active_sequence
         state.reclick_run = None
         state.reclick_steps = None
@@ -389,6 +395,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
         state.reclick_phase = ""
         state.reclick_until = None
         state.reclick_shots = RoundShots()
+        state.reclick_scans = RoundScans(state.reclick_shots)
         state.reclick_current = ids[0]
         state.reclick_check = None
         state.reclick_answer = None
@@ -524,12 +531,13 @@ def _launch_run(state: AutoClickerState) -> bool:
 
 
 def _set_gates(state: AutoClickerState, active: bool) -> None:
-    """Die vier Stellen, an denen der Worker die Runde fragt."""
+    """Die fünf Stellen, an denen der Worker die Runde fragt."""
     with state.lock:
         state.wait_gate = reclick_wait_gate if active else None
         state.click_gate = reclick_gate if active else None
         state.color_gate = reclick_color_gate if active else None
         state.after_click = reclick_after_click if active else None
+        state.scan_gate = reclick_scan_gate if active else None
 
 
 def _run_round(state: AutoClickerState) -> None:
@@ -547,7 +555,9 @@ def _run_round(state: AutoClickerState) -> None:
         if reclick_running(state):
             with state.lock:
                 regular, why = state.run_end or (False, "Lauf abgebrochen")
-                shots = state.reclick_shots
+                shots, scans = state.reclick_shots, state.reclick_scans
+            if scans is not None and scans.stopped:
+                why = scans.stopped
             # Der letzte Klick ist eben erst passiert — seine Wirkung soll
             # auch noch zu sehen sein.
             if regular and shots is not None:
@@ -649,7 +659,7 @@ def stop_reclick(state: AutoClickerState, reason: str = "beendet",
     taken.summary = {**(summary or {}), "active": False, "paused": False, "point": {},
                      "phase": "", "until": None, "reason": reason}
     _review_status(taken, review=taken.entries() if pending else [], applied=False,
-                   discarded=taken.found and not keep)
+                   discarded=taken.pending and not keep)
     _print_round_end(reason, taken, pending)
 
 
@@ -666,9 +676,9 @@ def _take_round(state: AutoClickerState):
             sequence=state.reclick_sequence, thread=state.reclick_thread,
             placed=list(state.reclick_set), colors=dict(state.reclick_colors),
             steps=state.reclick_steps, shots=state.reclick_shots,
-            file=state.reclick_file,
+            scans=state.reclick_scans, file=state.reclick_file,
             remaining=len(state.reclick_points) - state.reclick_index)
-        state.reclick_steps = None
+        state.reclick_steps = state.reclick_scans = None
         state.reclick_adding = False
         state.reclick_added = None
         state.reclick_restart = False
@@ -733,22 +743,25 @@ def _save_round(state: AutoClickerState, target_sequence) -> bool:
     return saved
 
 
-def _print_round_end(reason: str, result: RoundResult, pending: bool) -> None:
+def _print_round_end(reason: str, result: RoundResult, kept: bool) -> None:
     """Was die Runde ergeben hat — und dass davon noch nichts geschrieben ist."""
     print(f"\n{col('[NACHKLICK]', 'cyan')} {reason}.")
     rows = result.entries()
-    if not rows:
+    changes = sum(1 for row in rows if row["kind"] not in (PROBLEM, HINT))
+    if not changes:
         print("  Keine Stelle verschoben.")
-    elif not pending:
-        print(f"  {warn(f'{len(rows)} Änderung(en) verworfen')} "
+    elif not kept:
+        print(f"  {warn(f'{changes} Änderung(en) verworfen')} "
               f"{hint('— sequence.json ist unverändert.')}")
     else:
         print(f"  {warn('Noch nichts gespeichert.')} Das würde sich ändern:")
-        for row in rows:
-            print(f"     #{row['id']} „{row['name']}“  {row['text']}")
+    for row in rows if kept or not changes else ():
+        label = f"#{row['id']}" if row["id"] is not None else "Scan"
+        print(f"     {label} „{row['name']}“  {row['text']}")
+    if changes and kept:
         print(f"  {col('CTRL+ALT+J', 'yellow')} übernimmt alles — im Studio lässt sich "
               "Einzelnes abwählen oder alles verwerfen.")
-    if result.remaining > 0 and pending:
+    if result.remaining > 0 and kept:
         print(hint(f"  {result.remaining} Punkt(e) standen noch aus — sie blieben, "
                    "wo sie waren."))
     # Gemeldet am 12.12.2026: nach dem Beenden war nicht zu sehen, ob ein
@@ -757,9 +770,16 @@ def _print_round_end(reason: str, result: RoundResult, pending: bool) -> None:
 
 
 def review_open(state: AutoClickerState) -> bool:
-    """Wartet die Liste einer beendeten Runde auf eine Entscheidung?"""
+    """Steht die Liste einer beendeten Runde noch da?"""
     with state.lock:
         return state.reclick_review is not None
+
+
+def review_pending(state: AutoClickerState) -> bool:
+    """Wartet darin etwas auf eine Entscheidung? Steht nur da, woran ein Scan
+    scheiterte, ersetzt die nächste Runde die Liste einfach."""
+    with state.lock:
+        return state.reclick_review is not None and state.reclick_review.pending
 
 
 def apply_review(state: AutoClickerState, off=(), delays=None) -> bool:
@@ -772,14 +792,12 @@ def apply_review(state: AutoClickerState, off=(), delays=None) -> bool:
         result, running = state.reclick_review, state.is_running
     if result is None:
         return False
-    note = _review_blocked(result, running)
-    if not note:
-        with state.lock:
-            count = result.apply(off, delays)
-        if not _save_round(state, result.sequence):
-            with state.lock:
-                result.undo()
-            note = "Speichern hat nicht geklappt — noch einmal übernehmen (CTRL+ALT+J)."
+    if not result.pending:
+        return _close_review(state, result)
+    note = _review_blocked(result, running, off)
+    count = {} if note else _write_review(state, result, off, delays)
+    if not note and not count:
+        note = "Speichern hat nicht geklappt — noch einmal übernehmen (CTRL+ALT+J)."
     if note:
         print(f"\n{err('NICHT gespeichert.')} {note} {hint('Die Liste bleibt offen.')}")
         _review_status(result, note=note)
@@ -793,16 +811,56 @@ def apply_review(state: AutoClickerState, off=(), delays=None) -> bool:
     return True
 
 
-def _review_blocked(result: RoundResult, running: bool) -> str:
+def _close_review(state: AutoClickerState, result: RoundResult) -> bool:
+    """Eine Liste ohne Änderungen schliessen — geschrieben wird nichts."""
+    with state.lock:
+        state.reclick_review = None
+    print(hint("\n  Liste geschlossen, es gab nichts zu speichern."))
+    _review_status(result, review=[], applied=False)
+    return True
+
+
+def _write_review(state: AutoClickerState, result: RoundResult, off, delays) -> dict:
+    """Scans und Sequenz schreiben — beides oder keines. `{}` = gescheitert.
+
+    Die Scans zuerst: `_save_round()` lädt eine geladene Fassung der Sequenz
+    samt ihren Scans neu, und die sollen dann schon die neuen sein.
+    """
+    from ..persistence import activate_sequence
+    scans = result.scans
+    before = scans.save(off) if scans is not None else []
+    if before is None:
+        return {}
+    with state.lock:
+        count = result.apply(off, delays)
+    if not _save_round(state, result.sequence):
+        with state.lock:
+            result.undo()
+        restore_files(before)
+        return {}
+    count["slots"] = len(before)
+    if before:
+        scans.save_photos(off)
+        if state.active_sequence is result.sequence:
+            activate_sequence(state, result.sequence)
+    return count
+
+
+def _review_blocked(result: RoundResult, running: bool, off=()) -> str:
     """Warum die Liste gerade nicht übernommen werden kann — "" heisst: sie kann."""
+    from ..persistence import sequence_file
     if running:
         # Ein Lauf spielt womöglich gerade diese Sequenz.
         return "Es läuft gerade eine Sequenz — erst stoppen, dann übernehmen."
-    if file_key(result.sequence) != result.file:
+    if file_key(sequence_file(result.sequence.name)) != result.file:
         # Die Runde hielte sonst den Stand von vor der Änderung dagegen.
         return ("Die Sequenz wurde seit dem Start der Runde geändert und gespeichert, "
                 "Übernehmen würde das überschreiben. Liste verwerfen und die Runde "
                 "noch einmal machen.")
+    changed = result.scans.outdated(off) if result.scans is not None else ""
+    if changed:
+        return (f"Der Scan „{changed}“ wurde inzwischen geändert. Seine Slots in der Liste "
+                "abwählen, dann übernehmen.")
     return ""
 
 
@@ -812,7 +870,8 @@ def _count_text(count: dict) -> str:
         ("changed", "Stelle verschoben", "Stellen verschoben"),
         ("recolored", "Farbe erneuert", "Farben erneuert"),
         ("added", "Klick neu", "Klicks neu"),
-        ("removed", "Klick entfernt", "Klicks entfernt")) if count[kind]]
+        ("removed", "Klick entfernt", "Klicks entfernt"),
+        ("slots", "Scan neu ausgerichtet", "Scans neu ausgerichtet")) if count.get(kind)]
     return ", ".join(parts) or "Alles abgewählt, nichts geändert."
 
 
@@ -822,6 +881,8 @@ def discard_review(state: AutoClickerState, reason: str) -> bool:
         result, state.reclick_review = state.reclick_review, None
     if result is None:
         return False
+    if not result.pending:
+        return _close_review(state, result)
     print(f"\n{warn('Liste der Klick-Runde verworfen')} "
           f"{hint(f'({reason}) — sequence.json ist unverändert.')}")
     _review_status(result, review=[], applied=False, discarded=True, reason=reason)
@@ -837,6 +898,26 @@ def _review_status(result: RoundResult, **changes) -> None:
         atomic_write(_STATUS_PATH, compact_json(result.summary))
     except (OSError, TypeError, ValueError):
         pass
+
+
+def reclick_scan_gate(state: AutoClickerState, step: SequenceStep, report,
+                      again: bool) -> str:
+    """Nach jedem Item-Scan des Laufs (`state.scan_gate`) — s. `_round_scans.py`."""
+    from ..runtime.debug import GATE_RUN, GATE_STOP
+    with state.lock:
+        scans = state.reclick_scans
+    if scans is None or not reclick_running(state):
+        return GATE_STOP
+    known = len(scans.notes)
+    try:
+        return scans.check(state, step, report, again)
+    except Exception as e:      # auch `cv2.error`, das nichts Engeres beerbt
+        # Die Auskunft ist Beiwerk: scheitert sie, läuft der Scan wie immer.
+        print(f"\n{warn('[SCAN]')} Prüfung von „{step.item_scan}“ nicht möglich: {e}")
+        return GATE_RUN
+    finally:
+        if len(scans.notes) != known:
+            _write_status(state)
 
 
 def reclick_pause(state: AutoClickerState) -> None:

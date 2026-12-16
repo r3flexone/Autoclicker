@@ -191,7 +191,9 @@ def _find_matching_existing_item(img: 'Image.Image', existing_items: list,
     if not OPENCV_AVAILABLE or not existing_items:
         return None
 
-    from ...imaging import match_template_in_image, template_size
+    from ...imaging import (
+        fit_to_template, fits_template, match_template_in_image, template_size,
+    )
 
     # Eine echte Vorlage derselben Slot-Groesse ist aussagekraeftiger als eine
     # hoch-/herunterskalierte. Erst wenn keine davon passt, darf die zweite Runde
@@ -201,11 +203,12 @@ def _find_matching_existing_item(img: 'Image.Image', existing_items: list,
         best_confidence = -1.0
         for name, item in existing_items:
             for template_value in item.template_names():
-                size_fits = template_size(template_value, template_root) == tuple(img.size)
-                if size_fits != same_size:
+                size = template_size(template_value, template_root)
+                if fits_template(size, img.size) != same_size:
                     continue
                 match, confidence, _pos = match_template_in_image(
-                    img, template_value, min_confidence,
+                    fit_to_template(img, size) if same_size else img,
+                    template_value, min_confidence,
                     resize_template=not same_size,
                     report_size_mismatch=False,
                     template_root=template_root,
@@ -219,7 +222,7 @@ def _find_matching_existing_item(img: 'Image.Image', existing_items: list,
 
 
 def _item_has_compatible_template(item, img: 'Image.Image', template_root=None) -> bool:
-    """Hat das Item bereits eine Vorlage exakt fuer diese Slot-Groesse?"""
-    from ...imaging import template_size
-    return any(template_size(template_value, template_root) == tuple(img.size)
+    """Hat das Item bereits eine Vorlage, die zu dieser Slot-Groesse passt?"""
+    from ...imaging import fits_template, template_size
+    return any(fits_template(template_size(template_value, template_root), img.size)
                for template_value in item.template_names())

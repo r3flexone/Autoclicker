@@ -5,6 +5,7 @@ Screenshots, Farbanalyse, Template-Matching.
 
 import io
 import logging
+import math
 import os
 from pathlib import Path
 # 'Image.Image' in den Annotationen ist ein String und wird nie ausgewertet - der Name
@@ -413,6 +414,34 @@ def template_size(template_name: str, template_root=None) -> tuple[int, int] | N
     if template_cv is None:
         return None
     return (int(template_cv.shape[1]), int(template_cv.shape[0]))
+
+
+# So viel grösser oder kleiner als seine Vorlage darf ein Slot sein, wenn er
+# GLEICHMÄSSIG skaliert ist (das Spiel zeichnet das Inventar etwas kleiner).
+TEMPLATE_SCALE_LIMIT = 0.2
+
+
+def fits_template(size, image_size) -> bool:
+    """Passt ein Slot dieser Grösse zu einer Vorlage dieser Grösse?
+
+    Gleich gross, oder in beiden Richtungen um denselben Faktor skaliert (auf
+    einen Pixel genau, denn Slots haben ganze Pixel). 62×57 und 62×60 passen
+    NICHT: das sind zwei Flächen desselben Spiels, deren Slots verschieden hoch
+    sind, und kein skaliertes Bild.
+    """
+    if not size or min(size) <= 0 or min(image_size) <= 0:
+        return False
+    if tuple(size) == tuple(image_size):
+        return True
+    (tw, th), (iw, ih) = size, image_size
+    scale = math.sqrt(iw * ih / (tw * th))
+    return (abs(scale - 1) <= TEMPLATE_SCALE_LIMIT
+            and abs(tw * scale - iw) <= 1 and abs(th * scale - ih) <= 1)
+
+
+def fit_to_template(img: 'Image.Image', size) -> 'Image.Image':
+    """Der Ausschnitt in der Grösse der Vorlage — nur nach `fits_template()`."""
+    return img if tuple(img.size) == tuple(size) else img.resize(tuple(size), Image.LANCZOS)
 
 
 def _size_hint(template_name: str, tw: int, th: int,

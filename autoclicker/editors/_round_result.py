@@ -13,6 +13,7 @@ import hashlib
 from dataclasses import dataclass, field
 
 from ..models import Sequence
+from ._round_scans import PROBLEM
 from ._round_steps import ADDED, RoundSteps
 
 MOVED = "moved"
@@ -26,15 +27,14 @@ def where_text(change) -> str:
     return change.phase
 
 
-def file_key(sequence: Sequence) -> str:
-    """Der Inhalt der Sequenzdatei als kurzer Schlüssel — "" ohne Datei.
+def file_key(path) -> str:
+    """Der Inhalt einer Datei als kurzer Schlüssel — "" ohne Datei.
 
     Über den INHALT, nicht über die Uhrzeit: das Studio schreibt `sequence.json`
     bei jedem Speichern mit, auch wenn sich nur ein Scan geändert hat.
     """
-    from ..persistence import sequence_file
     try:
-        return hashlib.sha256(sequence_file(sequence.name).read_bytes()).hexdigest()
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path else ""
     except OSError:
         return ""
 
@@ -48,6 +48,7 @@ class RoundResult:
     colors: dict = field(default_factory=dict)      # Punkt-ID → neue Farbe
     remaining: int = 0                              # nicht mehr geprüfte Punkte
     shots: object = None                            # `RoundShots` der Runde
+    scans: object = None                            # `RoundScans` der Runde
     thread: object = None                           # der Lauf, der noch enden muss
     file: str = ""                                  # `file_key()` beim Start
     summary: dict = field(default_factory=dict)     # letzter Stand fürs Studio
@@ -58,11 +59,23 @@ class RoundResult:
         return self.steps.lasting() if self.steps is not None else []
 
     @property
+    def pending(self) -> bool:
+        """Gibt es etwas zu übernehmen?"""
+        return bool(self._changes()) or bool(self.scans is not None and self.scans.fixes)
+
+    @property
     def found(self) -> bool:
-        return bool(self.entries())
+        """Gibt es etwas zu zeigen? Auch ein Scan, der den Lauf beendet hat."""
+        return self.pending or (self.scans is not None and self.scans.found)
 
     def entries(self) -> list:
-        """Die Liste, wie Studio und Konsole sie zeigen — je Änderung ein Eintrag."""
+        """Die Liste, wie Studio und Konsole sie zeigen — je Änderung ein Eintrag.
+        Vorn steht, woran ein Item-Scan scheiterte: deshalb endete der Lauf."""
+        scans = self.scans.entries() if self.scans is not None else []
+        return ([row for row in scans if row["kind"] == PROBLEM] + self._changes()
+                + [row for row in scans if row["kind"] != PROBLEM])
+
+    def _changes(self) -> list:
         own = {p.id: p for p in self.sequence.points}
         pool = dict(own)
         if self.steps is not None:
