@@ -97,6 +97,28 @@ class MarketStartTest(unittest.TestCase):
                 self.assertEqual(owner.returncode, 19)
             self.assertEqual(run_locked(lambda: 17, folder=folder), 17)
 
+    def test_studio_lauf_meldet_zuerst_started_und_ein_absturz_endet_mit_eins(self):
+        from contextlib import redirect_stdout
+        import io
+        from market_analysis.run import _studio_run
+
+        def broken():
+            print("rechne", flush=True)
+            raise RuntimeError("API weg")
+
+        with tempfile.TemporaryDirectory() as folder:
+            window = io.StringIO()
+            with redirect_stdout(window):
+                code = _studio_run(broken, Path(folder))
+            self.assertEqual(code, 1)
+            self.assertEqual(window.getvalue(), "STARTED\n")
+            log = (Path(folder) / "analyse.log").read_text(encoding="utf-8")
+            self.assertIn("rechne", log)
+            self.assertIn("RuntimeError: API weg", log)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(_studio_run(lambda: 0, Path(folder)), 0)
+            self.assertEqual((Path(folder) / "analyse.log").read_text(encoding="utf-8"), "")
+
 
 class RecipeTest(unittest.TestCase):
     def test_mining_recipe_reference_values(self):
@@ -2476,6 +2498,75 @@ class MeasurementRankingTest(unittest.TestCase):
         """Das Oak-Angebot zu 464.650 g stand als 1,56 Mrd. Gold/h im Chart."""
         self.assertEqual(_analysis.price_points_from_depth(OAK_BOOK),
                          [None, 27, 52, 91, 95, 120, 128, None, None, None])
+
+
+@unittest.skipUnless(_analysis, "pandas/requests/openpyxl fehlen - Lauf-Vergleich uebersprungen")
+class RunSanityTest(unittest.TestCase):
+    """Restliche Lücke: der Vergleich mit dem letzten Lauf (`sanity_check_run_stats`)."""
+
+    def test_struktur_darf_nur_wachsen_und_markt_nur_maessig_fallen(self):
+        check = _analysis.sanity_check_run_stats
+        self.assertEqual(check({"tasks_count": 1}, None), [])
+        previous = {"tasks_count": 100, "recipes_count": 50, "market_map_count": 200,
+                    "rohdaten_count": 0, "realistic_count": 10}
+        same = check(dict(previous), previous)
+        self.assertEqual(same, [])
+        current = dict(previous, tasks_count=99, recipes_count=60,
+                       market_map_count=139, rohdaten_count=5, realistic_count=7)
+        warnings_found = check(current, previous)
+        self.assertEqual(len(warnings_found), 2)
+        self.assertIn("'tasks_count'", warnings_found[0])
+        self.assertIn("'market_map_count'", warnings_found[1])
+        # Genau an der Schwelle (30 %) ist es noch keine Warnung; ein fehlender Wert auch nicht.
+        self.assertEqual(check(dict(previous, market_map_count=140, tasks_count=None), previous), [])
+
+    def _history(self):
+        folder = tempfile.mkdtemp()
+        return os.path.join(folder, "run_stats_history.json")
+
+    def _load(self, path):
+        # Ein Wurf ist hier der Fehler, um den es geht — er soll rot werden,
+        # nicht als Absturz des Tests durchgehen.
+        try:
+            return _analysis.load_run_stats_history(path)
+        except Exception as error:                        # noqa: BLE001
+            self.fail(f"Laden warf {type(error).__name__}: {error}")
+
+    def test_verlauf_wird_auf_sein_limit_gekuerzt_und_behaelt_die_neuesten(self):
+        path = self._history()
+        with patch.object(_analysis, "RUN_STATS_HISTORY_LIMIT", 3):
+            for number in range(1, 6):
+                _analysis.save_run_stats({"lauf": number}, path)
+        self.assertEqual(self._load(path), [{"lauf": 3}, {"lauf": 4}, {"lauf": 5}])
+        self.assertEqual(_analysis.load_last_run_stats(path), {"lauf": 5})
+
+    def test_fehlende_kaputte_oder_fremde_verlaufsdatei_ist_ein_leerer_verlauf(self):
+        path = self._history()
+        self.assertEqual(self._load(path), [])
+        self.assertIsNone(_analysis.load_last_run_stats(path))
+        for content in ('[{"lauf": 1}, {"lau', '{"lauf": 1}', '"text"', ''):
+            with self.subTest(content=content):
+                Path(path).write_text(content, encoding="utf-8")
+                self.assertEqual(self._load(path), [])
+        Path(path).write_text('[{"lauf": 1}, 7, "x", null, [2], {"lauf": 2}]', encoding="utf-8")
+        self.assertEqual(self._load(path), [{"lauf": 1}, {"lauf": 2}])
+        # Speichern über einer kaputten Datei fängt neu an, statt zu werfen.
+        Path(path).write_text("{kaputt", encoding="utf-8")
+        try:
+            _analysis.save_run_stats({"lauf": 3}, path)
+        except Exception as error:                        # noqa: BLE001
+            self.fail(f"Speichern warf {type(error).__name__}: {error}")
+        self.assertEqual(self._load(path), [{"lauf": 3}])
+
+    def test_verlauf_liefert_nach_dem_speichern_dieselben_werte(self):
+        path = self._history()
+        first = {"zeit": "2026-12-19T10:00:00", "tasks_count": 1006, "anteil": 0.335,
+                 "items": ["Oak Log", "Höllenfeuer"], "leer": None, "an": True}
+        second = dict(first, tasks_count=1007, anteil=-1.5e-9, items=[])
+        _analysis.save_run_stats(first, path)
+        _analysis.save_run_stats(second, path)
+        self.assertEqual(self._load(path), [first, second])
+        self.assertEqual(_analysis.load_last_run_stats(path), second)
 
 
 if __name__ == "__main__":

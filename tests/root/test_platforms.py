@@ -379,6 +379,58 @@ class WindowsBackendTests(unittest.TestCase):
                 windows.get_cursor_pos()
 
 
+    # --- Restliche Lücke: Tastendruck und Tastatur-Hook --------------------
+
+    def test_windows_taste_unbekannt_oder_nur_halb_gesendet_ist_false(self):
+        with patch.object(windows.user32, "SendInput") as send_input, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(windows.send_key("gibtsnicht"))
+        send_input.assert_not_called()
+        with patch.object(windows.user32, "SendInput", return_value=1), \
+                self.assertLogs(windows.logger, "WARNING"):
+            self.assertFalse(windows.send_key("a"))
+        with patch.object(windows.user32, "SendInput", return_value=2) as send_input:
+            self.assertTrue(windows.send_key("A"))
+        count, inputs = send_input.call_args.args[:2]
+        self.assertEqual(count, 2)
+        self.assertEqual([inputs[0].union.ki.wVk, inputs[1].union.ki.wVk], [0x41, 0x41])
+        self.assertEqual(inputs[1].union.ki.dwFlags, windows.KEYEVENTF_KEYUP)
+
+    def test_windows_tastaturhook_meldet_keine_hotkeys_wiederholungen_oder_fremde_tasten(self):
+        seen, held = [], set()
+        windows._keyboard_hook_handle = None
+        try:
+            with patch.object(windows.user32, "SetWindowsHookExW", return_value=1), \
+                    patch.object(windows.user32, "CallNextHookEx", return_value=0), \
+                    patch.object(windows.user32, "GetAsyncKeyState",
+                                 side_effect=lambda vk: 0x8000 if vk in held else 0):
+                self.assertTrue(windows.install_keyboard_hook(seen.append))
+                info = windows.KBDLLHOOKSTRUCT()
+
+                WM_KEYUP = 0x0101
+
+                def key(vk, message=windows.WM_KEYDOWN):
+                    info.vkCode = vk
+                    windows._keyboard_hook_proc(0, message, ctypes.addressof(info))
+
+                key(0x41)                       # a
+                key(0x41)                       # festgehalten: Wiederholung
+                key(0x41, WM_KEYUP)
+                key(0x41)                       # neu gedrückt
+                key(0x41, WM_KEYUP)
+                held.add(windows._VK_CONTROL)
+                key(0x42)                       # CTRL+B: ein Hotkey der App
+                key(0x42, WM_KEYUP)
+                held.clear()
+                held.add(windows._VK_MENU)
+                key(0x43)                       # ALT+C ebenso
+                key(0x43, WM_KEYUP)
+                held.clear()
+                key(0xFF)                       # kennt send_key nicht
+            self.assertEqual(seen, ["a", "a"])
+        finally:
+            windows._keyboard_hook_handle = windows._keyboard_hook_proc = None
+
 class FacadeHelperTests(unittest.TestCase):
     """Was nur aus Systemaufrufen folgt, steht einmal in `winapi` — für beide Backends.
 

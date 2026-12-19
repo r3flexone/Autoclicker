@@ -96,5 +96,76 @@ class InputSynchronisationTest(unittest.TestCase):
                     thread.join(3)
 
 
+class ConsoleSelectTest(unittest.TestCase):
+    """Restliche Lücke: Menüauswahl und Tastenabfrage der Konsole."""
+
+    def _navigate(self, keys, allow_cancel=True, default=0, options=3):
+        from autoclicker.utils import io as console_io
+        queue = list(keys)
+        drawn = []
+        with patch.object(console_io, "read_key", lambda: queue.pop(0)):
+            result = console_io._navigate_select(options, allow_cancel, default, drawn.append)
+        return result, drawn
+
+    def test_pfeile_laufen_im_kreis_und_ziffern_waehlen_direkt(self):
+        self.assertEqual(self._navigate(["up", "enter"]), (2, [2]))
+        self.assertEqual(self._navigate(["down", "down", "down", "right"]), (0, [1, 2, 0]))
+        self.assertEqual(self._navigate(["2"])[0], 1)
+        self.assertEqual(self._navigate(["7", "x", "enter"], default=2), (2, []))
+
+    def test_abbrechen_nur_wenn_erlaubt(self):
+        self.assertEqual(self._navigate(["escape"])[0], -1)
+        self.assertEqual(self._navigate(["0"])[0], -1)
+        self.assertEqual(self._navigate(["escape", "left", "0", "enter"],
+                                        allow_cancel=False, default=1)[0], 1)
+
+    def test_nummern_eingabe_wiederholt_fehleingaben_und_enter_nimmt_die_vorgabe(self):
+        from autoclicker.utils import io as console_io
+        answers = iter(["abc", "9", "0", "", "2"])
+        with patch.object(console_io, "safe_input", lambda prompt="": next(answers)), \
+                patch("builtins.print"):
+            self.assertEqual(console_io._fallback_select(["a", "b"], "", False, 1), 1)
+            self.assertEqual(console_io._fallback_select(["a", "b"], "", True, 0), 1)
+        answers = iter(["q"])
+        with patch.object(console_io, "safe_input", lambda prompt="": next(answers)), \
+                patch("builtins.print"):
+            self.assertEqual(console_io._fallback_select(["a", "b"], "", True, 0), -1)
+
+    def test_auswahl_ohne_optionen_und_vorgabe_ausserhalb(self):
+        from autoclicker.utils import io as console_io
+        self.assertEqual(console_io.interactive_select([]), -1)
+        with patch.object(console_io, "_ANSI_ENABLED", False), \
+                patch.object(console_io, "_PYCHARM", False), \
+                patch.object(console_io, "_fallback_select",
+                             side_effect=lambda o, t, c, d: d) as fallback:
+            self.assertEqual(console_io.interactive_select(["a", "b"], default=9), 1)
+            self.assertEqual(console_io.interactive_select(["a", "b"], default=-3), 0)
+        self.assertEqual(fallback.call_count, 2)
+
+    def test_tastenabfrage_mit_frist_kommt_leer_zurueck(self):
+        from autoclicker.utils import io as console_io
+
+        class Keyboard:
+            pressed = False
+
+            def kbhit(self):
+                return self.pressed
+
+        keyboard = Keyboard()
+        with patch.object(console_io, "_REAL_CONSOLE", True), \
+                patch.object(console_io, "msvcrt", keyboard), \
+                patch.object(console_io, "show_console", lambda: None), \
+                patch.object(console_io, "read_key", lambda: "A"):
+            self.assertEqual(console_io.read_command(timeout=0.05), "")
+            keyboard.pressed = True
+            self.assertEqual(console_io.read_command(timeout=0.05), "a")
+        with patch.object(console_io, "_REAL_CONSOLE", False), \
+                patch.object(console_io, "show_console", lambda: None), \
+                patch.object(console_io, "_read_key_polling", return_value="") as polling:
+            console_io.read_command(timeout=0.2)
+        self.assertEqual(polling.call_args.kwargs["timeout"], 0.2)
+        self.assertIs(polling.call_args.kwargs["extra"], console_io._VK_LETTERS)
+
+
 if __name__ == "__main__":
     unittest.main()

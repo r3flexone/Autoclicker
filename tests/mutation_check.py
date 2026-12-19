@@ -22,6 +22,17 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = "test_runtime_hardening.RuntimeHardeningTest."
 STUDIO = "test_studio_close.StudioCloseTest."
+PERSISTENCE = "test_editor_persistence_regressions.EditorPersistenceTest."
+SCAN_EDIT = "test_editor_persistence_regressions.StudioScanEditingTest."
+BOARD_EDIT = "test_editor_persistence_regressions.StudioBoardEditingTest."
+DETECTION = "test_editor_persistence_regressions.StudioDetectionFieldsTest."
+REMOTE_CHECK = "test_editor_persistence_regressions.StudioRemoteCheckTest."
+SHARE_DIALOG = "test_editor_persistence_regressions.StudioShareDialogTest."
+REMOTE_ORDER = "test_startup_editor.RemoteOrderTest."
+TOOL_SCRIPTS = "test_runtime_hardening.ToolScriptTest."
+IMPORT_SECURITY = "test_import_export_security.ImportExportSecurityTest."
+WINDOWS_BACKEND = "test_platforms.WindowsBackendTests."
+MARKET_START = "test_market_analysis.MarketStartTest."
 CASES = {
     "browser-required": (
         "tests.all_tests", "smoke", "e.ok = False", "e.ok = True",
@@ -329,6 +340,369 @@ CASES = {
         "autoclicker.ocr", "language_codes",
         "mapped = table.get(code, code)", "mapped = code",
         RUNTIME + "test_tesseract_bekommt_die_sprache_als_lang"),
+    # Die zehn Lücken aus dem Abdeckungsbericht vom 19.12.2026: Sicherungen,
+    # die bis dahin in keinem Test vorkamen.
+    "emergency-brake-threshold": (
+        "autoclicker.runtime.steps", "_handle_color_wait_timeout",
+        "if max_consec > 0 and consec >= max_consec:",
+        "if max_consec > 0 and consec > max_consec:",
+        RUNTIME + "test_notbremse_greift_genau_beim_n_ten_timeout_in_folge"),
+    "click-limit-stops": (
+        "autoclicker.runtime.steps", "_execute_click",
+        "limit_reached = bool(max_clicks) and total_now >= max_clicks",
+        "limit_reached = False",
+        RUNTIME + "test_klicklimit_stoppt_beim_erreichen_ohne_weiteren_klick"),
+    "sweep-presets": (
+        "autoclicker.persistence.sweep", "collect_files",
+        "        (ITEM_PRESETS_DIR, _rt_items),\n        (SLOT_PRESETS_DIR, _rt_slots),\n", "",
+        PERSISTENCE + "test_start_durchgang_raeumt_jede_dateiart_der_echten_struktur_auf"),
+    "sweep-backup-first": (
+        "autoclicker.persistence.sweep", "_write",
+        "    if not backup.exists():", "    if False:",
+        PERSISTENCE + "test_start_durchgang_raeumt_jede_dateiart_der_echten_struktur_auf"),
+    "market-value-all-best": (
+        "autoclicker.runtime.item_scan", "_filter_scan_results",
+        "if values:", "if False:",
+        RUNTIME + "test_marktwert_entscheidet_auch_in_den_modi_all_und_best"),
+    "mailbox-max-age": (
+        "autoclicker.mailbox", "fetch_command",
+        "if age > MAX_AGE:", "if False:",
+        RUNTIME + "test_briefkasten_verwirft_alte_und_kaputte_befehle"),
+    "studio-move-click-point": (
+        "autoclicker.editors.sequence_studio.scan_interaction",
+        "ScanInteractionMixin.scan_move",
+        "slot.click_pos = (slot.click_pos[0] + dx, slot.click_pos[1] + dy)", "pass",
+        SCAN_EDIT + "test_verschieben_nimmt_flaeche_und_klickpunkt_mit_und_ist_ein_schritt"),
+    "studio-delete-file": (
+        "autoclicker.editors.sequence_studio.scan_detect", "ScanDetectMixin._file_gone",
+        "path.unlink(missing_ok=True)", "pass",
+        SCAN_EDIT + "test_boss_und_icon_scan_loeschen_entfernt_die_datei"),
+    "studio-item-delete-scan": (
+        "autoclicker.editors.sequence_studio.scan_learning",
+        "ScanLearningMixin.scan_item_delete", "self._sync_objects()", "pass",
+        SCAN_EDIT + "test_item_loeschen_nimmt_es_aus_dem_scan_und_laesst_die_vorlage_liegen"),
+    "block-test-while-running": (
+        "autoclicker.handlers", "command_step_test",
+        "if _block_if_recording(state) or _block_if_running(state):",
+        "if _block_if_recording(state):",
+        RUNTIME + "test_block_test_laeuft_nicht_neben_aufnahme_oder_lauf"),
+    "humanize-break-interval": (
+        "autoclicker.runtime.actions", "_humanize_check_break",
+        "if now - state.humanize_last_break < interval_sec:", "if False:",
+        RUNTIME + "test_humanize_pause_erst_nach_dem_intervall_und_nur_einmal"),
+    "boss-learned-once": (
+        "autoclicker.runtime.boss_detection", "_handle_new_boss",
+        "if name in existing_names or already_pending:", "if name in existing_names:",
+        RUNTIME + "test_neuer_boss_wird_genau_einmal_gelernt_und_gespeichert"),
+    # Fernstart: der Hauptprozess glaubt dem Bot nicht, und aus dem Chat ist nur
+    # die eigene Befehlstabelle erreichbar.
+    "remote-sender": (
+        "autoclicker.handlers", "_remote_permission",
+        "if not user_allowed(settings, arguments.get(\"sender_id\")):",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-switch": (
+        "autoclicker.handlers", "_remote_permission",
+        "if not settings.enabled:",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-word": (
+        "autoclicker.handlers", "remote_start",
+        "if name is None:",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-start-past": (
+        "autoclicker.handlers", "_remote_target",
+        "if target < now + 0.5:",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-start-future": (
+        "autoclicker.handlers", "_remote_target",
+        "if target > now + LEAD_SECONDS + 5:",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-focus-check": (
+        "autoclicker.handlers", "_remote_busy",
+        "if not state.config.window_focus_check:",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-while-running": (
+        "autoclicker.handlers", "_remote_busy",
+        "if state.is_running or state.countdown_active:",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-while-recording": (
+        "autoclicker.handlers", "_remote_busy",
+        "if state.recording_active:",
+        "if False:",
+        RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-command-table": (
+        "main", "_check_remote",
+        "fn = REMOTE_COMMANDS.get(order.command)",
+        "fn = REMOTE_COMMANDS.get(order.command) or COMMANDS.get(order.command)",
+        REMOTE_ORDER + "test_ein_befehl_des_briefkastens_ist_aus_dem_chat_nicht_erreichbar"),
+    "remote-handler-error": (
+        "main", "_check_remote",
+        "    except Exception as error:",
+        "    except ImportError as error:",
+        REMOTE_ORDER + "test_ein_fehler_im_handler_wird_im_kanal_gemeldet_statt_zu_werfen"),
+    "remote-check-token": (
+        "autoclicker.editors.sequence_studio.bridge_remote", "BridgeRemoteMixin.remote_check",
+        "if not settings.token:",
+        "if False:",
+        REMOTE_CHECK + "test_ohne_lesbare_datei_oder_token_wird_discord_gar_nicht_gefragt"),
+    "remote-check-bots": (
+        "autoclicker.editors.sequence_studio.bridge_remote",
+        "BridgeRemoteMixin._remote_check_result",
+        "human = [m for m in messages if not (m.get(\"author\") or {}).get(\"bot\")]",
+        "human = list(messages)",
+        REMOTE_CHECK + "test_leere_nachrichten_von_menschen_heissen_inhalts_schalter_aus"),
+    # Kein Rückfall auf (0, 0), atomares Schreiben, Pfadprüfung beim Import.
+    "no-zero-click-gate": (
+        "autoclicker.runtime.debug", "step_gate",
+        "    if step.unresolved:\n",
+        "    if False:\n",
+        RUNTIME + "test_ein_fehlender_punkt_wird_nie_auf_null_null_geklickt"),
+    "no-zero-click-resolve": (
+        "autoclicker.persistence.sequences", "_resolve_click",
+        "        step.unresolved = True\n",
+        "        pass\n",
+        RUNTIME + "test_ein_fehlender_punkt_wird_nie_auf_null_null_geklickt"),
+    "atomic-write-temp": (
+        "autoclicker.utils.parsing", "atomic_write",
+        "fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f\".{path.name}.\", suffix=\".tmp\")",
+        "fd, tmp = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC), str(path)",
+        PERSISTENCE + "test_absturz_beim_schreiben_laesst_die_alte_datei_stehen"),
+    "atomic-write-cleanup": (
+        "autoclicker.utils.parsing", "atomic_write",
+        "            os.unlink(tmp)\n",
+        "            pass\n",
+        PERSISTENCE + "test_absturz_beim_schreiben_laesst_die_alte_datei_stehen"),
+    "import-path-raw-name": (
+        "autoclicker.import_export", "_safe_bundle_path",
+        "    if (\"\\\\\" in name or \":\" in name or \"\\x00\" in name\n",
+        "    if (False\n",
+        IMPORT_SECURITY + "test_windows_archivpfade_werden_vor_dem_schreiben_abgelehnt"),
+    "import-path-dots": (
+        "autoclicker.import_export", "_safe_bundle_path",
+        "\"..\" in path.parts or ",
+        "",
+        IMPORT_SECURITY + "test_windows_archivpfade_werden_vor_dem_schreiben_abgelehnt"),
+    "import-path-resolved": (
+        "autoclicker.import_export", "_unpack_bundle",
+        "        if not target.is_relative_to(temp_root.resolve()):\n",
+        "        if False:\n",
+        IMPORT_SECURITY + "test_ein_pfad_aus_dem_importordner_heraus_faellt_auch_ohne_namenspruefung_auf"),
+    # Fix 4909d72: Menülisten sind sortiert, egal was das Dateisystem liefert.
+    "sort-sequences": (
+        "autoclicker.persistence.sequences", "list_available_sequences",
+        "sorted(p for p in seq_dir.iterdir() if p.is_dir())",
+        "(p for p in seq_dir.iterdir() if p.is_dir())",
+        PERSISTENCE + "test_menuelisten_sind_sortiert_egal_was_das_dateisystem_liefert"),
+    "sort-scans": (
+        "autoclicker.persistence._scan_store", "list_scan_files",
+        "sorted(scan_dir.glob(\"*.json\"))",
+        "scan_dir.glob(\"*.json\")",
+        PERSISTENCE + "test_menuelisten_sind_sortiert_egal_was_das_dateisystem_liefert"),
+    "sort-presets": (
+        "autoclicker.persistence.presets", "_list_presets",
+        "sorted(preset_dir.glob(\"*.json\"))",
+        "preset_dir.glob(\"*.json\")",
+        PERSISTENCE + "test_menuelisten_sind_sortiert_egal_was_das_dateisystem_liefert"),
+    # Die übrigen Lücken aus dem Abdeckungsbericht vom 19.12.2026.
+    "follow-up-after-stop": (
+        "autoclicker.runtime.worker", "_ended_regularly",
+        "return not (state.quit_event.is_set() or state.stop_event.is_set() or state.session_limit_hit)",
+        "return not state.quit_event.is_set()",
+        RUNTIME + "test_folgesequenz_nur_nach_regulaerem_ende"),
+    "follow-up-after-brake": (
+        "autoclicker.runtime.worker", "_ended_regularly",
+        "if limit > 0 and state.consecutive_timeouts >= limit:",
+        "if False:",
+        RUNTIME + "test_folgesequenz_nur_nach_regulaerem_ende"),
+    "restart-llm-guard": (
+        "autoclicker.handlers", "launch_worker",
+        "if state.llm_thread is not None and state.llm_thread.is_alive():",
+        "if False:",
+        RUNTIME + "test_neustart_gibt_einen_alten_llm_aufruf_nicht_wieder_frei"),
+    "failsafe-before-click": (
+        "autoclicker.runtime.steps", "_execute_click",
+        "if check_failsafe(state):",
+        "if False:",
+        RUNTIME + "test_failsafe_stoppt_vor_dem_klick"),
+    "step-start-refused": (
+        "autoclicker.handlers", "command_start_manual",
+        "        if not state.is_running:\n",
+        "        if False:\n",
+        RUNTIME + "test_abgelehnter_schrittstart_laesst_keinen_schrittmodus_liegen"),
+    "clear-while-running": (
+        "autoclicker.handlers", "handle_clear",
+        "if _block_if_running(state):",
+        "if False:",
+        RUNTIME + "test_alle_punkte_loeschen_nur_ohne_laufende_sequenz"),
+    "else-click-target": (
+        "autoclicker.runtime.actions", "_else_click",
+        "if not ec.has_click_target:",
+        "if False:",
+        RUNTIME + "test_else_klick_ohne_ziel_klickt_nicht_und_zyklus_ueberspringen_meldet_es"),
+    "boss-async-once": (
+        "autoclicker.runtime.boss_detection", "_spawn_boss_async",
+        "if state.llm_thread and state.llm_thread.is_alive():",
+        "if False:",
+        RUNTIME + "test_boss_scan_laeuft_nur_mit_llm_im_hintergrund_und_nie_doppelt"),
+    "confirm-click-stop": (
+        "autoclicker.runtime.item_scan", "_confirm_click",
+        "        if state.stop_event.wait(item.confirm_delay):\n            return False\n",
+        "        state.stop_event.wait(item.confirm_delay)\n",
+        RUNTIME + "test_bestaetigungsklick_folgt_dem_item_und_entfaellt_bei_stopp"),
+    "sweep-newer-schema": (
+        "autoclicker.persistence.sweep", "sweep",
+        "        if from_newer_version(raw):\n",
+        "        if False:\n",
+        PERSISTENCE + "test_start_durchgang_laesst_eine_datei_aus_einer_neueren_fassung_stehen"),
+    "backup-path-absolute": (
+        "autoclicker.persistence.sweep", "backup_path",
+        "            p = p.relative_to(Path.cwd())\n",
+        "            p = Path(p.name)\n",
+        PERSISTENCE + "test_sicherungspfad_spiegelt_den_ordner_auch_bei_absoluten_pfaden"),
+    "boss-library-broken": (
+        "autoclicker.persistence.boss_scans", "load_boss_library",
+        "        state.boss_library = []\n",
+        "        pass\n",
+        PERSISTENCE + "test_kaputte_boss_bibliothek_ersetzt_den_alten_bestand_durch_eine_leere"),
+    "session-log-unwritable": (
+        "autoclicker.session_log", "SessionLog.open",
+        "            return False\n",
+        "            return True\n",
+        PERSISTENCE + "test_session_log_ohne_schreibbaren_ordner_meldet_false_statt_zu_werfen"),
+    "diagnostics-monitor-edge": (
+        "autoclicker.diagnostics", "_check_coordinates",
+        "left <= p.x < right",
+        "left <= p.x <= right",
+        RUNTIME + "test_diagnose_meldet_punkte_ausserhalb_aller_monitore_mit_halboffenen_grenzen"),
+    "start-check-no-sequences": (
+        "autoclicker.diagnostics", "check_on_start",
+        "check_setup(state, with_sequences=False)",
+        "check_setup(state)",
+        RUNTIME + "test_startpruefung_liest_keine_sequenzen_und_schweigt_wenn_sauber"),
+    "run-status-write-error": (
+        "autoclicker.runtime.status", "write_status",
+        "        except (OSError, TypeError, ValueError, AttributeError):",
+        "        except (TypeError, ValueError, AttributeError):",
+        RUNTIME + "test_laufstatus_schreibfehler_haelt_den_worker_nicht_auf"),
+    "template-size-strict": (
+        "autoclicker.imaging", "match_template_in_image",
+        "if size_differs and not resize_template:",
+        "if False:",
+        RUNTIME + "test_vorlage_anderer_groesse_wird_angepasst_oder_ohne_vergleich_verworfen"),
+    "window-shot-blank": (
+        "autoclicker.imaging", "take_consistent_window_screenshot",
+        "if direct is not None and not is_blank(direct[0]):",
+        "if direct is not None:",
+        RUNTIME + "test_fensteraufnahme_faellt_bei_schwarzem_bild_auf_den_sichtbaren_bereich"),
+    "windows-key-half-sent": (
+        "autoclicker.platforms.windows", "send_key",
+        "if sent != 2:",
+        "if sent < 1:",
+        WINDOWS_BACKEND + "test_windows_taste_unbekannt_oder_nur_halb_gesendet_ist_false"),
+    "windows-hook-modifiers": (
+        "autoclicker.platforms.windows", "install_keyboard_hook",
+        "if name and not modifier:",
+        "if name:",
+        WINDOWS_BACKEND + "test_windows_tastaturhook_meldet_keine_hotkeys_wiederholungen_oder_fremde_tasten"),
+    "market-studio-crash": (
+        "market_analysis.run", "_studio_run",
+        "return 1",
+        "return 0",
+        MARKET_START + "test_studio_lauf_meldet_zuerst_started_und_ein_absturz_endet_mit_eins"),
+    "migrate-dry-run": (
+        "tools.migrate", "main",
+        "write_out = \"--write\" in sys.argv",
+        "write_out = True",
+        TOOL_SCRIPTS + "test_migrate_ohne_write_ist_ein_trockenlauf"),
+    "studio-phase-name-init": (
+        "autoclicker.editors.sequence_studio.bridge_editing", "BridgeEditingMixin.phase_set",
+        "if lane.kind != LANE_LOOP:",
+        "if False:",
+        BOARD_EDIT + "test_phase_anlegen_und_ihre_felder_pruefen"),
+    "studio-block-point-trigger": (
+        "autoclicker.editors.sequence_studio.bridge_editing", "BridgeEditingMixin.block_point",
+        "if cond is not None and (cond.point_id == old or cond.point_id is None):",
+        "if cond is not None:",
+        BOARD_EDIT + "test_neuer_punkt_am_block_zieht_nur_den_eigenen_trigger_mit"),
+    "studio-positionless-block": (
+        "autoclicker.editors.sequence_studio.bridge_editing", "BridgeEditingMixin.block_point",
+        "refused = self._no_position(step)",
+        "refused = None",
+        BOARD_EDIT + "test_block_ohne_eigene_stelle_bekommt_keinen_punkt"),
+    "studio-point-set-apply": (
+        "autoclicker.editors.sequence_studio.bridge_editing", "BridgeEditingMixin.point_set",
+        "int(value))\n            self._points_apply()",
+        "int(value))",
+        BOARD_EDIT + "test_punkt_setzen_verschiebt_alle_schritte_und_lehnt_unsinn_ab"),
+    "studio-tool-point-undo": (
+        "autoclicker.editors.sequence_studio.bridge_tools", "BridgeToolsMixin.tool_point_set",
+        "self._edit_commit(f\"Punkt #{point.id} geändert\")",
+        "pass",
+        BOARD_EDIT + "test_werkzeug_punkt_setzen_legt_nur_bei_einer_aenderung_ein_zurueck_ab"),
+    "studio-boss-name-taken": (
+        "autoclicker.editors.sequence_studio.scan_detect", "ScanDetectMixin.boss_set",
+        "if new in self._boss_names():",
+        "if False:",
+        DETECTION + "test_boss_felder_marker_klickpunkt_und_grenzen"),
+    "studio-slot-normalize": (
+        "autoclicker.editors.sequence_studio.scan_interaction",
+        "ScanInteractionMixin.scan_slot_set",
+        "slot.scan_region = normalize_region(*values)",
+        "slot.scan_region = tuple(values)",
+        SCAN_EDIT + "test_slot_felder_aendern_nur_bei_echter_aenderung_und_normalisieren"),
+    "studio-color-per-slot": (
+        "autoclicker.editors.sequence_studio.scan_interaction",
+        "ScanInteractionMixin.scan_selection_color",
+        "self._photo_color(slot.scan_region[0] + 2, slot.scan_region[1] + 2)",
+        "self._photo_color(slots[0].scan_region[0] + 2, slots[0].scan_region[1] + 2)",
+        SCAN_EDIT + "test_hintergrund_messen_misst_jeden_gewaehlten_slot_an_sich_selbst"),
+    "studio-item-confidence-clamp": (
+        "autoclicker.editors.sequence_studio.scan_learning",
+        "ScanLearningMixin._item_set_confidence",
+        "max(0.0, min(1.0, float(value or 0)))",
+        "float(value or 0)",
+        SCAN_EDIT + "test_item_konfidenz_wird_auf_null_bis_eins_begrenzt"),
+    "share-file-start-folder": (
+        "autoclicker.editors.sequence_studio.bridge_share", "BridgeShareMixin.file_choose",
+        "start = folder[\"path\"] if folder[\"set\"] and folder[\"found\"] else \"\"",
+        "start = folder[\"path\"] if folder[\"set\"] else \"\"",
+        SHARE_DIALOG + "test_dateidialog_beginnt_nur_im_vorhandenen_teilen_ordner"),
+    "schedule-while-running": (
+        "autoclicker.handlers", "command_schedule",
+        "if state.is_running or state.countdown_active:",
+        "if state.countdown_active:",
+        RUNTIME + "test_zeitplan_aus_dem_studio_nicht_neben_lauf_countdown_oder_ohne_sequenz"),
+    "show-while-running": (
+        "autoclicker.handlers", "command_show",
+        "    if running:\n",
+        "    if False:\n",
+        RUNTIME + "test_stelle_zeigen_bewegt_die_maus_nie_waehrend_eines_laufs"),
+    "recording-while-running": (
+        "autoclicker.handlers", "command_recording",
+        "if _block_if_recording(state) or _block_if_running(state):",
+        "if _block_if_recording(state):",
+        RUNTIME + "test_studio_aufnahme_nicht_neben_lauf_und_zyklen_nie_negativ"),
+    "manual-off-releases-gate": (
+        "autoclicker.handlers", "command_manual",
+        "            state.step_command_event.set()\n",
+        "            pass\n",
+        RUNTIME + "test_studio_schrittmodus_aus_gibt_den_wartenden_block_frei"),
+    "boss-llm-needs-global": (
+        "autoclicker.runtime.boss_detection", "execute_boss_scan",
+        "llm_active = snap.use_llm and state.config.llm_enabled",
+        "llm_active = snap.use_llm",
+        RUNTIME + "test_boss_scan_fragt_llm_und_ocr_nur_mit_beiden_schaltern"),
+    "tool-colors-while-running": (
+        "autoclicker.editors.sequence_studio.bridge_tools", "BridgeToolsMixin.tool_colors",
+        "    if self._running():\n",
+        "    if False:\n",
+        BOARD_EDIT + "test_farbanalyse_ist_waehrend_eines_laufs_gesperrt"),
 }
 
 
@@ -355,7 +729,10 @@ def run_check(name: str, mutated: bool) -> int:
             namespace = dict(function_obj.__globals__)
             exec(compile(source.replace(old, new), f"<Gegenprobe {name}>", "exec"), namespace)
             # Auch zuvor importierte Funktionsreferenzen sehen den Mutanten.
-            function_obj.__code__ = namespace[function_obj.__name__].__code__
+            # Bei einer `@staticmethod` steht der Dekorator mit in der Quelle;
+            # der Code steckt dann in `__func__`.
+            mutant = namespace[function_obj.__name__]
+            function_obj.__code__ = getattr(mutant, "__func__", mutant).__code__
         output = io.StringIO()
         result = unittest.TextTestRunner(stream=output).run(suite)
     finally:

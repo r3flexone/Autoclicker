@@ -432,5 +432,68 @@ class ConsoleHideTest(unittest.TestCase):
             self.assertEqual(expect_shown, shown.called, repr(outcome))
 
 
+class RemoteOrderTest(unittest.TestCase):
+    """Restliche Lücke: der Main-Thread holt Discord-Aufträge nur über REMOTE_COMMANDS."""
+
+    class _Bot:
+        def __init__(self, order):
+            self.order = order
+            self.answers = []
+
+        def fetch_order(self):
+            order, self.order = self.order, None
+            return order
+
+        def answer(self, order, ok, text, sequence):
+            self.answers.append((order.command, ok, text, sequence))
+
+    def _check(self, order, remote, briefkasten=None):
+        from autoclicker.remote.bot import Order
+        bot = self._Bot(Order(**order) if order else None)
+        with patch.object(main_module, "_remote_bot", bot), \
+                patch.dict(main_module.REMOTE_COMMANDS, remote, clear=True), \
+                patch.dict(main_module.COMMANDS, briefkasten or {}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            main_module._check_remote(SimpleNamespace())
+        return bot.answers
+
+    def test_ein_auftrag_geht_nur_an_die_fernstart_tabelle_und_wird_beantwortet(self):
+        calls = []
+
+        def start(state, arguments):
+            calls.append(arguments)
+            return True, "läuft", "Raid"
+
+        answers = self._check({"command": "start", "arguments": {"word": "raid"}},
+                              {"start": start})
+        self.assertEqual(calls, [{"word": "raid"}])
+        self.assertEqual(answers, [("start", True, "läuft", "Raid")])
+
+    def test_ein_befehl_des_briefkastens_ist_aus_dem_chat_nicht_erreichbar(self):
+        quit_program = MagicMock()
+        answers = self._check({"command": "quit_program", "arguments": {}},
+                              {"start": MagicMock()}, {"quit_program": quit_program})
+        quit_program.assert_not_called()
+        self.assertEqual(answers, [])
+
+    def test_ein_fehler_im_handler_wird_im_kanal_gemeldet_statt_zu_werfen(self):
+        def broken(state, arguments):
+            raise RuntimeError("kaputt")
+
+        try:
+            with self.assertLogs("autoclicker", "ERROR"):
+                answers = self._check({"command": "stop", "arguments": {}}, {"stop": broken})
+        except RuntimeError:
+            self.fail("ein Fehler im Fernstart-Handler drang bis in die Hotkey-Schleife")
+        self.assertEqual(len(answers), 1)
+        self.assertEqual(answers[0][:2], ("stop", False))
+        self.assertIn("Fehler", answers[0][2])
+
+    def test_ohne_bot_oder_ohne_auftrag_passiert_nichts(self):
+        with patch.object(main_module, "_remote_bot", None):
+            main_module._check_remote(SimpleNamespace())
+        self.assertEqual(self._check(None, {"start": MagicMock()}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

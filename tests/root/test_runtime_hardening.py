@@ -1,7 +1,11 @@
 """Regressionstests für Bilderkennung, OCR-Cache und asynchrone Fehler."""
 
+from contextlib import redirect_stdout
+import io
+import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import unittest
@@ -809,6 +813,958 @@ class RuntimeHardeningTest(unittest.TestCase):
         self.assertTrue(result)
         self.assertEqual(clicks, [(100, 0)])
         self.assertFalse(state.skip_step_event.is_set())
+
+    def test_notbremse_greift_genau_beim_n_ten_timeout_in_folge(self):
+        # Vor der Grenze gilt die gewöhnliche Timeout-Aktion (hier: Zyklus
+        # überspringen, also KEIN Stopp); beim N-ten Timeout in Folge greift
+        # die Notbremse mit ihrer eigenen Aktion.
+        from autoclicker.config import CONSEC_EXIT, CONSEC_QUIT, CONSEC_STOP, TIMEOUT_SKIP_CYCLE
+        from autoclicker.runtime.debug import GATE_STOP
+        for action in (CONSEC_STOP, CONSEC_QUIT, CONSEC_EXIT):
+            with self.subTest(action=action):
+                state = AutoClickerState()
+                state.config.pixel_max_consecutive_timeouts = 3
+                state.config.pixel_consecutive_action = action
+                state.config.pixel_timeout_action = TIMEOUT_SKIP_CYCLE
+                step = SequenceStep(point_id=1)
+                with patch.object(steps.os, "_exit", side_effect=SystemExit(1)) as exit_fn, \
+                        patch.object(steps.time, "sleep"), patch("sys.stdout"):
+                    for _ in range(2):
+                        self.assertEqual(steps._handle_color_wait_timeout(
+                            state, step, "LOOP", 1, 1, 5), GATE_STOP)
+                        self.assertTrue(state.skip_cycle_event.is_set())
+                        self.assertFalse(state.stop_event.is_set())
+                        state.skip_cycle_event.clear()
+                    if action == CONSEC_EXIT:
+                        with self.assertRaises(SystemExit):
+                            steps._handle_color_wait_timeout(state, step, "LOOP", 1, 1, 5)
+                        exit_fn.assert_called_once_with(1)
+                        continue
+                    self.assertEqual(steps._handle_color_wait_timeout(
+                        state, step, "LOOP", 1, 1, 5), GATE_STOP)
+                exit_fn.assert_not_called()
+                self.assertTrue(state.stop_event.is_set())
+                self.assertEqual(state.quit_event.is_set(), action == CONSEC_QUIT)
+                self.assertFalse(state.skip_cycle_event.is_set())
+                self.assertEqual(state.consecutive_timeouts, 3)
+
+    def test_klicklimit_stoppt_beim_erreichen_ohne_weiteren_klick(self):
+        # click_max_total ist die letzte Sicherung gegen einen Lauf, der nicht
+        # mehr aufhört: beim Erreichen der Grenze geht KEIN weiterer Klick raus,
+        # auch nicht innerhalb derselben Mehrfach-Klick-Serie eines Blocks.
+        for limit, expected_clicks, stopped in ((5, 2, True), (None, 3, False), (0, 3, False)):
+            with self.subTest(limit=limit):
+                state = AutoClickerState()
+                state.config.click_per_point = 3
+                state.config.click_max_total = limit
+                state.total_clicks = 3
+                with patch.object(steps, "check_failsafe", return_value=False), \
+                        patch.object(steps, "safe_click", return_value=True) as click, \
+                        patch("sys.stdout"):
+                    result = steps._execute_click(
+                        state, SequenceStep(point_id=1, x=10, y=20), 1, 1, "LOOP")
+                self.assertEqual(click.call_count, expected_clicks)
+                self.assertEqual(state.total_clicks, 3 + expected_clicks)
+                self.assertEqual(result, not stopped)
+                self.assertEqual(state.stop_event.is_set(), stopped)
+
+    def _humanize_state(self):
+        state = AutoClickerState()
+        cfg = state.config
+        cfg.humanize_enabled = True
+        cfg.humanize_break_interval_min = 1
+        cfg.humanize_break_duration_min = 2
+        cfg.humanize_break_duration_max = 2
+        cfg.humanize_micro_delay_min = cfg.humanize_micro_delay_max = 0
+        cfg.humanize_click_jitter = 0
+        return state
+
+    def test_humanize_pause_erst_nach_dem_intervall_und_nur_einmal(self):
+        import time
+        state = self._humanize_state()
+        waited = []
+        state.stop_event.wait = lambda timeout=None: waited.append(timeout) and False
+        with patch.object(actions, "_wait_for_target_window", return_value=True), \
+                patch.object(actions, "send_click", return_value=True) as send_fn, \
+                patch("sys.stdout"):
+            # Erster Klick setzt nur die Uhr, der zweite liegt im Intervall.
+            for _ in range(2):
+                self.assertTrue(actions.safe_click(state, 10, 20))
+            self.assertEqual(waited, [])
+            # Intervall abgelaufen: genau EINE Pause in der eingestellten Länge,
+            # danach läuft die Uhr von vorn — der nächste Klick pausiert nicht.
+            state.humanize_last_break = time.monotonic() - 61
+            self.assertTrue(actions.safe_click(state, 10, 20))
+            self.assertTrue(actions.safe_click(state, 10, 20))
+        self.assertEqual(waited, [120])
+        self.assertEqual(send_fn.call_count, 4)
+
+    def test_stopp_in_der_humanize_pause_verhindert_den_klick(self):
+        import time
+        state = self._humanize_state()
+        state.humanize_last_break = time.monotonic() - 61
+
+        def stop_during_break(timeout=None):
+            state.stop_event.set()
+            return True
+
+        state.stop_event.wait = stop_during_break
+        events = []
+        with patch.object(actions, "_wait_for_target_window", return_value=True), \
+                patch.object(actions, "log_event",
+                             side_effect=lambda _s, kind, **_k: events.append(kind)), \
+                patch.object(actions, "send_click", return_value=True) as send_fn, \
+                patch("sys.stdout"):
+            self.assertFalse(actions.safe_click(state, 10, 20))
+        send_fn.assert_not_called()
+        # Im Session-Log steht eine abgebrochene Pause, keine beendete.
+        self.assertEqual(events, ["humanize_break_start", "humanize_break_interrupted"])
+
+    def test_marktwert_entscheidet_auch_in_den_modi_all_und_best(self):
+        # Mit marktwert.json zählt der Wert, nicht die getippte Priorität — in
+        # `all` je Kategorie, in `best` über alles. Items ohne Wert rutschen
+        # hinter jedes mit Wert; die gespeicherte Priorität bleibt unberührt.
+        import json
+        from autoclicker.models import SCAN_MODE_ALL, SCAN_MODE_BEST
+        self._in_sandbox()
+        values_file = Path("marktwert.json").resolve()
+        values_file.write_text(json.dumps(
+            {"bronze_bow": 10, "godlike_bow": 900, "oak_log": 50}), encoding="utf-8")
+        bronze = ItemProfile("Bronze Bow", category="Bogen", priority=1)
+        godlike = ItemProfile("Godlike Bow", category="Bogen", priority=2)
+        oak = ItemProfile("Oak Log", category="Holz", priority=5)
+        stone = ItemProfile("Stein", category="Stein", priority=1)
+        found = [(ItemSlot(f"S{i}", (0, 0, 8, 8), (i, 0)), item, item.priority)
+                 for i, item in enumerate((bronze, godlike, oak, stone))]
+        state = AutoClickerState()
+        state.config.scan_market_value_file = str(values_file)
+        with patch("sys.stdout"):
+            every_category = item_scan._filter_scan_results(state, found, SCAN_MODE_ALL, False)
+            best = item_scan._filter_scan_results(state, found, SCAN_MODE_BEST, False)
+        self.assertEqual([item.name for _pos, item, _p in every_category],
+                         ["Godlike Bow", "Oak Log", "Stein"])
+        self.assertEqual([(pos, item.name, p) for pos, item, p in best],
+                         [((1, 0), "Godlike Bow", -900.0)])
+        self.assertEqual((bronze.priority, godlike.priority), (1, 2))
+        # Ohne Datei gilt wieder die getippte Priorität.
+        state.config.scan_market_value_file = ""
+        with patch("sys.stdout"):
+            best = item_scan._filter_scan_results(state, found, SCAN_MODE_BEST, False)
+        self.assertEqual(best[0][1].name, "Bronze Bow")
+        self.assertEqual(best[0][2], 1)
+
+    def test_neuer_boss_wird_genau_einmal_gelernt_und_gespeichert(self):
+        for learn_global in (False, True):
+            with self.subTest(boss_learn_global=learn_global):
+                self._in_sandbox()
+                state = AutoClickerState()
+                state.active_sequence = Sequence("farm")
+                state.config.boss_learn_global = learn_global
+                config = BossScanConfig("Wache", bosses=[BossProfile("Alt")],
+                                        owner_sequence="farm")
+                with patch("sys.stdout"):
+                    first = boss_detection._handle_new_boss(
+                        state, config, "Drache", "LLM", False)
+                    second = boss_detection._handle_new_boss(
+                        state, config, "Drache", "OCR", False)
+                    known = boss_detection._handle_new_boss(
+                        state, config, "Alt", "OCR", False)
+                    # Ein zweiter Scan derselben Sitzung sieht den Namen nicht
+                    # in seiner Liste — vorgemerkt ist er trotzdem schon.
+                    other = BossScanConfig("Andere", owner_sequence="farm")
+                    elsewhere = boss_detection._handle_new_boss(
+                        state, other, "Drache", "OCR", False)
+                self.assertIsNotNone(first)
+                self.assertEqual(first.action, "skip")
+                self.assertIsNone(second)
+                self.assertIsNone(known)
+                self.assertIsNone(elsewhere)
+                self.assertEqual(other.bosses, [])
+                target = state.boss_library if learn_global else config.bosses
+                self.assertEqual([b.name for b in target].count("Drache"), 1)
+                self.assertEqual(len(state.pending_new_bosses), 1)
+                if learn_global:
+                    self.assertEqual([b.name for b in config.bosses], ["Alt"])
+                    stored = Path("sequences/farm/boss_scans/bibliothek.json")
+                    self.assertTrue(stored.exists(), "nicht gespeichert")
+                    self.assertEqual([b["name"] for b in json_load(stored)], ["Drache"])
+                else:
+                    self.assertEqual(state.boss_library, [])
+                    self.assertIs(state.boss_scans["Wache"], config)
+                    stored = Path("sequences/farm/boss_scans/wache.json")
+                    self.assertTrue(stored.exists(), "nicht gespeichert")
+                    self.assertEqual([b["name"] for b in json_load(stored)["bosses"]],
+                                     ["Alt", "Drache"])
+
+    def _step_test_sandbox(self):
+        """Eine gespeicherte Sequenz mit einem Block, wie sie `block_test` lädt."""
+        from autoclicker.models import WaitCondition
+        from autoclicker.persistence import save_sequence_file, sequence_file
+        self._in_sandbox()
+        path = sequence_file("Probe")
+        path.parent.mkdir(parents=True)
+        step = SequenceStep(point_id=1, name="Knopf", delay_before=4.0, delay_max=9.0,
+                            wait_condition=WaitCondition(point_id=1))
+        seq = Sequence("Probe", init_steps=[step],
+                       points=[ClickPoint(10, 20, "Knopf", 1, color=(1, 2, 3))])
+        with patch("sys.stdout"):
+            save_sequence_file(seq, path)
+        return {"file": str(path), "phase": "init", "block": 0}
+
+    def test_block_test_laeuft_nicht_neben_aufnahme_oder_lauf(self):
+        from autoclicker import handlers
+        arguments = self._step_test_sandbox()
+        for flag in ("recording_active", "reclick_active", "is_running"):
+            with self.subTest(blocked_by=flag):
+                state = AutoClickerState()
+                setattr(state, flag, True)
+                with patch("autoclicker.runtime.steps.execute_step") as run, \
+                        patch("sys.stdout"):
+                    handlers.command_step_test(state, arguments)
+                run.assert_not_called()
+                self.assertIsNone(state.active_sequence)
+
+    def test_block_test_fuehrt_den_block_einmal_ohne_wartezeit_aus(self):
+        from autoclicker import handlers
+        arguments = self._step_test_sandbox()
+        for failure in (None, RuntimeError("kaputt")):
+            with self.subTest(failure=failure):
+                state = AutoClickerState()
+                seen = []
+
+                def run(st, probe, num, total, phase):
+                    seen.append((probe.delay_before, probe.delay_max,
+                                 probe.wait_condition, num, total, phase))
+                    for event in (st.stop_event, st.skip_event, st.skip_step_event,
+                                  st.skip_cycle_event, st.restart_event):
+                        event.set()
+                    if failure:
+                        raise failure
+                    return True
+
+                with patch("autoclicker.runtime.steps.execute_step", side_effect=run), \
+                        patch("sys.stdout"):
+                    handlers.command_step_test(state, arguments)
+                self.assertEqual(seen, [(0.0, None, None, 1, 1, "TEST")])
+                self.assertEqual(state.active_sequence.name, "Probe")
+                # Die gespeicherte Sequenz behält Wartezeit und Bedingung.
+                kept = state.active_sequence.init_steps[0]
+                self.assertEqual((kept.delay_before, kept.delay_max), (4.0, 9.0))
+                self.assertIsNotNone(kept.wait_condition)
+                for event in (state.stop_event, state.skip_event, state.skip_step_event,
+                              state.skip_cycle_event, state.restart_event):
+                    self.assertFalse(event.is_set())
+
+    def test_briefkasten_verwirft_alte_und_kaputte_befehle(self):
+        import json
+        import time
+        from autoclicker import mailbox
+        now = time.time()
+        cases = {
+            "zu alt": json.dumps({"command": "start", "arguments": {},
+                                  "sent_at": now - mailbox.MAX_AGE - 1}),
+            "kein JSON": "{ kein json",
+            "Liste statt Objekt": json.dumps([{"command": "start", "sent_at": now}]),
+            "ohne Befehl": json.dumps({"arguments": {}, "sent_at": now}),
+            "Zeit kein Wert": json.dumps({"command": "start", "sent_at": "gestern"}),
+            "Zeit fehlt": json.dumps({"command": "start"}),
+        }
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(mailbox, "COMMAND_PATH", Path(temp) / "briefkasten.json"):
+            for name, raw in cases.items():
+                with self.subTest(case=name):
+                    mailbox.COMMAND_PATH.write_text(raw, encoding="utf-8")
+                    self.assertIsNone(mailbox.fetch_command())
+                    # Geleert wird trotzdem — sonst stünde derselbe Eintrag
+                    # bei jedem Durchgang wieder da.
+                    self.assertEqual(list(Path(temp).iterdir()), [])
+            # Gegenstück: frisch und vollständig kommt an, Argumente als Dict.
+            mailbox.COMMAND_PATH.write_text(json.dumps(
+                {"command": "start", "arguments": [1], "sent_at": now}), encoding="utf-8")
+            self.assertEqual(mailbox.fetch_command()["arguments"], {})
+
+    # ------------------------------------------------------------------
+    # Restliche Lücken aus dem Abdeckungsbericht (Laufzeit und Handler)
+    # ------------------------------------------------------------------
+
+    def test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal(self):
+        # Der Hauptprozess glaubt dem Bot nicht: Absender, Wort, Startzeit,
+        # Fokus-Prüfung und was hier gerade läuft, prüft er selbst gegen die
+        # Datei. Jede dieser Türen allein muss den Start verhindern.
+        import time
+        from autoclicker import handlers
+        from autoclicker.models import LoopPhase
+        from autoclicker.persistence import save_sequence_file, sequence_file
+        from autoclicker.remote import settings as remote_settings
+        self._in_sandbox()
+        friend, stranger = "222222222222222222", "333333333333333333"
+
+        def settings(enabled=True):
+            return remote_settings.RemoteSettings(
+                enabled=enabled, users=[remote_settings.RemoteUser(friend, "Ben")],
+                words=[remote_settings.RemoteWord("raid", "Raid")])
+
+        with patch("sys.stdout"):
+            seq = Sequence("Raid", loop_phases=[LoopPhase("L", steps=[SequenceStep(key_press="a")])])
+            sequence_file("Raid").parent.mkdir(parents=True)
+            save_sequence_file(seq, sequence_file("Raid"))
+            self.assertTrue(remote_settings.save_settings(settings()))
+
+        def order(**changes):
+            base = {"word": "raid", "target": time.time() + 10, "sender": "Ben",
+                    "sender_id": friend}
+            base.update(changes)
+            return base
+
+        def start(arguments, **state_values):
+            state = AutoClickerState()
+            state.config.window_focus_check = state_values.pop("focus", True)
+            for key, value in state_values.items():
+                setattr(state, key, value)
+            with patch.object(handlers, "_start_countdown", return_value=True) as countdown, \
+                    patch("sys.stdout"):
+                result = handlers.remote_start(state, arguments)
+            return result, countdown, state
+
+        refusals = (
+            ("fremder Absender", order(sender_id=stranger), {}, "nicht freigegeben"),
+            ("fremdes Wort", order(word="farm"), {}, "nicht freigegeben"),
+            ("Startzeit vorbei", order(target=time.time() - 1), {}, "vorbei"),
+            ("Startzeit zu weit weg", order(target=time.time() + 600), {}, "Zukunft"),
+            ("ohne Startzeit", order(target="bald"), {}, "ohne Startzeit"),
+            ("ohne Fokus-Prüfung", order(), {"focus": False}, "Fensterfokus"),
+            ("Lauf aktiv", order(), {"is_running": True}, "läuft schon"),
+            ("Countdown aktiv", order(), {"countdown_active": True}, "läuft schon"),
+            ("Aufnahme aktiv", order(), {"recording_active": True}, "Aufnahme"),
+            ("Klick-Runde aktiv", order(), {"reclick_active": True}, "Klick-Runde"),
+        )
+        for label, arguments, state_values, words in refusals:
+            with self.subTest(label):
+                (ok, text, name), countdown, state = start(arguments, **state_values)
+                self.assertFalse(ok)
+                self.assertIn(words, text)
+                self.assertEqual(name, "")
+                countdown.assert_not_called()
+                self.assertIsNone(state.active_sequence)
+
+        (ok, text, name), countdown, state = start(order())
+        self.assertEqual((ok, name), (True, "Raid"))
+        countdown.assert_called_once()
+        self.assertEqual(state.active_sequence.name, "Raid")
+
+        with patch("sys.stdout"):
+            remote_settings.save_settings(settings(enabled=False))
+        (ok, text, name), countdown, _state = start(order())
+        self.assertFalse(ok)
+        self.assertIn("aus", text)
+        countdown.assert_not_called()
+
+    def test_ein_fehlender_punkt_wird_nie_auf_null_null_geklickt(self):
+        # Kein Rückfallwert: zeigt die point_id ins Leere, wird der Block
+        # übersprungen — ein Klick auf (0, 0) wäre die Bildschirmecke.
+        from autoclicker.persistence.sequences import resolve
+        self._in_sandbox()
+        step = SequenceStep(point_id=7, name="Knopf")
+        seq = Sequence("S", init_steps=[step])
+        with patch("sys.stdout"):
+            messages = resolve({}, seq, quiet=True)
+        self.assertTrue(step.unresolved)
+        self.assertEqual((step.x, step.y), (0, 0))
+        self.assertTrue(any("#7" in m for m in messages))
+
+        state = AutoClickerState()
+        with patch.object(steps, "safe_click", return_value=True) as click, \
+                patch.object(steps, "check_failsafe", return_value=False), \
+                patch("sys.stdout"):
+            steps.execute_step(state, step, 1, 1, "INIT")
+            click.assert_not_called()
+            # Ist der Punkt wieder da, läuft derselbe Block an seiner Stelle.
+            resolve({7: ClickPoint(30, 40, "Knopf", 7)}, seq, quiet=True)
+            self.assertFalse(step.unresolved)
+            steps.execute_step(state, step, 1, 1, "INIT")
+        click.assert_called_once()
+        self.assertEqual(click.call_args.args[1:3], (30, 40))
+
+    def test_abgelehnter_schrittstart_laesst_keinen_schrittmodus_liegen(self):
+        # Ein im Studio angefangener Schrittstart, der abgelehnt wird, darf
+        # beim nächsten Hotkey-Start nicht unsichtbar nachfeuern.
+        from autoclicker import handlers
+        state = AutoClickerState()
+        with patch("sys.stdout"):
+            handlers.command_start_manual(state, {"file": ""})
+        self.assertEqual((state.step_mode, state.step_via_studio), (False, False))
+
+        state = AutoClickerState()
+        state.recording_active = True
+        with patch("sys.stdout"):
+            handlers.command_start_manual(state, {"file": "x.json"})
+        self.assertEqual((state.step_mode, state.step_via_studio), (False, False))
+
+        def started(state, arguments):
+            self.assertTrue(arguments["manual"])
+            state.is_running = True
+
+        state = AutoClickerState()
+        with patch.object(handlers, "command_start", side_effect=started), patch("sys.stdout"):
+            handlers.command_start_manual(state, {"file": "x.json"})
+        self.assertEqual((state.step_mode, state.step_via_studio), (True, True))
+
+    def test_alle_punkte_loeschen_nur_ohne_laufende_sequenz(self):
+        from autoclicker import handlers
+        for running in (True, False):
+            with self.subTest(running=running):
+                state = AutoClickerState()
+                state.points = [ClickPoint(1, 2, "A", 1), ClickPoint(3, 4, "B", 2)]
+                state.is_running = running
+                with patch.object(handlers, "save_points", return_value=True) as save, \
+                        patch.object(handlers, "print_status"), patch("sys.stdout"):
+                    handlers.handle_clear(state)
+                self.assertEqual(len(state.points), 2 if running else 0)
+                self.assertEqual(save.call_count, 0 if running else 1)
+
+    def test_ordner_mit_schreibgeschuetzter_datei_wird_trotzdem_geloescht(self):
+        # Unter Windows wirft rmtree bei einer Read-only-Datei; der Reset darf
+        # nicht mittendrin stehenbleiben. Unter Linux löscht rmtree die Datei
+        # ohnehin — die Eigenschaft „Ordner weg" gilt auf beiden.
+        import stat
+        from autoclicker import handlers
+        self._in_sandbox()
+        folder = Path("weg/innen")
+        folder.mkdir(parents=True)
+        locked = folder / "fest.json"
+        locked.write_text("{}", encoding="utf-8")
+        os.chmod(locked, stat.S_IREAD)
+        handlers._rmtree_robust(Path("weg"))
+        self.assertFalse(Path("weg").exists())
+
+    def test_folgesequenz_nur_nach_regulaerem_ende(self):
+        def follow_up(events=(), limit=False, brake=False):
+            state = AutoClickerState()
+            for name in events:
+                getattr(state, name).set()
+            state.session_limit_hit = limit
+            state.config.pixel_max_consecutive_timeouts = 3
+            state.consecutive_timeouts = 3 if brake else 2
+            seq = Sequence("A", next_sequence="B", next_delay=45)
+            with patch("sys.stdout"):
+                return worker._follow_up(state, seq)
+
+        self.assertEqual(follow_up(), ("B", 45.0, "A"))
+        self.assertIsNotNone(follow_up(events=("finish_event",)))
+        for label, kwargs in (("Stopp", {"events": ("stop_event",)}),
+                              ("Stopp nach F", {"events": ("finish_event", "stop_event")}),
+                              ("Programmende", {"events": ("quit_event",)}),
+                              ("Zeitlimit", {"limit": True}),
+                              ("Notbremse", {"brake": True})):
+            with self.subTest(label):
+                self.assertIsNone(follow_up(**kwargs))
+
+    def test_failsafe_stoppt_vor_dem_klick(self):
+        state = AutoClickerState()
+        with patch.object(steps, "check_failsafe", return_value=True), \
+                patch.object(steps, "safe_click", return_value=True) as click, \
+                patch("sys.stdout"):
+            result = steps._execute_click(state, SequenceStep(point_id=1, x=1, y=2), 1, 1, "LOOP")
+        self.assertFalse(result)
+        click.assert_not_called()
+        self.assertTrue(state.stop_event.is_set())
+        self.assertEqual(state.total_clicks, 0)
+
+    def test_screenshot_schritt_legt_das_bild_im_ordner_des_sitzungstags_ab(self):
+        # Über Mitternacht bleiben alle Bilder einer Sitzung in EINEM Ordner:
+        # der Tag kommt vom Start, nicht von der Uhr.
+        from datetime import datetime
+        self._in_sandbox()
+        state = AutoClickerState()
+        state.start_time = datetime(2026, 1, 2, 23, 59).timestamp()
+        image = Mock()
+        step = SequenceStep(screenshot_region=(1, 2, 30, 40))
+        with patch.object(steps, "PILLOW_AVAILABLE", True), \
+                patch.object(steps, "take_screenshot", return_value=image) as shot, \
+                patch("sys.stdout"):
+            self.assertTrue(steps._execute_screenshot_step(state, step, 1, 1, "LOOP"))
+        shot.assert_called_once_with((1, 2, 30, 40))
+        saved = Path(image.save.call_args.args[0])
+        self.assertEqual(saved.parent.name, "2026-01-02")
+        self.assertTrue(saved.name.startswith("seq_") and saved.suffix == ".png")
+        self.assertTrue(saved.parent.is_dir())
+
+        # Kein Bild oder ein voller Datenträger hält den Lauf nicht an.
+        image.save.side_effect = OSError("voll")
+        with patch.object(steps, "PILLOW_AVAILABLE", True), \
+                patch.object(steps, "take_screenshot", return_value=image), patch("sys.stdout"):
+            self.assertTrue(steps._execute_screenshot_step(state, step, 1, 1, "LOOP"))
+        with patch.object(steps, "PILLOW_AVAILABLE", True), \
+                patch.object(steps, "take_screenshot", return_value=None), patch("sys.stdout"):
+            self.assertTrue(steps._execute_screenshot_step(state, step, 1, 1, "LOOP"))
+
+    def test_icon_scan_ohne_treffer_fuehrt_das_else_aus(self):
+        from autoclicker.models import ElseConfig
+        state = AutoClickerState()
+        state.icon_scans = {"Lupe": IconScanConfig("Lupe", owner_sequence="S")}
+        with_else = SequenceStep(icon_scan="Lupe", else_config=ElseConfig(action="skip_cycle"))
+        without = SequenceStep(icon_scan="Lupe")
+        with patch.object(steps, "execute_icon_scan", return_value=False), patch("sys.stdout"):
+            self.assertFalse(steps._execute_icon_scan_step(state, with_else, 1, 1, "LOOP"))
+            self.assertTrue(state.skip_cycle_event.is_set())
+            state.skip_cycle_event.clear()
+            self.assertTrue(steps._execute_icon_scan_step(state, without, 1, 1, "LOOP"))
+            self.assertFalse(state.skip_cycle_event.is_set())
+        with patch.object(steps, "execute_icon_scan", return_value=True), \
+                patch.object(steps, "_execute_detection_action", return_value=True) as action, \
+                patch("sys.stdout"):
+            self.assertTrue(steps._execute_icon_scan_step(state, with_else, 1, 1, "LOOP"))
+        action.assert_called_once()
+        self.assertFalse(state.skip_cycle_event.is_set())
+
+    def test_icon_scan_ohne_konfiguration_oder_bild_erkennt_nichts(self):
+        state = AutoClickerState()
+        with patch.object(item_scan, "take_screenshot") as shot, patch("sys.stdout"):
+            self.assertFalse(item_scan.execute_icon_scan(state, "Fehlt"))
+        shot.assert_not_called()
+        state.icon_scans = {"Lupe": IconScanConfig("Lupe", scan_region=(0, 0, 9, 9),
+                                                   owner_sequence="S")}
+        with patch.object(item_scan, "take_screenshot", return_value=None), \
+                patch.object(item_scan, "_check_profile_match", return_value=True) as match:
+            self.assertFalse(item_scan.execute_icon_scan(state, "Lupe"))
+        match.assert_not_called()
+        image = Mock()
+        with patch.object(item_scan, "take_screenshot", return_value=image) as shot, \
+                patch.object(item_scan, "_check_profile_match", return_value=True) as match:
+            self.assertTrue(item_scan.execute_icon_scan(state, "Lupe"))
+        shot.assert_called_once_with((0, 0, 9, 9))
+        self.assertIs(match.call_args.args[1], image)
+
+    def test_bestaetigungsklick_folgt_dem_item_und_entfaellt_bei_stopp(self):
+        item = ItemProfile("Bogen", confirm_delay=0.5)
+        item.confirm_point = ClickPoint(5, 6, "Ja", 3)
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped):
+                state = AutoClickerState()
+                state.config.scan_item_click_delay = 0
+                waits = []
+
+                def wait(seconds, waits=waits, stopped=stopped):
+                    waits.append(seconds)
+                    return stopped
+
+                state.stop_event.wait = wait
+                with patch.object(item_scan, "safe_click", return_value=True) as click, \
+                        patch.object(item_scan, "log_event"):
+                    result = item_scan._click_scan_result(state, (100, 200), item, 1, False)
+                positions = [c.args[1:3] for c in click.call_args_list]
+                self.assertEqual(waits, [0.5])
+                self.assertEqual(positions, [(100, 200)] if stopped else [(100, 200), (5, 6)])
+                self.assertEqual(state.total_clicks, 1 if stopped else 2)
+                self.assertEqual(result, not stopped)
+
+    def test_else_klick_ohne_ziel_klickt_nicht_und_zyklus_ueberspringen_meldet_es(self):
+        from autoclicker.models import ElseConfig
+        cases = (
+            ("kein Punkt", ElseConfig(action="click"), True, []),
+            ("Punkt fehlt", ElseConfig(action="click", point_id=3, unresolved=True), True, []),
+            ("Punkt da", ElseConfig(action="click", point_id=3, x=7, y=8), True, [(7, 8)]),
+        )
+        for label, config, expected, clicks in cases:
+            with self.subTest(label):
+                state = AutoClickerState()
+                step = SequenceStep(point_id=1, else_config=config)
+                with patch.object(actions, "safe_click", return_value=True) as click, \
+                        patch("sys.stdout"):
+                    self.assertEqual(actions.execute_else_action(state, step, "LOOP", 1, 1),
+                                     expected)
+                self.assertEqual([c.args[1:3] for c in click.call_args_list], clicks)
+        state = AutoClickerState()
+        step = SequenceStep(point_id=1, else_config=ElseConfig(action="skip_cycle"))
+        with patch("sys.stdout"):
+            self.assertFalse(actions.execute_else_action(state, step, "LOOP", 1, 1))
+        self.assertTrue(state.skip_cycle_event.is_set())
+
+    def test_klick_streuung_bleibt_in_der_eingestellten_grenze(self):
+        state = AutoClickerState()
+        state.config.humanize_enabled = True
+        state.config.humanize_click_jitter = 3
+        offsets = {actions._humanize_jitter(100, 200, state) for _ in range(300)}
+        self.assertTrue(all(97 <= x <= 103 and 197 <= y <= 203 for x, y in offsets))
+        self.assertGreater(len(offsets), 1)
+        state.config.humanize_click_jitter = 0
+        self.assertEqual(actions._humanize_jitter(100, 200, state), (100, 200))
+        state.config.humanize_click_jitter = 3
+        state.config.humanize_enabled = False
+        self.assertEqual(actions._humanize_jitter(100, 200, state), (100, 200))
+
+    def test_boss_scan_laeuft_nur_mit_llm_im_hintergrund_und_nie_doppelt(self):
+        state = AutoClickerState()
+        state.boss_scans = {"Mit": BossScanConfig("Mit", use_llm=True, owner_sequence="S"),
+                            "Ohne": BossScanConfig("Ohne", owner_sequence="S")}
+        state.config.llm_async = state.config.llm_enabled = True
+        self.assertTrue(boss_detection._should_run_async(state, "Mit"))
+        self.assertFalse(boss_detection._should_run_async(state, "Ohne"))
+        self.assertFalse(boss_detection._should_run_async(state, "Fehlt"))
+        self.assertFalse(boss_detection._should_run_async(state, None))
+        for switch in ("llm_async", "llm_enabled"):
+            with self.subTest(switch=switch):
+                setattr(state.config, switch, False)
+                self.assertFalse(boss_detection._should_run_async(state, "Mit"))
+                setattr(state.config, switch, True)
+
+        step = SequenceStep(boss_scan="Mit")
+        with patch.object(boss_detection.threading, "Thread") as thread:
+            boss_detection._spawn_boss_async(state, step, 1, 1, "LOOP")
+        thread.return_value.start.assert_called_once()
+        self.assertIs(state.llm_thread, thread.return_value)
+        state.llm_thread = Mock()
+        state.llm_thread.is_alive.return_value = True
+        running = state.llm_thread
+        with patch.object(boss_detection.threading, "Thread") as thread, patch("sys.stdout"):
+            boss_detection._spawn_boss_async(state, step, 1, 1, "LOOP")
+        thread.assert_not_called()
+        self.assertIs(state.llm_thread, running)
+
+    # --- Restliche Lücken: Selbstdiagnose und OCR-Auswahl ---------------
+
+    def test_diagnose_meldet_punkte_ausserhalb_aller_monitore_mit_halboffenen_grenzen(self):
+        from autoclicker import diagnostics
+        state = AutoClickerState()
+        state.points = [ClickPoint(-1920, 5, "links", 1), ClickPoint(1920, 5, "rechts", 2),
+                        ClickPoint(5, -1, "oben", 3), ClickPoint(0, 1079, "unten", 4)]
+        report = diagnostics.CheckReport()
+        with patch.object(diagnostics, "get_virtual_desktop", return_value=(-1920, 0, 1920, 1080)):
+            diagnostics._check_coordinates(state, report)
+        self.assertEqual(sorted(f.target["point"] for f in report.errors), [2, 3])
+        self.assertEqual(report.checked, ["4 Punkt(e)"])
+        report = diagnostics.CheckReport()
+        with patch.object(diagnostics, "get_virtual_desktop", return_value=None):
+            diagnostics._check_coordinates(state, report)
+        self.assertEqual((report.findings, report.checked), ([], []))
+
+    def test_startpruefung_liest_keine_sequenzen_und_schweigt_wenn_sauber(self):
+        from autoclicker import diagnostics
+        state = AutoClickerState()
+        output = io.StringIO()
+        with patch.object(diagnostics, "_check_sequences") as sequences, \
+                patch.object(diagnostics, "get_virtual_desktop", return_value=(0, 0, 100, 100)), \
+                redirect_stdout(output):
+            report = diagnostics.check_on_start(state)
+        sequences.assert_not_called()
+        self.assertFalse(report)
+        self.assertEqual(output.getvalue(), "")
+        state.points = [ClickPoint(500, 500, "weit weg", 7)]
+        with patch.object(diagnostics, "get_virtual_desktop", return_value=(0, 0, 100, 100)), \
+                redirect_stdout(output):
+            report = diagnostics.check_on_start(state)
+        self.assertTrue(report)
+        self.assertIn("weit weg", output.getvalue())
+
+    def test_ocr_ohne_backend_liest_nichts_und_waehlt_sonst_das_beste(self):
+        with patch.object(ocr, "_easyocr_available", False), \
+                patch.object(ocr, "_tesseract_available", False), \
+                self.assertNoLogs("autoclicker", "ERROR"):
+            self.assertEqual(ocr.available_backends(), [])
+            self.assertFalse(ocr.is_available())
+            self.assertEqual(ocr.read_text(object()), [])
+        with patch.object(ocr, "_easyocr_available", False), \
+                patch.object(ocr, "_tesseract_available", True), \
+                patch.object(ocr, "_read_tesseract", return_value=[("Boss", 0.9)]) as tess:
+            self.assertEqual(ocr.read_text("bild", languages=["de"]), [("Boss", 0.9)])
+        tess.assert_called_once_with("bild", ["de"], 0.3)
+        with patch.object(ocr, "_easyocr_available", True), \
+                patch.object(ocr, "_tesseract_available", True):
+            self.assertEqual(ocr._select_backend(), ocr.BACKEND_EASYOCR)
+            self.assertEqual(ocr.available_backends(),
+                             [ocr.BACKEND_EASYOCR, ocr.BACKEND_TESSERACT])
+
+    def test_laufstatus_schreibfehler_haelt_den_worker_nicht_auf(self):
+        from autoclicker.runtime import status
+        state = AutoClickerState()
+        with patch.object(status, "_state", {}), patch.object(status, "_last", 0.0), \
+                patch.object(status, "atomic_write", side_effect=OSError("Platte voll")) as write:
+            try:
+                status.write_status(state, {"phase": "Loop 1"}, immediately=True)
+            except OSError:
+                self.fail("ein Schreibfehler des Laufstatus drang bis in den Worker")
+            # Gedrosselt wird nur das Schreiben, eingeführt wird trotzdem.
+            status.write_status(state, {"block": 3})
+            self.assertEqual(write.call_count, 1)
+            self.assertEqual((status._state.get("phase"), status._state.get("block")),
+                             ("Loop 1", 3))
+            write.side_effect = None
+            status.write_status(state, {"block": 4}, immediately=True)
+            self.assertEqual(write.call_count, 2)
+            written = json.loads(write.call_args.args[1])
+        self.assertEqual((written["phase"], written["block"]), ("Loop 1", 4))
+
+    # --- Restliche Lücke: Briefkasten-Befehle in handlers.py ---
+
+    def test_zeitplan_aus_dem_studio_nicht_neben_lauf_countdown_oder_ohne_sequenz(self):
+        from autoclicker import handlers
+        cases = {"Lauf": dict(is_running=True), "Countdown": dict(countdown_active=True),
+                 "Aufnahme": dict(recording_active=True)}
+        for label, fields in cases.items():
+            with self.subTest(label):
+                state = AutoClickerState()
+                for key, value in fields.items():
+                    setattr(state, key, value)
+                with patch.object(handlers, "load_sequence_file",
+                                  return_value=Sequence("Raid")), \
+                        patch.object(handlers, "activate_sequence") as activate, \
+                        patch.object(handlers, "_start_schedule") as start, \
+                        patch("sys.stdout"):
+                    handlers.command_schedule(state, {"file": "s.json", "time": "10:00"})
+                activate.assert_not_called()
+                start.assert_not_called()
+        state = AutoClickerState()
+        with patch.object(handlers, "load_sequence_file", return_value=None), \
+                patch.object(handlers, "activate_sequence") as activate, \
+                patch.object(handlers, "_start_schedule") as start, patch("sys.stdout"):
+            handlers.command_schedule(state, {"file": "kaputt.json", "time": "10:00"})
+        activate.assert_not_called()
+        start.assert_not_called()
+        seq = Sequence("Raid")
+        with patch.object(handlers, "load_sequence_file", return_value=seq), \
+                patch.object(handlers, "activate_sequence") as activate, \
+                patch.object(handlers, "_start_schedule") as start, patch("sys.stdout"):
+            handlers.command_schedule(state, {"file": "raid.json", "time": "10:00"})
+        activate.assert_called_once_with(state, seq)
+        start.assert_called_once_with(state, "10:00")
+        self.assertTrue(state.run_from_studio)
+
+    def test_stelle_zeigen_bewegt_die_maus_nie_waehrend_eines_laufs(self):
+        from autoclicker import handlers
+        for running in (True, False):
+            with self.subTest(running=running):
+                state = AutoClickerState()
+                state.is_running = running
+                with patch.object(handlers, "set_cursor_pos") as move, \
+                        patch.object(handlers, "get_screen_pixel", return_value=(1, 2, 3)), \
+                        patch("sys.stdout"):
+                    handlers.command_show(state, {"x": 10, "y": "20", "color": [1, 2, 3]})
+                    handlers.command_show(state, {"x": "links", "y": 20})
+                self.assertEqual(move.call_args_list, [] if running else [((10, 20),)])
+
+    def test_studio_aufnahme_nicht_neben_lauf_und_zyklen_nie_negativ(self):
+        from autoclicker import handlers
+        from autoclicker.editors import sequence_recorder
+        for fields in ({"is_running": True}, {"recording_active": True}):
+            state = AutoClickerState()
+            for key, value in fields.items():
+                setattr(state, key, value)
+            with patch.object(sequence_recorder, "start_recording") as start, \
+                    patch("sys.stdout"):
+                handlers.command_recording(state, {"name": "A", "cycles": 2})
+            start.assert_not_called()
+        for raw, cycles in ((-3, 0), ("viele", 0), ("4", 4)):
+            state = AutoClickerState()
+            with patch.object(sequence_recorder, "start_recording") as start, \
+                    patch("sys.stdout"):
+                handlers.command_recording(state, {"name": " Raid ", "cycles": raw})
+            start.assert_called_once_with(state, name="Raid", cycles=cycles, description="")
+
+    def test_studio_schrittmodus_aus_gibt_den_wartenden_block_frei(self):
+        from autoclicker import handlers
+        state = AutoClickerState()
+        with patch("sys.stdout"):
+            handlers.command_manual(state, {})
+        self.assertTrue(state.step_mode and state.step_via_studio)
+        self.assertFalse(state.step_command_event.is_set())
+        with patch("sys.stdout"):
+            handlers.command_manual(state, {})
+        self.assertFalse(state.step_mode or state.step_via_studio)
+        self.assertEqual(state.step_command, "continue")
+        self.assertTrue(state.step_command_event.is_set())
+
+    def test_skip_trifft_nur_einen_laufenden_lauf_oder_die_klick_runde(self):
+        from autoclicker import handlers
+        from autoclicker.editors import reclick
+        state = AutoClickerState()
+        with patch("sys.stdout"):
+            handlers.handle_skip(state)
+        self.assertFalse(state.skip_event.is_set())
+        state.is_running = True
+        with patch("sys.stdout"):
+            handlers.handle_skip(state)
+        self.assertTrue(state.skip_event.is_set())
+        state = AutoClickerState()
+        state.is_running = True
+        state.reclick_active = True
+        with patch.object(reclick, "reclick_skip") as round_skip, patch("sys.stdout"):
+            handlers.handle_skip(state)
+        round_skip.assert_called_once_with(state)
+        self.assertFalse(state.skip_event.is_set())
+
+    def test_maus_parken_vor_dem_scan_an_stelle_oder_bildschirmmitte(self):
+        with patch.object(item_scan, "set_cursor_pos") as move, \
+                patch.object(item_scan, "get_screen_center", return_value=(960, 540)), \
+                patch.object(item_scan.time, "sleep"):
+            for park in (None, False, (), (5, "7"), True, [1, 2, 3]):
+                item_scan._park_mouse_for_scan(park)
+        self.assertEqual([c.args for c in move.call_args_list],
+                         [(5, 7), (960, 540), (960, 540)])
+
+    def test_boss_scan_fragt_llm_und_ocr_nur_mit_beiden_schaltern(self):
+        state = AutoClickerState()
+        boss = BossProfile(name="Drache")
+        state.boss_scans["Farm"] = BossScanConfig(
+            name="Farm", scan_region=(0, 0, 10, 10), bosses=[boss], use_llm=True, use_ocr=True)
+        self.assertEqual(boss_detection.execute_boss_scan(state, "Fehlt"), (False, None))
+        with patch.object(boss_detection, "take_screenshot", return_value=None), \
+                patch.object(boss_detection, "_boss_detectors") as detectors:
+            self.assertEqual(boss_detection.execute_boss_scan(state, "Farm"), (False, None))
+        detectors.assert_not_called()
+        seen = []
+
+        def detectors(state_, snap, img, debug, ocr_active, llm_active):
+            seen.append((ocr_active, llm_active))
+            return [lambda: None, lambda: boss]
+
+        for llm_on, ocr_on in ((False, False), (True, True)):
+            state.config.llm_enabled, state.config.ocr_enabled = llm_on, ocr_on
+            with patch.object(boss_detection, "take_screenshot", return_value="bild"), \
+                    patch.object(boss_detection, "_boss_detectors", side_effect=detectors):
+                self.assertEqual(boss_detection.execute_boss_scan(state, "Farm"), (True, boss))
+        self.assertEqual(seen, [(False, False), (True, True)])
+
+    # --- Restliche Lücke: Grössenzweige beim Template-Vergleich, Fensteraufnahme ---
+
+    def _match(self, image_size, *, resize=True, report=True, confidence=0.95):
+        from types import SimpleNamespace
+        fake_cv2 = SimpleNamespace(cvtColor=lambda array, code: array, COLOR_RGB2BGR=4,
+                                   error=RuntimeError)
+        fake_np = SimpleNamespace(array=lambda image: image)
+        template = SimpleNamespace(shape=(10, 10, 3))
+        image = SimpleNamespace(shape=image_size + (3,))
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(imaging, "OPENCV_AVAILABLE", True), \
+                patch.object(imaging, "NUMPY_AVAILABLE", True), \
+                patch.object(imaging, "cv2", fake_cv2, create=True), \
+                patch.object(imaging, "np", fake_np, create=True), \
+                patch.object(imaging, "_load_template", return_value=template), \
+                patch.object(imaging, "_template_at_size", return_value=template) as resized, \
+                patch.object(imaging, "_template_confidence",
+                             return_value=(confidence, (1, 2))) as compared, \
+                patch.object(imaging, "_report_size_once") as reported:
+            result = imaging.match_template_in_image(
+                image, "bogen.png", 0.8, resize_template=resize,
+                report_size_mismatch=report, template_root=folder)
+        return result, resized, compared, reported
+
+    def test_vorlage_anderer_groesse_wird_angepasst_oder_ohne_vergleich_verworfen(self):
+        result, resized, compared, _reported = self._match((12, 14), resize=False)
+        self.assertEqual(result, (False, 0.0, None))
+        resized.assert_not_called()
+        compared.assert_not_called()
+        result, resized, compared, _reported = self._match((12, 14))
+        self.assertEqual(result, (True, 0.95, (1, 2)))
+        self.assertEqual(resized.call_args.args[2:], (14, 12))
+        result, resized, _compared, _reported = self._match((10, 10))
+        self.assertEqual(result, (True, 0.95, (1, 2)))
+        resized.assert_not_called()
+
+    def test_groessenmeldung_nur_bei_fehlschlag_mit_abweichender_groesse(self):
+        result, _resized, _compared, reported = self._match((12, 14), confidence=0.1)
+        self.assertEqual(result, (False, 0.1, None))
+        reported.assert_called_once_with("bogen.png", (10, 10, 14, 12), 0.1)
+        for size, report in (((12, 14), False), ((10, 10), True)):
+            _result, _resized, _compared, reported = self._match(size, report=report,
+                                                                 confidence=0.1)
+            reported.assert_not_called()
+
+    def test_fensteraufnahme_faellt_bei_schwarzem_bild_auf_den_sichtbaren_bereich(self):
+        direct = ("direkt", (1, 2, 3, 4))
+        with patch.object(imaging, "take_window_screenshot", return_value=direct), \
+                patch.object(imaging, "is_blank", return_value=False), \
+                patch.object(imaging, "take_screenshot") as desktop:
+            self.assertEqual(imaging.take_consistent_window_screenshot(7),
+                             ("direkt", (1, 2, 3, 4), ""))
+        desktop.assert_not_called()
+        self.assertIsNone(imaging.take_consistent_window_screenshot(0))
+        with patch.object(imaging, "take_window_screenshot", return_value=direct), \
+                patch.object(imaging, "is_blank", return_value=True), \
+                patch.object(imaging, "get_client_rect_by_handle", return_value=[5, 6, 7, 8]), \
+                patch.object(imaging, "take_screenshot", return_value="schirm") as desktop:
+            image, rect, note = imaging.take_consistent_window_screenshot(7)
+        self.assertEqual((image, rect), ("schirm", (5, 6, 7, 8)))
+        self.assertIn("nichts davor", note)
+        desktop.assert_called_once_with([5, 6, 7, 8])
+        with patch.object(imaging, "take_window_screenshot", return_value=None), \
+                patch.object(imaging, "get_client_rect_by_handle", return_value=None):
+            self.assertIsNone(imaging.take_consistent_window_screenshot(7))
+        with patch.object(imaging, "take_window_screenshot", return_value=None), \
+                patch.object(imaging, "get_client_rect_by_handle", return_value=(0, 0, 9, 9)), \
+                patch.object(imaging, "take_screenshot", return_value=None):
+            self.assertIsNone(imaging.take_consistent_window_screenshot(7))
+
+
+class ToolScriptTest(unittest.TestCase):
+    """Restliche Lücke: die Werkzeuge `tools/migrate.py` und `tools/llm_bench.py`."""
+
+    def test_migrate_ohne_write_ist_ein_trockenlauf(self):
+        from tools import migrate
+        result = Mock(changed=[Path("sequences/a/sequence.json")], newer=[], skipped=[],
+                      changed_count=1, current=3)
+        for argv, expected in ((["migrate.py"], False), (["migrate.py", "--write"], True)):
+            with patch.object(sys, "argv", argv), \
+                    patch.object(migrate, "collect_files", return_value=["x"]), \
+                    patch.object(migrate, "sweep", return_value=result) as sweep, \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(migrate.main(), 0)
+            sweep.assert_called_once_with(write=expected)
+            self.assertEqual("Nichts geschrieben" in out.getvalue(), not expected)
+        result.skipped = [Path("kaputt.json")]
+        with patch.object(sys, "argv", ["migrate.py"]), \
+                patch.object(migrate, "collect_files", return_value=["x"]), \
+                patch.object(migrate, "sweep", return_value=result), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(migrate.main(), 1)
+
+    def test_bench_mehrheit_zaehlt_nur_genannte_namen(self):
+        from tools import llm_bench
+        answers = iter([("Eiche", ""), (None, "Zeitüberschreitung"), ("Birke", ""),
+                        ("Eiche", "")])
+        self.assertEqual(llm_bench.with_votes(lambda: next(answers), 4), ("Eiche", ""))
+        answers = iter([(None, "kein Bild"), (None, "leer")])
+        self.assertEqual(llm_bench.with_votes(lambda: next(answers), 2), (None, "kein Bild"))
+        self.assertEqual(llm_bench.with_votes(lambda: ("x", ""), 0), (None, ""))
+
+    def test_bench_schneidet_nur_slots_innerhalb_des_bildes_aus(self):
+        from tools import llm_bench
+        cut = []
+
+        class Photo:
+            width, height = 100, 80
+
+            def crop(self, box):
+                cut.append(box)
+                return Mock(convert=lambda mode: ("ausschnitt", box))
+
+        catalog = Mock(match=lambda name: name.title() if name != "Unbekannt" else None)
+        scan = {"image": "bild.png", "tolerance": 0.8, "templates": "t",
+                "items": {"Unbekannt": {"template": "u.png"}, "eiche": {"template": "e.png"}},
+                "slots": {
+                    "innen": {"scan_region": [110, 220, 150, 260]},
+                    "links raus": {"scan_region": [90, 220, 130, 260]},
+                    "rechts raus": {"scan_region": [180, 220, 210, 260]},
+                    "ohne Region": {},
+                    "zweiter": {"scan_region": [150, 220, 190, 270]},
+                }}
+        with patch.object(llm_bench, "load_photo", return_value=(Photo(), 100, 200)), \
+                patch("autoclicker.runtime.item_scan._check_profile_match",
+                      return_value=True) as match:
+            samples = llm_bench.samples_from_slots(scan, catalog, Mock(), limit=5)
+            self.assertEqual(cut, [(10, 20, 50, 60), (50, 20, 90, 70)])
+            self.assertEqual([name for name, _crop in samples], ["Eiche", "Eiche"])
+            self.assertTrue(all(c.args[0].name == "eiche" for c in match.call_args_list))
+            cut.clear()
+            self.assertEqual(len(llm_bench.samples_from_slots(scan, catalog, Mock(), limit=1)), 1)
+            self.assertEqual(cut, [(10, 20, 50, 60)])
+        with patch.object(llm_bench, "load_photo", return_value=None), \
+                self.assertRaises(SystemExit):
+            llm_bench.samples_from_slots(scan, catalog, Mock(), limit=5)
+
+
+def json_load(path):
+    import json
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
