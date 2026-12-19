@@ -22,6 +22,8 @@ Nur Standardbibliothek, kein Netz: die Buecher holt `analysis.py`.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
+from fractions import Fraction
 from dataclasses import dataclass
 
 try:
@@ -136,18 +138,79 @@ def _offers(item: SacrificeItem, depth: dict) -> list[tuple[float, float, int, S
             for price, amount in sell_levels_from_depth(depth) if amount >= 1]
 
 
-def cheapest_purchase(offers: list, required: int) -> dict | None:
-    """Kauft von unten durchs Buch, bis ``required`` RP zusammen sind.
+def _optimal_counts(levels: list, required: int) -> dict | None:
+    """Exakter Einkauf ganzer Stuecke mit begrenztem Vorrat je Preisstufe.
 
-    None, wenn die Angebote nicht reichen: ein Preis fuer die halbe Menge saehe
-    aus wie einer fuer die ganze.
+    Die Stufen stehen aufsteigend nach Gold je RP. Mit Bruchteilen waere
+    der Einkauf in dieser Reihenfolge optimal. Seine Kosten sind daher
+    eine Untergrenze fuer jede ganzzahlige Ergaenzung eines Teilkaufs.
+    Summen bis zu jeder Stufe machen diese Grenze binaer durchsuchbar.
     """
+    # Ganze Preiseinheiten halten auch bei gleichen RP/Gold die Grenze exakt.
+    prices = [Fraction(str(offer[1])) for offer in levels]
+    scale = math.lcm(*(price.denominator for price in prices))
+    prices = [int(price * scale) for price in prices]
+    unit = math.gcd(*prices)
+    powers, costs = [0], [0]
+    for price, (_, _, amount, item) in zip(prices, levels):
+        powers.append(powers[-1] + amount * item.power)
+        costs.append(costs[-1] + amount * price)
+    if powers[-1] < required:
+        return None
+
+    best, purchase = None, None
+    # Pro Stufe zuerst so viele Stuecke wie sinnvoll, danach eines weniger.
+    # Der Stapel vermeidet ein Rekursionslimit bei tiefen Buechern.
+    stack = [(0, required, 0, {}, None)]
+    seen = {}
+    while stack:
+        i, need, spent, chosen, limit = stack.pop()
+        if need <= 0:
+            if best is None or spent < best:
+                best, purchase = spent, chosen
+            continue
+        if i == len(levels):
+            continue
+        _, _, amount, item = levels[i]
+        price = prices[i]
+        if limit is None:
+            if seen.get((i, need), math.inf) <= spent:
+                continue
+            seen[i, need] = spent
+            limit = min(amount, (need + item.power - 1) // item.power)
+
+        rest = need - limit * item.power
+        total = spent + limit * price
+        if rest > 0:
+            target = powers[i + 1] + rest
+            end = bisect_left(powers, target, i + 2)
+            if end == len(powers):
+                continue
+            lower = total + costs[end - 1] - costs[i + 1]
+            # Auf die kleinste zahlbare Einheit aufrunden.
+            numerator = (target - powers[end - 1]) * prices[end - 1]
+            denominator = levels[end - 1][3].power * unit
+            lower += ((numerator + denominator - 1) // denominator) * unit
+            # Weniger von dieser guenstigen Stufe macht die Untergrenze
+            # nur hoeher. Auch alle kleineren Mengen entfallen damit.
+            if best is not None and lower >= best:
+                continue
+        if limit:
+            stack.append((i, need, spent, chosen, limit - 1))
+        stack.append((i + 1, rest, total, {**chosen, i: limit} if limit else chosen, None))
+    return purchase
+
+
+def cheapest_purchase(offers: list, required: int) -> dict | None:
+    """Guenstigster Einkauf aus den vorliegenden Angeboten, sonst None."""
+    levels = sorted(offers, key=lambda o: (Fraction(str(o[1])) / o[3].power, o[1]))
+    chosen = _optimal_counts(levels, required)
+    if not chosen:
+        return None
     power = gold = 0
     bought: dict[str, dict] = {}
-    for _, price, amount, item in sorted(offers, key=lambda offer: (-offer[0], offer[1])):
-        if power >= required:
-            break
-        pieces = min(amount, math.ceil((required - power) / item.power))
+    for index, pieces in chosen.items():
+        _, price, _, item = levels[index]
         power += pieces * item.power
         gold += pieces * price
         line = bought.setdefault(item.name, {"item": item.name, "pieces": 0, "up_to": 0,
@@ -156,8 +219,6 @@ def cheapest_purchase(offers: list, required: int) -> dict | None:
         line["up_to"] = price
         line["gold"] += pieces * price
         line["power"] += pieces * item.power
-    if power < required:
-        return None
     return {"gold": gold, "power": power, "rp_per_gold": power / gold,
             "buy": sorted(bought.values(), key=lambda line: -line["gold"])}
 

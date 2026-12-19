@@ -103,7 +103,7 @@ _build_rev = [n for n in _ast_rev.walk(_fn_rev) if isinstance(n, _ast_rev.Call)
             and getattr(n.func, "id", "") == "ItemScanConfig"]
 check("edit_item_scan baut genau eine Config", len(_build_rev) == 1)
 _handed_over = {k.arg for k in _build_rev[0].keywords}
-_expected = {f.name for f in _dc_rev.fields(ItemScanConfig)} - {"slot_names", "item_names"}
+_expected = {f.name for f in _dc_rev.fields(ItemScanConfig) if f.init}
 check(f"und uebergibt jedes Feld der Dataclass (fehlt: "
       f"{sorted(_expected - _handed_over) or 'nichts'})", _handed_over == _expected)
 
@@ -3677,7 +3677,7 @@ from autoclicker.models import (ItemScanConfig as _ISC5, BossScanConfig as _BSC5
 
 # Abgeleitete Felder - stehen bewusst nicht in der Datei (siehe CLAUDE.md)
 _SCAN_TRANSIENT = {
-    "ItemScanConfig": {"slots", "items", "owner_sequence"},
+    "ItemScanConfig": {"slots", "items", "owner_sequence", "source_digest"},
     "BossScanConfig": {"bosses"},                # eigene Liste, eigener Serialisierer
     "IconScanConfig": {"action_x", "action_y"},  # aus action_point_id
 }

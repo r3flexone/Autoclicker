@@ -2,6 +2,7 @@
 Item-Scan-Konfigurationen (eine JSON pro Scan unter item_scans/).
 """
 
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -31,16 +32,17 @@ def save_item_scan(config: ItemScanConfig) -> bool:
         return False
 
 
-def load_item_scan_file(filepath: Path, owner: str = "") -> Optional[ItemScanConfig]:
+def load_item_scan_file(filepath: Path, owner: str = "", *, raw: bytes | None = None) -> Optional[ItemScanConfig]:
     """Lädt eine Item-Scan Konfiguration.
 
     Slots und Items werden vollständig aus derselben Scan-Datei geladen; der Scan
     ist damit unabhängig von allen anderen Scans.
     """
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        config = _item_scan_from_dict(data)
+        if raw is None:
+            raw = Path(filepath).read_bytes()
+        config = _item_scan_from_dict(json.loads(raw.decode("utf-8")))
+        config.source_digest = hashlib.sha256(raw).hexdigest()
         config.owner_sequence = owner or filepath.parent.parent.name
         return config
 

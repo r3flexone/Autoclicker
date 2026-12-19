@@ -54,7 +54,7 @@ class _View:
 class _Fix:
     """Neu ausgerichtete Slots eines Scans, noch nicht gespeichert."""
     owner: str
-    file: str                   # `file_key()` der Scan-Datei beim Ausrichten
+    file: str                   # `file_key()` der Scan-Datei beim Laden
     slots: list
     window: tuple | None
     image: object
@@ -135,7 +135,6 @@ class RoundScans:
 
     def _realign(self, name: str, view: _View, result: SlotCheck) -> str:
         """Die Slots auf ihr neues Raster — sofort, gespeichert wird später."""
-        from ._round_result import file_key
         plan = result.plan
         moved = {id(slot): (region, click) for slot, region, click in plan.moves}
         new = [replace(slot, scan_region=moved[id(slot)][0], click_pos=moved[id(slot)][1])
@@ -144,7 +143,7 @@ class RoundScans:
         earlier = self.fixes.get(name)
         self.fixes[name] = _Fix(
             owner=config.owner_sequence, slots=copy.deepcopy(new), window=view.window,
-            file=earlier.file if earlier else file_key(_scan_file(config.owner_sequence, name)),
+            file=config.source_digest,
             image=view.image, origin=view.origin)
         regions = [s.scan_region for s in view.slots + new if s.scan_region]
         marks = [s for s in view.slots if s.scan_region]
@@ -244,10 +243,10 @@ class RoundScans:
         return {name: fix for name, fix in self.fixes.items() if name not in dropped}
 
     def outdated(self, off) -> str:
-        """Ein Scan, dessen Datei sich seit dem Ausrichten geändert hat — oder ""."""
+        """Ein Scan, dessen Datei sich seit dem Laden geändert hat — oder ""."""
         from ._round_result import file_key
         return next((name for name, fix in self.chosen(off).items()
-                     if file_key(_scan_file(fix.owner, name)) != fix.file), "")
+                     if not fix.file or file_key(_scan_file(fix.owner, name)) != fix.file), "")
 
     def save(self, off) -> "list | None":
         """Schreibt die Ausrichtungen. Gibt die alten Inhalte zurück (für
@@ -256,13 +255,21 @@ class RoundScans:
         before = []
         for name, fix in self.chosen(off).items():
             path = _scan_file(fix.owner, name)
-            # Frisch von der Platte: nur die Lage ändert sich, sonst nichts.
-            config = load_item_scan_file(path, fix.owner) if path is not None else None
-            if config is None:
+            # Prüfung, Rücksicherung und Änderung beziehen sich auf dieselben Bytes.
+            try:
+                original = path.read_bytes() if path is not None else None
+            except OSError:
+                original = None
+            config = (load_item_scan_file(path, fix.owner, raw=original)
+                      if original is not None else None)
+            if (config is None or config.source_digest != fix.file
+                    or config.slot_names != [slot.name for slot in fix.slots]):
                 restore_files(before)
                 return None
-            before.append((path, path.read_bytes()))
-            config.slots = copy.deepcopy(fix.slots)
+            before.append((path, original))
+            for slot, moved in zip(config.slots, fix.slots):
+                slot.scan_region = moved.scan_region
+                slot.click_pos = moved.click_pos
             if fix.window is not None:
                 config.capture_window_rect = tuple(fix.window)
             if not save_item_scan(config):

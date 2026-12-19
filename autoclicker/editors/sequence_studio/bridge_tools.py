@@ -737,51 +737,33 @@ class BridgeToolsMixin:
                            "Sequenz läuft einmal ab und zeigt dir jeden Punkt."}
 
     def reclick_end(self, data: Optional[dict] = None) -> dict:
-        """Die Runde beenden bzw. ihre Liste übernehmen oder verwerfen (`discard`).
-
-        Ein Knopf, der etwas anfängt, muss es auch beenden können. Ohne das bleibt
-        man mit einem scharfen Maus-Hook sitzen und der Frage, wie man ihn wieder
-        los wird — die Antwort stand nur im Konsolenfenster.
-
-        **Beenden speichert nie.** Läuft die Runde noch, endet sie nur, und die
-        Liste der Änderungen steht da. Erst der zweite Aufruf übernimmt sie —
-        ohne die abgewählten Einträge (`off`) und mit den geänderten
-        Wartezeiten (`delays`, so wie sie getippt wurden).
-
-        Ob überhaupt eine Runde läuft, weiss dieser Prozess nicht (der Zustand
-        liegt im `AutoClickerState` drüben). Deshalb wird der Befehl immer
-        abgelegt, und der Hauptprozess sagt, was er vorgefunden hat — das ist
-        ehrlicher, als hier zu raten und den Knopf womöglich zu sperren, während
-        sehr wohl eine Runde läuft.
-        """
+        """Die Absicht des Knopfs bleibt auch beim Wechsel zur Liste erhalten."""
         from ...mailbox import send_command
-        discard = bool((data or {}).get("discard"))
-        # Warum verworfen wurde, weiss nur der Aufrufer — der Hauptprozess kann
-        # den Knopf nicht vom geschlossenen Fenster unterscheiden.
-        reason = str((data or {}).get("reason") or "button")
+        data = data or {}
+        if data.get("discard"):
+            review = self.reclick_status().get("review") or []
+            pending = any(row.get("kind") not in ("problem", "hint") for row in review)
+            if not send_command("reclick_discard", reason=str(data.get("reason") or "button")):
+                return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
+            self._reclick_started = False
+            if review and not pending:
+                return {"ok": True, "message": "Liste geschlossen."}
+            return {"ok": True, "message": "Verworfen — sequence.json bleibt, wie sie war."}
+        if not data.get("apply"):
+            if not send_command("reclick_stop"):
+                return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
+            return {"ok": True, "message": "Runde wird beendet — danach prüfst du die Liste."}
         delays = {}
-        for key, text in ((data or {}).get("delays") or {}).items():
+        for key, text in (data.get("delays") or {}).items():
             value, problem = parse_non_negative_float(
                 str(text).replace(",", "."), "Die Wartezeit")
             if problem:
                 return {"ok": False, "message": problem}
             delays[str(key)] = value
-        off = [str(key) for key in (data or {}).get("off") or ()]
-        review = self.reclick_status().get("review") or []
-        # Dieselbe Regel wie `RoundResult.pending`: ein Grund ist keine Änderung.
-        pending = any(row.get("kind") not in ("problem", "hint") for row in review)
-        if not send_command("reclick_stop", discard="1" if discard else "0",
-                            reason=reason, off=off, delays=delays):
+        off = [str(key) for key in data.get("off") or ()]
+        if not send_command("reclick_apply", off=off, delays=delays):
             return {"ok": False, "message": "Befehl konnte nicht abgelegt werden."}
-        if discard:
-            self._reclick_started = False
-            if review and not pending:
-                return {"ok": True, "message": "Liste geschlossen."}
-            return {"ok": True, "message": "Verworfen — sequence.json bleibt, wie sie war."}
-        # Ob das Speichern geklappt hat, sagt der Stand, den der Hauptprozess
-        # danach schreibt — hier ist nur der Auftrag unterwegs.
-        return {"ok": True, "message": ("Wird übernommen …" if review else
-                                        "Runde wird beendet — danach prüfst du die Liste.")}
+        return {"ok": True, "message": "Wird übernommen …"}
 
     def reclick_edit(self, data: Optional[dict] = None) -> dict:
         """„Klick fehlt“ bzw. „Klick weg“ — dieselben Griffe wie die Hotkeys.

@@ -639,6 +639,9 @@ class ItemScanConfig:
     capture_window_rect: Optional[tuple[int, int, int, int]] = None
     owner_sequence: str = field(default="", repr=False, compare=False)
 
+    # Nur im Speicher: genau der Stand, aus dem die Klick-Runde ihre Slots hat.
+    source_digest: str = field(default="", init=False, repr=False, compare=False)
+
     @property
     def slot_names(self) -> list[str]:
         """Abgeleitete Namen; die Objekte selbst sind die einzige Wahrheit."""

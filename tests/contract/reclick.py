@@ -780,12 +780,12 @@ _hd.handle_quit(_s10)
 check("das Beenden des Programms verwirft die Runde", _s10.reclick_active is False)
 check("und lässt die Punkte stehen", (_s10.points[0].x, _s10.points[0].y) == (100, 100))
 
-# Und der Weg des geschlossenen Fensters: verwerfen=1 im Briefkasten-Befehl.
-from autoclicker.handlers import command_reclick_stop as _bns
+# Und der Weg des geschlossenen Fensters: eigener Befehl zum Verwerfen.
+from autoclicker.handlers import command_reclick_discard as _bns
 
 _s11 = _simple(_ST(), "Studio", [_point(1, 100, 100), _point(2, 200, 200)])
 _quiet(_correct, _s11, 1, 700, 700, None)
-_bns(_s11, {"discard": "1", "reason": "window"})
+_bns(_s11, {"reason": "window"})
 check("der Studio-Abbruch verwirft", (_s11.points[0].x, _s11.points[0].y) == (100, 100))
 check("und beendet die Runde", _s11.reclick_active is False)
 
@@ -797,7 +797,7 @@ def _discard_text(reason):
     st = _simple(_ST(), "Grund", [_point(1, 10, 10), _point(2, 20, 20)])
     buffer = _io_nk.StringIO()
     with _cl_nk.redirect_stdout(buffer):
-        _bns(st, dict({"discard": "1"}, **({"reason": reason} if reason else {})))
+        _bns(st, {"reason": reason} if reason else {})
     return buffer.getvalue()
 
 
@@ -1885,8 +1885,11 @@ check("und im Speicher steht wieder der alte Stand",
       and _seq_r.loop_phases[0].steps[0].x == 100)
 
 # Der Weg aus dem Studio: abgewählt sind die Stelle und das Entfernen.
-_quiet(_hd.command_reclick_stop, _sr,
-       {"discard": "0", "off": ["point-1", "step-1"], "delays": {"step-0": 3.5}})
+_quiet(_hd.command_reclick_stop, _sr, {})
+check("verspätetes Fertig lässt die Liste offen und speichert nichts",
+      _nk.review_open(_sr) and _file_r("Liste").read_bytes() == _bytes_r)
+_quiet(_hd.command_reclick_apply, _sr,
+       {"off": ["point-1", "step-1"], "delays": {"step-0": 3.5}})
 _steps_r, _pos_r, _disk_r = _on_disk("Liste")
 check("abgewählt bleibt die Stelle, wo sie war", _pos_r[1] == (100, 100))
 check("abgewählt bleibt der Klick in der Sequenz", _steps_r == [1, 4, 2, 3])
@@ -1916,7 +1919,7 @@ _quiet(_save_st, _other_r, _file_r("Liste3"))
 check("eine inzwischen geänderte Sequenz wird nicht überschrieben",
       not _quiet(_nk.apply_review, _sr) and _on_disk("Liste3")[1][3] == (333, 300)
       and _on_disk("Liste3")[1][1] == (100, 100) and "geändert" in _state()["note"])
-_quiet(_hd.command_reclick_stop, _sr, {"discard": "1"})
+_quiet(_hd.command_reclick_discard, _sr, {})
 check("verwerfen schliesst die Liste, ohne zu schreiben",
       not _nk.review_open(_sr) and _state()["discarded"] is True
       and _state()["review"] == [] and _on_disk("Liste3")[0] == [1, 2, 3])

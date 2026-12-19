@@ -292,8 +292,9 @@ RP umgesetzt wurden – `bronze_platebody` stand bei 5,6 RP pro Gold, getragen v
 NPC für 250 g nimmt, verdient auch ohne Ritual daran. Verkauft wird trotzdem zu dem Preis
 (die `green_leather_trousers` lagen auch im 30-Tage-Schnitt bei 131 g).
 
-**Ritual_Einkauf** geht über alle Items hinweg: immer das billigste Angebot zuerst, bis
-die RP eines Rituals zusammen sind. Reichen die Angebote nicht, steht dort kein Preis.
+**Ritual_Einkauf** minimiert die Goldkosten für das jeweilige Ritual über alle
+geprüften Angebote. Dabei zählen nur ganze Stücke und die tatsächlich angebotenen
+Mengen. Reichen die Angebote nicht, steht dort kein Preis.
 
 Angesehen werden die Bücher der `RITUAL_CANDIDATES` (40) billigsten Items je Weg. Was
 davon nicht ohnehin schon für die Farm-Rechnung geholt wurde, kostet je Item einen

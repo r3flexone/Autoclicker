@@ -7547,7 +7547,7 @@ function marketRenderPurchase(target) {
   target.replaceChildren(el("div", {class: "section sticky"},
     heading("EINKAUF FÜR EIN RITUAL",
       "Was du sofort kaufen musst, um die Ritual Power für ein Ritual zusammenzubekommen "
-      + "— über alle Items hinweg das billigste Angebot zuerst.", "market-purchase")));
+      + "— die günstigste Kombination ganzer Stücke aus den geprüften Angeboten.", "market-purchase")));
   const bodyEl = el("div", {class: "section growing"});
   for (const r of rituals)
     bodyEl.appendChild(el("button", {class: "rep-session" + (r === chosen ? " on" : ""),
@@ -9219,7 +9219,7 @@ function toolsBuildReclick() {
   strip.appendChild(el("button", {
     class: "btn primary rc-pending",
     onclick: () => callTool("reclick_end",
-      {off: [...toolsReclickChoice.off], delays: {...toolsReclickChoice.delays}}),
+      {apply: true, off: [...toolsReclickChoice.off], delays: {...toolsReclickChoice.delays}}),
     title: "Schreibt alles Angehakte in die Sequenz",
   }, "Übernehmen"));
   strip.appendChild(el("button", {

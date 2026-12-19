@@ -1302,6 +1302,16 @@ class RitualPowerTest(unittest.TestCase):
         self.assertIsNone(quiet["order_rp_per_gold"])
         self.assertEqual(quiet["traded_day"], 66)
 
+    def test_einkauf_beruecksichtigt_ganze_stuecke_und_vorrat(self):
+        a = ritual.SacrificeItem(1, "A", 1, 1, 60)
+        b = ritual.SacrificeItem(2, "B", 1, 1, 100)
+        offers = [(12, 5, 2, a), (100 / 9, 9, 1, b)]
+        # Zwei A liefern mehr RP pro Gold, aber ein einziges B reicht.
+        self.assertEqual(ritual.cheapest_purchase(offers, 100)["gold"], 9)
+        self.assertEqual(ritual.cheapest_purchase(offers, 160)["gold"], 14)
+        self.assertEqual(ritual.cheapest_purchase(offers, 200)["gold"], 19)
+        self.assertIsNone(ritual.cheapest_purchase(offers, 221))
+
     def test_einkauf_nimmt_ueber_alle_items_das_billigste(self):
         """7.045 RP je Symbol: zu 7.045 g genau 1 RP je Gold - teurer als die
         Robe zu 100 g, billiger als die zu 200 g."""

@@ -6,6 +6,8 @@ from ._bridge import Window, main, make_expect, sandbox
 
 
 def setup():
+    # Auch beim Einzelstart muss schon der Import den leeren Teilen-Ordner sehen.
+    sandbox("rauch_teilen_")
     from autoclicker.editors.sequence_studio.bridge import StudioBridge
     from autoclicker.models import (
         AutoClickerState, ClickPoint, LoopPhase, Sequence, SequenceStep,
@@ -14,7 +16,6 @@ def setup():
         list_available_sequences, save_sequence_file, sequence_file,
     )
 
-    sandbox("rauch_teilen_")
     st = AutoClickerState()
     seq = Sequence(name="Farm", loop_phases=[LoopPhase(name="A", steps=[
         SequenceStep(point_id=1, delay_before=3.0), SequenceStep(point_id=2)])],

@@ -1285,42 +1285,29 @@ DISCARD_REASON = {
 
 
 def command_reclick_stop(state: AutoClickerState, arguments: dict) -> None:
-    """Beendet eine laufende Klick-Runde — übernehmen oder verwerfen.
+    """Fertig beendet nur den Lauf, auch wenn der Befehl verspätet ankommt."""
+    from .editors.reclick import reclick_running, stop_reclick
+    if reclick_running(state):
+        stop_reclick(state, "im Studio beendet")
 
-    Gestartet wird sie aus dem Studio, beendet ging bisher nur ueber die Taste.
-    Ein Knopf, der etwas anfaengt, aber nicht aufhoeren kann, laesst einen mit
-    einem scharfen Maus-Hook sitzen und der Frage, wie man ihn wieder los wird.
 
-    `discard=1` ist der Weg des geschlossenen Fensters: die Runde gehoert dem
-    Studio, und wer es zumacht, hat sie nicht uebernommen. Geschrieben wird
-    ausschliesslich auf ausdrueckliches Uebernehmen — und das heisst: die Liste
-    der beendeten Runde (`off` = abgewählte Einträge, `delays` = geänderte
-    Wartezeiten). Läuft sie noch, endet sie erst einmal nur.
+def command_reclick_apply(state: AutoClickerState, arguments: dict) -> None:
+    """Nur der ausdrückliche Auftrag aus der Liste darf speichern."""
+    from .editors.reclick import apply_review
+    apply_review(state, arguments.get("off") or (), arguments.get("delays"))
 
-    `stop_reclick()` meldet selbst, was passiert ist; laeuft gar keine Runde,
-    kehrt es wortlos zurueck - deshalb sagt es hier jemand.
-    """
-    from .editors.reclick import apply_review, discard_review, review_open, stop_reclick
-    discard = str(arguments.get("discard") or "") in ("1", "true", "True")
-    # **Der Grund kommt vom Aufrufer.** Hier stand fuer JEDES Verwerfen die
-    # Meldung „Studio geschlossen — Runde verworfen" — auch dann, wenn das
-    # Fenster offen stand und jemand einfach auf „Verwerfen" gedrueckt hatte.
-    # Wer das liest und weiss, dass er nichts geschlossen hat, sucht den Fehler
-    # an der falschen Stelle: es sieht aus, als haette sich die Runde von selbst
-    # beendet.
+
+def command_reclick_discard(state: AutoClickerState, arguments: dict) -> None:
+    """Verwerfen kommt vom Knopf oder vom Schliessen des Fensters."""
+    from .editors.reclick import discard_review, stop_reclick
     reason = str(arguments.get("reason") or "button")
     why = DISCARD_REASON.get(reason, DISCARD_REASON["button"])
     with state.lock:
         running = state.reclick_active
-    if running and discard:
+    if running:
         stop_reclick(state, why, keep=False)
-    elif running:
-        stop_reclick(state, "im Studio beendet")
-    elif discard:
+    else:
         discard_review(state, why)
-    elif not apply_review(state, arguments.get("off") or (), arguments.get("delays")):
-        if not review_open(state):
-            print(f"\n{info('Es laeuft keine Klick-Runde.')}")
 
 
 def command_reclick_edit(state: AutoClickerState, arguments: dict) -> None:
@@ -1389,6 +1376,8 @@ COMMANDS = {
     "quit_program": command_quit,
     "reclick": command_reclick,
     "reclick_stop": command_reclick_stop,
+    "reclick_apply": command_reclick_apply,
+    "reclick_discard": command_reclick_discard,
     "reclick_edit": command_reclick_edit,
     "block_test": command_step_test,
 }

@@ -362,7 +362,7 @@ else:
 
         _clicked = []
 
-        def _run(name, picture):
+        def _run(name, picture, before_scan=None):
             """Eine ganze Runde: P1 klicken, scannen, P2 klicken."""
             from autoclicker.persistence import (
                 activate_sequence, load_sequence_file, save_sequence_file, sequence_file)
@@ -389,6 +389,8 @@ else:
                     if state.reclick_check is not None and state.reclick_answer is None:
                         break
                     _time.sleep(0.01)
+                if before_scan:
+                    before_scan()
                 _nk._set_point(state, 120, 610, _GROUND)
                 if thread is not None:
                     thread.join(20)
@@ -410,6 +412,17 @@ else:
         try:
             from autoclicker.persistence import load_item_scan_file, load_sequence_file
             from autoclicker.persistence import sequence_dir, sequence_file
+            def _disable_slot():
+                from autoclicker.persistence import save_item_scan
+                config = load_item_scan_file(_file("Parallel"), "Parallel")
+                config.slots[0].enabled = False
+                save_item_scan(config)
+
+            _parallel, _, _ = _run("Parallel", _scene(items={3: _bow}, **_moved), _disable_slot)
+            check("auch vor dem Ausrichten deaktivierte Slots bleiben deaktiviert",
+                  _parallel.reclick_review.scans.outdated([]) == "Inventar"
+                  and not _quiet(_nk.apply_review, _parallel)
+                  and not load_item_scan_file(_file("Parallel"), "Parallel").slots[0].enabled)
             _st, _seq, _out = _run("Raid", _scene(items={3: _bow}, **_moved))
             _at = _slots(**_moved)[3].click_pos
             check("der Lauf richtet aus, klickt das Item an der neuen Stelle und geht weiter",

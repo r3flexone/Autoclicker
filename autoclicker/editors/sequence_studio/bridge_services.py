@@ -443,6 +443,7 @@ class BridgeServicesMixin:
                                    "recording_stop",
                                    "quit_program",
                                    "reclick", "reclick_stop", "reclick_edit",
+                                   "reclick_apply", "reclick_discard",
                                    "block_test", "start_from",
                                    "record_from")
 
