@@ -55,12 +55,27 @@ def _run_key(row: dict) -> str:
     return str(row.get("run_id") or row.get("date") or "")
 
 
+def _separate_products(rows: list) -> None:
+    """Bei Namenskollisionen die ID auch im Auswahlfeld und Verlauf zeigen."""
+    identities = {}
+    for row in rows:
+        if row.get("item_id") is not None:
+            identities.setdefault(row.get("item"), set()).add(row["item_id"])
+    for row in rows:
+        name = row.get("item")
+        if len(identities.get(name, ())) > 1 and row.get("item_id") is not None:
+            suffix = f" (#{row['item_id']})"
+            row["item"] = name + suffix
+            if row.get("product"):
+                row["product"] += suffix
+
+
 def _ritual(raw) -> dict:
     """RP pro Gold aus der Datei, oder `{}`: ein Lauf von davor kennt es nicht."""
-    if not isinstance(raw, dict) or not raw.get("items"):
+    if not isinstance(raw, dict) or not (raw.get("items") or raw.get("rituals")):
         return {}
     return {"lot": raw.get("lot") or 0,
-            "items": [z for z in raw["items"] if isinstance(z, dict)],
+            "items": [z for z in raw.get("items") or [] if isinstance(z, dict)],
             "rituals": [z for z in raw.get("rituals") or [] if isinstance(z, dict)]}
 
 
@@ -99,6 +114,7 @@ class BridgeMarketMixin:
         summary, error = self._market_read()
         latest = summary.get("top", [])
         history = summary.get("history", [])
+        _separate_products(latest + history)
         runs = self._market_runs(summary.get("created", ""), latest, history)
         if self._market_choice not in {r["id"] for r in runs}:
             self._market_choice = ""
@@ -110,7 +126,7 @@ class BridgeMarketMixin:
             self._market_item = items[0] if items else ""
         return {
             "file": MARKET_SUMMARY_FILE,
-            "available": bool(latest or history),
+            "available": bool(latest or history or summary.get("ritual")),
             "error": error,
             "created": summary.get("created", ""),
             "top": top,

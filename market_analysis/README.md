@@ -193,7 +193,9 @@ Weicht das Orderbuch stark vom Listenpreis ab, sagt die Bewertung das dazu: Bulk
 und Orderbuch sind zwei Momentaufnahmen.
 
 Standardmäßig misst die Analyse alle auf dem Papier rentablen Kandidaten
-(`REASON_CANDIDATES = 0`). Ist das beste Gebot nach wenigen Stücken aufgebraucht,
+(`REASON_CANDIDATES = 0`). Mit `RANKING_BASIS = "patience"` prüft sie auch
+Ketten mit einem Sofortverlust und handelbare Produkte ohne Gebot, wenn es ein
+Verkaufsangebot gibt. Ist das beste Gebot nach wenigen Stücken aufgebraucht,
 kann ein zunächst niedriger platziertes Farmziel gewinnen. Die parallelen Abrufe
 (`ORDERBOOK_PARALLEL`) brauchen bei gedrosselter API mehrere Minuten. Ein positiver
 Wert für `REASON_CANDIDATES` begrenzt die Anzahl. `SHOW_REASON_ANALYSIS = False`
@@ -644,8 +646,9 @@ und `Lager zum Ø …`, `_bonus_cells`). Jede Gegenrechnung verkauft die Produkt
 ohne das betreffende Upgrade in dasselbe Orderbuch. Die Differenz zum Ertrag mit
 Upgrade ergibt den Bonus. Haben Haupt- und Nebenprodukt dieselbe Item-ID, teilen sie
 sich die verfügbaren Gebote. Der Trank bringt direkt Gold. `product` enthält den Namen, unter dem das Item verkauft
-wird, wo er vom Rezept abweicht (`oak` → `oak_log`, `product_names()`); Schlüssel bleibt
-das Rezept.
+wird, wo er vom Rezept abweicht (`oak` → `oak_log`, `product_names()`); `item_id` unterscheidet
+gleichnamige Rezepte. Das Studio zeigt bei Namenskollisionen die ID mit an.
+Ältere Daten ohne ID behalten ihren Rezeptnamen.
 
 **Der 24-h-Test** (`gold_24h`, `price_24h` samt `_low`/`_high`, `day_share`, `day_verdict`;
 im Blatt „Begründung" die Spalten „Gold/h über 24 h", „Ø/Tiefster/Höchster Preis über
@@ -656,6 +659,9 @@ davon ≥ 90 % des Stundenwerts, heisst das „ok", ab 70 % „knapp", darunter 
 ~8 h war der eine Käufer bedient (238.111 statt 322.155 Gold/h über den Tag). Der Rang
 bleibt bei einer Stunde. Der mittlere Stückpreis gilt für die verkauften Stücke.
 Ein Rest ohne Käufer bringt im Stundenertrag null Gold.
+
+Reicht nur eine Kombination mehrerer Items für das kleinste Ritual, bleibt der
+Einkauf auch ohne Einzelrangliste in Excel und im Studio sichtbar.
 
 Unter `ritual` steht **RP pro Gold** des Laufs (`items`, `rituals`; s. „Ritual Power").
 Es ist dieselbe Auswertung wie in den beiden Excel-Blättern, ohne Verlauf.

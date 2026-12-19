@@ -172,7 +172,7 @@ def patience_analysis(depth: dict | None, top_bid: float, units_per_hour: float,
     if offers:
         price = max(min(p for p, _ in offers) - 1, top_bid)
     elif top_bid > 0:
-        price = depth.get(COMPREHENSIVE_AVG_FIELDS["Avg30D"]) or top_bid
+        price = max(top_bid, depth.get(COMPREHENSIVE_AVG_FIELDS["Avg30D"]) or 0)
     else:
         return dict(NO_PATIENCE)
     if price <= 0:

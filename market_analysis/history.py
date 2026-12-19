@@ -26,6 +26,7 @@ Drei Regeln tragen das Modul:
 from __future__ import annotations
 
 import hashlib
+from dataclasses import asdict, is_dataclass
 import json
 import os
 import sqlite3
@@ -42,6 +43,25 @@ except ImportError:  # direkter Skriptstart
 # `runs.notiz` steht nur noch da, weil bestehende Datenbanken die Spalte haben: der
 # Code schreibt sie nicht mehr (sie bekommt ihren Standardwert), und ein INSERT ohne
 # sie geht auf alten wie auf frischen Dateien.
+DAILY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS daily (
+    tag       TEXT NOT NULL,
+    item      TEXT NOT NULL,
+    item_id   INTEGER,
+    laeufe    INTEGER NOT NULL,
+    bid       REAL, ask REAL,
+    npc_preis REAL,
+    kosten_h  REAL,
+    gold_h    REAL,
+    gold_h_real REAL,
+    trank_h   REAL,
+    gold_h_standard REAL,
+    lager_h   REAL,
+    werkzeug_h REAL,
+    PRIMARY KEY (tag, item, item_id)
+);
+"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,22 +106,7 @@ CREATE TABLE IF NOT EXISTS orderbook (
     menge   REAL NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS daily (
-    tag       TEXT NOT NULL,
-    item      TEXT NOT NULL,
-    item_id   INTEGER,
-    laeufe    INTEGER NOT NULL,
-    bid       REAL, ask REAL,
-    npc_preis REAL,
-    kosten_h  REAL,
-    gold_h    REAL,
-    gold_h_real REAL,
-    trank_h   REAL,
-    gold_h_standard REAL,
-    lager_h   REAL,
-    werkzeug_h REAL,
-    PRIMARY KEY (tag, item)
-);
+""" + DAILY_SCHEMA + """
 
 CREATE INDEX IF NOT EXISTS idx_items_item ON items(item);
 CREATE INDEX IF NOT EXISTS idx_items_tag  ON items(tag);
@@ -176,6 +181,12 @@ def config_hash(source=cfg) -> str:
 
 def _hashable(value):
     """Floats runden, damit 0.6749999 und 0.675 nicht zwei Konfigurationen sind."""
+    if is_dataclass(value):
+        value = asdict(value)
+    if isinstance(value, dict):
+        return {key: _hashable(v) for key, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_hashable(v) for v in value]
     if isinstance(value, bool) or value is None:
         return value
     if isinstance(value, float):
@@ -196,9 +207,24 @@ def open_db(path: str | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
-    _add_missing(conn)
-    conn.commit()
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _add_missing(conn)
+        _upgrade_daily_key(conn)
     return conn
+
+
+def _upgrade_daily_key(conn: sqlite3.Connection) -> None:
+    """Gleichnamige Produkte brauchen auch nach der Verdichtung eigene Zeilen."""
+    columns = list(conn.execute("PRAGMA table_info(daily)"))
+    if any(row["name"] == "item_id" and row["pk"] for row in columns):
+        return
+    conn.execute("ALTER TABLE daily RENAME TO daily_old")
+    conn.execute(DAILY_SCHEMA)
+    names = ", ".join(row["name"] for row in conn.execute("PRAGMA table_info(daily)"))
+    conn.execute(f"INSERT INTO daily ({names}) SELECT {names} FROM daily_old")
+    conn.execute("DROP TABLE daily_old")
+    conn.execute("CREATE INDEX idx_daily_item ON daily(item)")
 
 
 def _add_missing(conn: sqlite3.Connection) -> None:
@@ -326,11 +352,11 @@ def condense_until(conn: sqlite3.Connection, limit_day: str) -> int:
         INSERT OR REPLACE INTO daily
             (tag, item, item_id, laeufe, bid, ask, npc_preis, kosten_h, gold_h, gold_h_real,
              trank_h, gold_h_standard, lager_h, werkzeug_h)
-        SELECT tag, item, MAX(item_id), COUNT(*),
+        SELECT tag, item, item_id, COUNT(*),
                AVG(bid), AVG(ask), AVG(npc_preis), AVG(kosten_h),
                AVG(gold_h), AVG(gold_h_real), AVG(trank_h), AVG(gold_h_standard),
                AVG(lager_h), AVG(werkzeug_h)
-        FROM items WHERE tag < ? GROUP BY tag, item
+        FROM items WHERE tag < ? GROUP BY tag, item, item_id
     """, (limit_day,))
     return cur.rowcount
 
@@ -373,12 +399,13 @@ def trend_rows(conn: sqlite3.Connection, item: str, limit: int = 30) -> list:
     from_items = ", ".join(columns)
     from_daily = ", ".join(c if c in daily_columns else f"NULL AS {c}" for c in columns)
     lines = conn.execute(f"""
-        SELECT tag, {from_items}, 'detail' AS quelle
-        FROM items WHERE item = ?
-        UNION ALL
-        SELECT tag, {from_daily}, 'tag' AS quelle
-        FROM daily WHERE item = ?
-        ORDER BY tag DESC LIMIT ?
+        SELECT tag, item_id, {from_items}, quelle FROM (
+            SELECT i.tag, i.item_id, {from_items}, 'detail' AS quelle, r.ts, i.run_id
+            FROM items i JOIN runs r ON r.id = i.run_id WHERE i.item = ?
+            UNION ALL
+            SELECT tag, item_id, {from_daily}, 'tag', NULL, NULL
+            FROM daily WHERE item = ?
+        ) ORDER BY tag DESC, ts DESC, run_id DESC LIMIT ?
     """, (item, item, max(1, limit))).fetchall()
     return [dict(z) for z in lines]
 
@@ -394,7 +421,7 @@ def summary_rows(conn: sqlite3.Connection, runs: int, top: int) -> list:
         return []
     saved = conn.execute(
         "SELECT id, ts, uebersicht FROM runs "
-        "WHERE id IN (SELECT DISTINCT run_id FROM items) ORDER BY id DESC LIMIT ?", (runs,))
+        "WHERE uebersicht IS NOT NULL OR id IN (SELECT DISTINCT run_id FROM items) ORDER BY id DESC LIMIT ?", (runs,))
     lines = []
     for run in saved:
         if run["uebersicht"] is not None:
@@ -417,7 +444,7 @@ def _legacy_summary(conn: sqlite3.Connection, run, top: int) -> list:
     gespeichert waren.
     """
     rows = conn.execute("""
-        SELECT item, bid, gold_h_standard, gold_h_real, gold_h,
+        SELECT item, item_id, bid, gold_h_standard, gold_h_real, gold_h,
                trank_h, lager_h, werkzeug_h, verkaufsweg
         FROM items WHERE run_id = ? AND rang IS NOT NULL
           AND instr(COALESCE(warnungen, ''), ?) = 0
@@ -430,7 +457,7 @@ def _legacy_summary(conn: sqlite3.Connection, run, top: int) -> list:
         potion = row["trank_h"]
         both = gold + potion if gold is not None and potion is not None else None
         result.append({"run_id": f"sqlite-{run['id']}", "date": run["ts"].replace("T", " ")[:16],
-                       "place": place, "item": row["item"], "rank_gold": gold,
+                       "place": place, "item": row["item"], "item_id": row["item_id"], "rank_gold": gold,
                        "gear": gold, "with_potion": both, "potion": potion,
                        "source": "Orderbuch" if measured else "Papier",
                        "standard": row["gold_h_standard"], "sold_to": row["verkaufsweg"],

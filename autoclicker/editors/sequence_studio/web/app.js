@@ -7459,7 +7459,7 @@ let marketRitualBasis = "now";
 let marketRitual = "";
 
 function mktHasRitual() {
-  return !!(M.ritual && M.ritual.items && M.ritual.items.length);
+  return !!(M.ritual && (M.ritual.items?.length || M.ritual.rituals?.length));
 }
 
 /** Ohne RP-Daten (älterer Lauf) steht dort wieder die Farm-Rangliste. */
@@ -7556,7 +7556,7 @@ function marketRenderPurchase(target) {
       el("span", {class: "rep-session-bottom"}, mktShort(r.required) + " RP · "
         + (r.gold === null ? "zu wenig Angebote"
                            : mktGold(r.gold) + " g · " + mktRpPerGold(r.rp_per_gold) + " RP/g"))));
-  if (chosen && chosen.buy.length) {
+  if (chosen?.buy?.length) {
     const card = el("div", {class: "share-card"},
       el("span", {class: "heading"}, "EINKAUFSLISTE"));
     const highest = chosen.buy.reduce((m, z) => Math.max(m, z.gold), 0) || 1;

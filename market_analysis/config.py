@@ -413,7 +413,8 @@ NPC_MARKER_COLOR = "#d03b3b"          # reserviert: "NPC-Verkauf gleich gut oder
 # im Player Shop, statt zu unterstellen, dass alles zum besten Gebot weggeht.
 SHOW_REASON_ANALYSIS = True
 
-# 0 misst alle auf dem Papier rentablen Kandidaten. Wenn die Spitzengebote
+# 0 misst beim Sofortverkauf alle profitablen Ketten, mit Geduld auch die übrigen.
+# Wenn die Spitzengebote
 # wenig Volumen haben, kann ein zunächst niedriger platziertes Item die beste
 # Farm werden. Ein positives Limit beschränkt die Abrufe auf die ersten N.
 #
@@ -537,6 +538,8 @@ SUMMARY_HISTORY_RUNS = 30
 # Laeufe nicht mehr vergleichbar - und man sieht in der Historie, WARUM ein Item
 # ploetzlich anders dasteht, statt es dem Markt anzulasten.
 CONFIG_HASH_KEYS = [
+    "SKILLS", "SKILL_RELIABILITY", "SMELTING_MAGIC_EXCLUDED_ITEM_NAMES",
+    "SHOW_REASON_ANALYSIS", "REASON_CANDIDATES",
     "EQUIPMENT_BASE_BOOST", "EQUIPPED_TOOL_BONUS", "GLOVES_DOUBLE_CHANCE",
     "CLAN_GATHERERS_SPEED_BOOST", "XP_BOOST_TOTAL", "DAILY_XP_BOOST",
     "NPC_SELL_BOOST_MULTIPLIER", "PLAYER_MARKET_TAX", "PLAYER_MARKET_TAX_MIN_TOTAL",

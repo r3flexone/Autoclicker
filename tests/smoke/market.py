@@ -308,6 +308,20 @@ def run():
                "zurück bei den Farmen fehlen Rangliste oder Verlauf")
         error.extend(f.error)
 
+    # Jede Preisstufe allein reicht nicht, zusammen gibt es einen Einkauf.
+    from autoclicker.editors.sequence_studio.bridge_market import MARKET_SUMMARY_FILE
+    b = setup()
+    path = Path(MARKET_SUMMARY_FILE)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["ritual"]["items"] = []
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with Window(b) as f:
+        f.tab("market")
+        f.click_text("#mkt-middle .mkt-topic button", "Ritual Power")
+        expect("156 Stück" in f.text("#mkt-right"),
+               "Ohne Einzelrangliste fehlt der gemischte Einkauf")
+        error.extend(f.error)
+
     # **Durchgelaufen ist grün und ohne Ausgabe**; abgebrochen zeigt die Zeilen.
     from autoclicker.editors.sequence_studio.bridge_market import MARKET_LOG_FILE
 

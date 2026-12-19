@@ -122,6 +122,14 @@ try:
     check("bei einem älteren Lauf steht es nicht: es sind die Preise des letzten",
           _b.market_data({"run": "mitte"})["ritual"] == {})
 
+    _mixed = [{"item": "Erz", "item_id": n, "place": n} for n in (1, 2)]
+    _file.write_text(json.dumps({"top": _mixed, "history": _mixed,
+                                 "ritual": {"items": [], "rituals": [{"gold": 10}]}}), encoding="utf-8")
+    _z = _b.market_data({"run": ""})
+    check("Einkauf ohne Einzelrangliste bleibt sichtbar", _z["ritual"]["rituals"] == [{"gold": 10}])
+    check("gleichnamige Produkte haben getrennte Verläufe",
+          len(set(_z["items"])) == 2 and [r["item_id"] for r in _z["series"]] == [1])
+
     _file.write_text("{halb", encoding="utf-8")
     _z = _b.market_data()
     check("eine kaputte Datei wird gemeldet, nicht als leer verschwiegen",

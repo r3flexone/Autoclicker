@@ -50,14 +50,19 @@ class PowerCurve:
         settings = (game.get("SharedSettings") or {}).get("Settings") or {}
         raw = settings.get("RitualPowerCurveSettings") or {}
         try:
-            return cls(reference_value=float(raw["RitualPowerRefBaseValue"]),
+            curve = cls(reference_value=float(raw["RitualPowerRefBaseValue"]),
                        reference_multiplier=float(raw["RitualPowerRefMultiplier"]),
                        exponent=float(raw["RitualPowerExponentK"]),
                        minimum=float(raw["RitualPowerMinMultiplier"]),
                        maximum=float(raw["RitualPowerMaxMultiplier"]),
                        overall=float(raw["GlobalRitualPowerMultiplier"]))
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             return None
+        if (not all(math.isfinite(v) and v >= 0 for v in vars(curve).values())
+                or curve.reference_value == 0 or curve.overall == 0
+                or curve.maximum < curve.minimum):
+            return None
+        return curve
 
 
 def ritual_power(base_value: float, modifier: float, curve: PowerCurve) -> int:

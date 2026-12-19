@@ -737,6 +737,11 @@ class OrderbookTest(unittest.TestCase):
     def test_orderbook_walk_reference_values(self):
         self.assertEqual(walk_orderbook([(90, 5), (100, 2)], 4), (380.0, 4, 90))
 
+    def test_ohne_angebote_bleibt_das_gebot_die_untergrenze(self):
+        depth = {COMPREHENSIVE_AVG_FIELDS["Avg30D"]: 70}
+        result = patience_analysis(depth, 100, 10, 0)
+        self.assertEqual((result["price"], result["gold_h"]), (100, 990))
+
     def test_patience_and_trend_reference_values(self):
         depth = {
             "lowestSellPricesWithVolume": [{"key": 120, "value": 10}],
@@ -995,6 +1000,56 @@ class HistoryTest(unittest.TestCase):
                 raise RuntimeError("Abbruch mitten im Lauf")
         self.assertEqual(history.last_runs(self.conn), [])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 0)
+
+    def test_trend_sortiert_am_selben_tag_nach_uhrzeit_und_lauf(self):
+        for hour, gold in [(8, 1), (12, 2), (12, 3), (10, 4)]:
+            with history.run_ctx(self.conn, datetime(2026, 1, 1, hour)) as run:
+                history.write_items(self.conn, run, [self._row(gold_h=gold)])
+        trend = history.trend_rows(self.conn, "oak", limit=3)
+        self.assertEqual([r["gold_h"] for r in trend], [3, 2, 4])
+
+    def test_verdichtung_behaelt_uebersicht_und_trennt_gleichnamige_items(self):
+        old = datetime.now() - timedelta(days=cfg.HISTORY_DETAIL_DAYS + 2)
+        summary = [{"item": "oak", "item_id": 1, "gear": 200}]
+        with history.run_ctx(self.conn, old, summary=summary) as run:
+            history.write_items(self.conn, run, [self._row(item_id=1, gold_h=200),
+                                                 self._row(item_id=2, gold_h=400)])
+        history.tidy_up(self.conn)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 0)
+        self.assertEqual(history.summary_rows(self.conn, 1, 5), summary)
+        self.assertEqual({r["item_id"]: r["gold_h"] for r in history.trend_rows(self.conn, "oak")},
+                         {1: 200, 2: 400})
+
+    def test_bestehende_tageswerte_ueberstehen_den_neuen_schluessel(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "alt.db")
+            conn = sqlite3.connect(path)
+            conn.executescript(history.SCHEMA.replace("PRIMARY KEY (tag, item, item_id)",
+                                                      "PRIMARY KEY (tag, item)"))
+            conn.execute("INSERT INTO daily (tag,item,item_id,laeufe,gold_h) "
+                         "VALUES ('2026-01-01','oak',1,1,200)")
+            conn.commit()
+            conn.close()
+            conn = history.open_db(path)
+            try:
+                conn.execute("INSERT INTO daily (tag,item,item_id,laeufe,gold_h) "
+                             "VALUES ('2026-01-01','oak',2,1,400)")
+                self.assertEqual(sorted(r["gold_h"] for r in history.trend_rows(conn, "oak")), [200, 400])
+            finally:
+                conn.close()
+
+    def test_config_hash_erfasst_skill_ausnahmen_und_verlaesslichkeit(self):
+        from dataclasses import replace
+        before = history.config_hash()
+        with patch.dict(cfg.SKILLS, Mining=replace(cfg.SKILLS["Mining"], equipment_speed_boost=0.123)):
+            self.assertNotEqual(before, history.config_hash())
+        with patch.dict(cfg.SKILL_RELIABILITY, Mining=(0.5, "Test")):
+            self.assertNotEqual(before, history.config_hash())
+        with patch.object(cfg, "SMELTING_MAGIC_EXCLUDED_ITEM_NAMES", ("probe",)):
+            self.assertNotEqual(before, history.config_hash())
+        with patch.object(cfg, "SKILLS", dict(reversed(list(cfg.SKILLS.items())))):
+            self.assertEqual(before, history.config_hash())
 
     def test_config_hash_aendert_sich_mit_den_annahmen(self):
         class Other:
@@ -1524,6 +1579,117 @@ class MeasurementRankingTest(unittest.TestCase):
             save_history.assert_called_once()
             save_stats.assert_called_once()
             self.assertTrue(os.path.isfile(_analysis.MARKET_VALUE_PATH))
+
+    def test_excel_abbruch_erhaelt_alte_datei_und_originalfehler(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.xlsx"
+            _pd.DataFrame({"alt": [42]}).to_excel(path)
+            before = path.read_bytes()
+            with patch.object(_analysis, "_write_overview", side_effect=OSError("Platte voll")):
+                with self.assertRaisesRegex(OSError, "Platte voll"):
+                    _analysis.export_excel(_pd.DataFrame(), _pd.DataFrame(), path)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_gleichnamige_produkte_bleiben_bis_zur_historie_getrennt(self):
+        recipes = {i: _recipe("Erz", "Mining", i, 6000) for i in (100, 200)}
+        chain = _analysis.build_chain_df(recipes, MARKET, INFO, {})
+        rec = _analysis.build_recommendation_df(chain)
+        def book(i):
+            return {"highestBuyPricesWithVolume": [{"key": i, "value": 100000}]}
+        with patch.object(_analysis, "fetch_orderbook_depth", side_effect=book):
+            reason, books = _analysis.build_reason_df(rec, chain)
+        rec, reason = _analysis.sort_by_measurement(rec, reason)
+        self.assertEqual(list(rec["ItemID"]), [200, 100])
+        self.assertEqual([z["item_id"] for z in books], [200, 100])
+        self.assertEqual(list(rec["Erlös pro Stück"]), [198, 99])
+        summary = _analysis.build_summary_df(rec, df_reason=reason, products=_analysis.product_names(chain, INFO))
+        hour, day = _analysis.build_excel_rankings(summary, chain, rec, reason)
+        self.assertEqual(list(hour["Produkt"]), ["tuna", "yew_log"])
+        self.assertEqual(list(day["ItemID"]), [200, 100])
+        self.assertEqual([z["item_id"] for z in _analysis._summary_records(summary)], [200, 100])
+        rows = _analysis.history_rows(chain, reason, rec)
+        self.assertEqual({z["item_id"]: z["rang"] for z in rows}, {100: 2, 200: 1})
+
+    def test_geduld_misst_auch_verlust_und_fehlendes_gebot(self):
+        recipe = _recipe("Probe", "Mining", 800, 36000)
+        recipe.update(base_time_ms=36000, item_amount=1, costs=[{"Item": GOLD_ITEM_ID, "Amount": 10}])
+        for bid in (0, 5):
+            market = {800: dict(buy=bid, buyVol=500, sell=21, sellVol=250, avg=15)}
+            with (patch.object(_analysis, "RANKING_BASIS", "patience"),
+                  patch.object(_analysis, "fetch_orderbook_depth",
+                               return_value=_ritual_book([(21, 250)], average=15, bid=bid))):
+                chain = _analysis.build_chain_df({800: recipe}, market, {}, {})
+                rec = _analysis.build_recommendation_df(chain)
+                self.assertLess(rec.iloc[0]["Gold/h"], 0)
+                reason, _ = _analysis.build_reason_df(rec, chain)
+                self.assertEqual(reason.iloc[0]["Gold/h mit Geduld"], 980)
+
+    def test_marktantwort_prueft_zeilen_und_meldet_schemafehler(self):
+        with patch.object(_analysis, "_get_json") as request:
+            decode = request.return_value.json
+            decode.return_value = [None, {}, {"itemId": 1, "highestBuyPrice": None},
+                                   {"itemId": 2, "lowestSellPrice": 25},
+                                   *[{"itemId": i, "highestBuyPrice": v}
+                                     for i, v in enumerate([-1, "x", float("nan"), float("inf")], 10)]]
+            data = _analysis.load_market_map()
+            self.assertEqual(set(data), {1, 2})
+            self.assertEqual(_analysis.effective_sell_price(1, data, {}).price, 0)
+            self.assertEqual(data[2]["sell"], 25)
+            decode.return_value = [{"itemId": 1, "neuesFeld": 5}]
+            with self.assertRaises(RuntimeError):
+                _analysis.load_market_map()
+            decode.side_effect = ValueError("HTML")
+            with self.assertRaisesRegex(RuntimeError, "JSON"):
+                _analysis.load_market_map()
+
+    def test_defektes_orderbuch_bleibt_unbekannt_und_wird_erneut_abgerufen(self):
+        with (patch.object(_analysis, "_orderbook_cache", {}),
+              patch.object(_analysis.requests, "get") as get):
+            get.return_value.status_code = 200
+            good = _ritual_book([(5, 2)])
+            get.return_value.json.side_effect = [
+                {"highestBuyPricesWithVolume": [{"key": "x", "value": 2}]},
+                {cfg.COMPREHENSIVE_VOLUME_FIELD: -1}, {"itemId": 99}, good]
+            for _ in range(3):
+                self.assertIsNone(_analysis.fetch_orderbook_depth(17))
+            self.assertEqual(_analysis.fetch_orderbook_depth(17), good)
+
+    def test_jeder_lauf_beginnt_ohne_alte_buecher(self):
+        with (patch.object(_analysis, "_orderbook_cache", {17: {"alt": True}}),
+              patch.object(_analysis, "load_last_run_stats", return_value=None),
+              patch.object(_analysis, "OUTPUT_DIR", "."),
+              patch.object(_analysis, "load_market_map", side_effect=RuntimeError("offline"))):
+            self.assertEqual(_analysis.main(), 1)
+            self.assertEqual(_analysis._orderbook_cache, {})
+
+    def test_gueltiger_gemischter_einkauf_ohne_einzelrangliste_in_excel(self):
+        from openpyxl import load_workbook
+        items = {i: ritual.SacrificeItem(i, str(i), 1, 1, 60) for i in (1, 2)}
+        books = {i: _ritual_book([(5, 1)], average=5, traded=0) for i in items}
+        power = ritual.evaluate(items, books, [("Test", 100)], 100000)
+        self.assertEqual(power["items"], [])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "kauf.xlsx"
+            with _analysis._excel_writer(path) as writer:
+                _pd.DataFrame().to_excel(writer)
+                _analysis._write_ritual_sheets(writer, power)
+            book = load_workbook(path)
+            self.assertEqual(book["Ritual_Einkauf"]["C2"].value, 10)
+            self.assertEqual(book["Ritual_Einkauf"].max_row, 3)
+            book.close()
+
+    def test_defekte_ritualparameter_beenden_nur_die_ritualrechnung(self):
+        from copy import deepcopy
+        for value in (0, -1, float("inf"), float("nan"), "falsch"):
+            game = deepcopy(RITUAL_GAME)
+            settings = game["SharedSettings"]["Settings"]["RitualPowerCurveSettings"]
+            settings["RitualPowerRefBaseValue"] = value
+            self.assertIsNone(ritual.PowerCurve.from_game(game))
+            self.assertEqual(_analysis.build_ritual_power(game, {}), {})
+        game = deepcopy(RITUAL_GAME)
+        game["Items"]["Items"][0]["InvocationData"]["SacrificialPowerModifier"] = "kaputt"
+        self.assertEqual(_analysis.build_ritual_power(game, {}), {})
 
     def test_kandidaten_sind_alle_mit_gold_und_der_deckel_gilt(self):
         df = self._recommendation([
@@ -2266,7 +2432,7 @@ class MeasurementRankingTest(unittest.TestCase):
         chain = _pd.DataFrame({"Item": ["oak", "anglerfish", "fremd"],
                                "ItemID": [5, 9, 77]})
         info = {5: {"name": "oak_log"}, 9: {"name": "anglerfish"}}
-        self.assertEqual(_analysis.product_names(chain, info), {"oak": "oak_log"})
+        self.assertEqual(_analysis.product_names(chain, info), {5: "oak_log"})
 
     def test_excel_beginnt_mit_zusammenfassung_und_verlauf(self):
         summary = _analysis.build_summary_df(self._overview_rec())

@@ -335,8 +335,7 @@ def main():
         requested = {raw.get("ItemReward") for _, raw in found}
         selected = chain[chain["ItemID"].isin(requested)]
         reasons, _ = ma.build_reason_df(ma.build_recommendation_df(selected), selected)
-        ids = selected.set_index("Item")["ItemID"]
-        measurements = {ids[r["Item"]]: r["Gold/h realistisch"] for _, r in reasons.iterrows()}
+        measurements = dict(zip(reasons["ItemID"], reasons["Gold/h realistisch"]))
     for skill_name, raw in found:
         describe(skill_name, raw, market_map, item_info_map, variants, recipe_by_output,
                  fish_to_cooked, measurements)
