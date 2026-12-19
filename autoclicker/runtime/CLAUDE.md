@@ -391,6 +391,15 @@ feuert es nie.** Ausgelöst wird es an genau diesen Stellen:
 | Boss-Scan | kein Boss erkannt |
 | Icon-Scan | kein Icon erkannt |
 
+**Ein Scan, den es nicht gibt, ist kein „nichts erkannt“** (`_missing_scan()`
+in `_special_step`, seit 19.12.2026). Ein im Studio gelöschter Boss- oder
+Icon-Scan liess seine Blöcke stehen; `execute_*_scan` meldete „nicht gefunden“
+und gab „kein Treffer“ zurück, und das ELSE feuerte — etwa ein Klick. Ein
+fehlender Scan ist ein Fehler der Einrichtung, keine nicht erfüllte Bedingung:
+der Block wird übersprungen und gemeldet, ohne ELSE, wie bei einem fehlenden
+Punkt. Das Löschen im Studio nennt dazu die Blöcke, die den Scan noch rufen
+(`scan_users()` in `scan_contract.py`).
+
 Ein reiner Klick, eine Taste, ein Warten, ein Screenshot und auch der
 Boss-**Watcher** lösen es nicht aus: der Watcher läuft in seine eigenen Grenzen
 (max. Scans, Timeout) und macht danach weiter. `else_applies()` in

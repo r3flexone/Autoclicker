@@ -1054,6 +1054,16 @@ _SCAN_FIELDS = (
 )
 
 
+def _missing_scan(state: AutoClickerState, step: SequenceStep) -> "str | None":
+    """Der Boss-/Icon-Scan, auf den der Block zeigt und den es nicht gibt — sonst None."""
+    with state.lock:
+        if step.boss_scan and step.boss_scan not in state.boss_scans:
+            return f"Boss-Scan '{step.boss_scan}'"
+        if step.icon_scan and step.icon_scan not in state.icon_scans:
+            return f"Icon-Scan '{step.icon_scan}'"
+    return None
+
+
 def _scan_without_name(step: SequenceStep) -> "str | None":
     """Beschriftung der Scan-Art, wenn deren Name gesetzt aber leer ist."""
     for field, caption in _SCAN_FIELDS:
@@ -1235,6 +1245,16 @@ def _special_step(state: AutoClickerState, step: SequenceStep, phase: str,
                    f"{unfinished} ohne Konfiguration"))
         print(hint("       Im Sequenz-Editor oder -Studio eine Konfiguration "
                    "auswählen (angelegt mit CTRL+ALT+N)."))
+        return True
+
+    # Ein Boss-/Icon-Scan, den es nicht (mehr) gibt — im Studio gelöscht, Datei
+    # weg —, ist ein Fehler der Einrichtung, keine nicht erfüllte Bedingung. Als
+    # „nichts erkannt“ gelesen feuerte das ELSE (etwa ein Klick). Deshalb wie bei
+    # einem fehlenden Punkt: überspringen und melden, ohne ELSE.
+    missing = _missing_scan(state, step)
+    if missing is not None:
+        print(warn(f"[{phase}] Schritt {step_num}/{total_steps} übersprungen: "
+                   f"{missing} gibt es nicht (mehr)"))
         return True
 
     scan = _scan_handler(step)

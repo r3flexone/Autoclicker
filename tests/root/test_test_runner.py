@@ -124,6 +124,39 @@ class TestRunnerTest(unittest.TestCase):
             self.assertNotEqual(workdir, mutation_check.ROOT.resolve())
             self.assertFalse(workdir.exists(), "der Ordner wird danach geräumt")
 
+    def test_gegenproben_laufen_parallel_und_melden_in_fester_reihenfolge(self):
+        # Parallel werden die Fälle in beliebiger Reihenfolge fertig; gemeldet
+        # wird trotzdem in der von CASES, und ein roter Fall bleibt rot.
+        import threading
+        import time
+        from tests import mutation_check
+        names = list(mutation_check.CASES)[:4]
+        running, peak, lock = [0], [0], threading.Lock()
+
+        def run(command, cwd=None, **kwargs):
+            name = command[command.index("--case") + 1]
+            with lock:
+                running[0] += 1
+                peak[0] = max(peak[0], running[0])
+            time.sleep(0.05 * (len(names) - names.index(name)))
+            with lock:
+                running[0] -= 1
+            return Mock(returncode=int(name == names[1] and "mutated" in command),
+                        stdout="", stderr="")
+
+        argv = ["mutation_check", "--jobs", "4"]
+        for name in names:
+            argv += ["--case", name]
+        out = io.StringIO()
+        with patch.object(mutation_check.subprocess, "run", side_effect=run), \
+                patch.object(mutation_check.sys, "argv", argv), redirect_stdout(out):
+            self.assertEqual(mutation_check.main(), 1)
+        lines = [line for line in out.getvalue().splitlines()
+                 if line.startswith(("ERKANNT", "FEHLER"))]
+        self.assertEqual([line.split()[1].rstrip(":") for line in lines], names)
+        self.assertTrue(lines[1].startswith("FEHLER"))
+        self.assertGreater(peak[0], 1, "die Fälle liefen nacheinander")
+
     def test_rauchtests_starten_nicht_im_repo(self):
         # Sie importieren `autoclicker` vor ihrer eigenen Sandbox und lasen
         # dabei die echte `config.json` — lokal galten andere Werte als in der CI.

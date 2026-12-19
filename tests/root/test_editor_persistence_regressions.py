@@ -569,6 +569,26 @@ class StudioScanEditingTest(unittest.TestCase):
                 self.bridge.scan_undo()
                 self.assertEqual(sorted(scans()), ["Behalten", "Weg"])
 
+    def test_scan_loeschen_nennt_die_bloecke_die_ihn_noch_rufen(self):
+        # Ohne diese Zeile zeigen Blöcke nach dem Löschen still ins Leere; der Lauf
+        # überspringt sie. Gesagt wird es, solange STRG+Z noch hilft.
+        from autoclicker.models import SequenceStep
+        from autoclicker.editors.sequence_studio.model import LANE_LOOP, Lane
+        lane = Lane(LANE_LOOP, "Loop 1")
+        self.bridge.board.lanes.append(lane)
+        for kind in ("boss", "icon"):
+            with self.subTest(kind=kind):
+                getattr(self.bridge, f"{kind}_scan_new")({"name": "Weg"})
+                getattr(self.bridge, f"{kind}_scan_new")({"name": "Frei"})
+                lane.steps[:] = [SequenceStep(name="a"),
+                                 SequenceStep(name="b", **{f"{kind}_scan": "Weg"})]
+                delete = getattr(self.bridge, f"{kind}_scan_delete")
+                text = delete({"name": "Weg"})["status"]["text"]
+                self.assertIn(f"{lane.name} #2", text)
+                self.assertIn("übersprungen", text)
+                text = delete({"name": "Frei"})["status"]["text"]
+                self.assertNotIn("Noch benutzt", text)
+
     def test_slot_felder_aendern_nur_bei_echter_aenderung_und_normalisieren(self):
         slot = self.bridge.slots["A"]
         self.assertEqual(self.bridge.scan_slot_set(

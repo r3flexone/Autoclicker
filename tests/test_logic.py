@@ -1845,12 +1845,14 @@ def _else_fires(**kw):
     st.config.pixel_max_consecutive_timeouts = 0
     st.config.llm_watcher_max_scans = 1
     st.boss_scans = {"X": _BSC(name="X")} if (kw.get("boss_scan") or kw.get("boss_watcher")) else {}
+    # Den Scan gibt es — sonst wird der Block übersprungen, und ELSE feuert nie.
+    st.icon_scans = {"X": _IconSC(name="X")} if kw.get("icon_scan") else {}
     with _cl2.redirect_stdout(_io2.StringIO()):
         _RS.execute_step(st, step, 1, 2, "T")
     return (99, 99) in _else_clicks
 
 try:
-    from autoclicker.models import BossScanConfig as _BSC
+    from autoclicker.models import BossScanConfig as _BSC, IconScanConfig as _IconSC
     _cases = {
         "Farb-Trigger": dict(wait_condition=_WCx(pixel=(5, 5), color=(10, 10, 10))),
         "Item-Scan":    dict(item_scan="X"),

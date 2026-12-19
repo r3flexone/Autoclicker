@@ -1335,6 +1335,37 @@ class RuntimeHardeningTest(unittest.TestCase):
         shot.assert_called_once_with((0, 0, 9, 9))
         self.assertIs(match.call_args.args[1], image)
 
+    def test_fehlender_scan_ueberspringt_den_block_ohne_else(self):
+        # Ein im Studio gelöschter Boss-/Icon-Scan ist ein Fehler der Einrichtung,
+        # keine nicht erfüllte Bedingung: der Block wird übersprungen und gemeldet,
+        # das ELSE (hier ein Klick) feuert NICHT. Gegenprobe im selben Test: gibt
+        # es den Scan und erkennt er nichts, feuert das ELSE wie bisher.
+        from autoclicker.models import ElseConfig
+        cases = (("boss_scan", "boss_scans", BossScanConfig(name="X")),
+                 ("icon_scan", "icon_scans", IconScanConfig(name="X")))
+        for field, store, config in cases:
+            for exists in (False, True):
+                with self.subTest(field=field, exists=exists):
+                    state = AutoClickerState()
+                    if exists:
+                        setattr(state, store, {"X": config})
+                    step = SequenceStep(name="s", **{field: "X"})
+                    step.else_config = ElseConfig(action="click", point_id=9, x=99, y=99)
+                    out = io.StringIO()
+                    with patch.object(steps, "check_failsafe", return_value=False), \
+                            patch.object(steps, "execute_boss_scan",
+                                         return_value=(False, None)) as boss, \
+                            patch.object(steps, "execute_icon_scan",
+                                         return_value=False) as icon, \
+                            patch.object(steps, "execute_else_action",
+                                         return_value=True) as else_action, \
+                            redirect_stdout(out):
+                        self.assertTrue(steps.execute_step(state, step, 1, 1, "LOOP"))
+                    self.assertEqual(else_action.called, exists)
+                    self.assertEqual(boss.called or icon.called, exists)
+                    if not exists:
+                        self.assertIn("gibt es nicht", out.getvalue())
+
     def test_bestaetigungsklick_folgt_dem_item_und_entfaellt_bei_stopp(self):
         item = ItemProfile("Bogen", confirm_delay=0.5)
         item.confirm_point = ClickPoint(5, 6, "Ja", 3)
@@ -1600,6 +1631,20 @@ class RuntimeHardeningTest(unittest.TestCase):
                 item_scan._park_mouse_for_scan(park)
         self.assertEqual([c.args for c in move.call_args_list],
                          [(5, 7), (960, 540), (960, 540)])
+
+    def test_kaputte_parkposition_wird_beim_laden_der_config_abgewiesen(self):
+        # Eine von Hand verstellte Parkposition parkte still in der Bildschirmmitte.
+        # Jetzt fällt sie beim Laden auf „nicht parken“ und wird gemeldet; gültige
+        # Werte bleiben, wie sie sind.
+        from autoclicker.config import AppConfig
+        for value in (False, True, [10, 20], [10.0, 20.5], (3, 4)):
+            with self.subTest(value=value), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(AppConfig(scan_park_mouse=value).scan_park_mouse, value)
+            self.assertNotIn("korrigiert", out.getvalue())
+        for value in ([1, 2, 3], [1], "mitte", [1, "2"], [True, False], None, 5):
+            with self.subTest(value=value), redirect_stdout(io.StringIO()) as out:
+                self.assertIs(AppConfig(scan_park_mouse=value).scan_park_mouse, False)
+            self.assertIn("scan_park_mouse", out.getvalue())
 
     def test_boss_scan_fragt_llm_und_ocr_nur_mit_beiden_schaltern(self):
         state = AutoClickerState()

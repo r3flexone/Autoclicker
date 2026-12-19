@@ -98,6 +98,19 @@ def free_scan_name(base: str, inventory) -> str:
     return name
 
 
+def scan_users(board, kind: str, name: str) -> list[str]:
+    """Die Blöcke, die den Scan beim Namen rufen, als „Phase #Nr“.
+
+    Wer einen Scan löscht, soll wissen, welche Blöcke danach ins Leere
+    zeigen — der Lauf überspringt sie und meldet es, aber dann ist es zu spät.
+    """
+    fields = _REF_FIELDS.get(kind, ((), None))[0]
+    return [f"{lane.name} #{number}"
+            for lane in getattr(board, "lanes", [])
+            for number, step in enumerate(lane.steps, 1)
+            if any(getattr(step, field, None) == name for field in fields)]
+
+
 def rename_references(board, kind: str, old: str, new: str) -> int:
     """Zieht jede Sequenz-Referenz auf einen Scan nach. Gibt die Anzahl zurück.
 

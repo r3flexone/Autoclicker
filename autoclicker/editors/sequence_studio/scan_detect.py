@@ -48,6 +48,7 @@ from .scan_contract import (
     free_scan_name,
     rename_references,
     scan_name_taken,
+    scan_users,
     MIN_REGION,
     MODE_ACTION,
     MODE_REGION,
@@ -405,7 +406,8 @@ class ScanDetectMixin:
         self.boss_choice = ""
         return self._file_gone(self.filepath.parent / "boss_scans"
                                / f"{sanitize_filename(name)}.json",
-                               f"Boss-Scan '{name}'")
+                               f"Boss-Scan '{name}'",
+                               scan_users(self.board, "boss", name))
 
     # ----------------------------------------------------------- Einzelbosse
 
@@ -612,7 +614,8 @@ class ScanDetectMixin:
         self.icon_open = next(iter(self.icon_scans), "")
         return self._file_gone(self.filepath.parent / "icon_scans"
                                / f"{sanitize_filename(name)}.json",
-                               f"Icon-Scan '{name}'")
+                               f"Icon-Scan '{name}'",
+                               scan_users(self.board, "icon", name))
 
     # ------------------------------------------------- Geteilte Feld-Setzer
 
@@ -767,13 +770,18 @@ class ScanDetectMixin:
         except (TypeError, ValueError):
             return None
 
-    def _file_gone(self, path: Path, who: str) -> dict:
+    def _file_gone(self, path: Path, who: str, users: list[str]) -> dict:
+        # Blöcke, die den Scan noch rufen, überspringt der Lauf — gesagt wird es
+        # hier, solange man es noch mit STRG+Z zurücknehmen kann.
+        tail = (f" Noch benutzt von {', '.join(users)} — diese Blöcke werden "
+                "im Lauf übersprungen." if users else "")
         try:
             path.unlink(missing_ok=True)
         except OSError:
-            return self._scan_report(f"{who} entfernt, die Datei blieb liegen.", "warn")
+            return self._scan_report(f"{who} entfernt, die Datei blieb liegen.{tail}",
+                                     "warn")
         self._disk_track(path)
-        return self._scan_report(f"{who} gelöscht.", "warn")
+        return self._scan_report(f"{who} gelöscht.{tail}", "warn")
 
     # ------------------------------------------------------------ Werkzeuge
 

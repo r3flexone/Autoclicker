@@ -8,6 +8,7 @@ Dies ist eine gezielte Regressionsprüfung, keine vollständige Mutationsanalyse
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib
 import inspect
 import io
@@ -20,6 +21,9 @@ import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# Je Prozess. Mit mehreren Fällen gleichzeitig startet jeder langsamer als allein;
+# 60 s reichten nacheinander knapp und wären parallel ein Zufallsfehler.
+TIMEOUT = 120
 RUNTIME = "test_runtime_hardening.RuntimeHardeningTest."
 STUDIO = "test_studio_close.StudioCloseTest."
 PERSISTENCE = "test_editor_persistence_regressions.EditorPersistenceTest."
@@ -390,6 +394,21 @@ CASES = {
         "autoclicker.runtime.actions", "_humanize_check_break",
         "if now - state.humanize_last_break < interval_sec:", "if False:",
         RUNTIME + "test_humanize_pause_erst_nach_dem_intervall_und_nur_einmal"),
+    # Ein gelöschter Boss-/Icon-Scan galt als „nichts erkannt“ und löste das ELSE
+    # aus (19.12.2026) — er ist ein Fehler der Einrichtung, der Block entfällt.
+    "missing-scan-no-else": (
+        "autoclicker.runtime.steps", "_special_step",
+        "missing = _missing_scan(state, step)", "missing = None",
+        RUNTIME + "test_fehlender_scan_ueberspringt_den_block_ohne_else"),
+    "delete-names-users": (
+        "autoclicker.editors.sequence_studio.scan_contract", "scan_users",
+        "if any(getattr(step, field, None) == name for field in fields)]", "if False]",
+        SCAN_EDIT + "test_scan_loeschen_nennt_die_bloecke_die_ihn_noch_rufen"),
+    "park-position-checked": (
+        "autoclicker.config", "_park_position_valid",
+        "return (isinstance(value, (list, tuple)) and len(value) == 2",
+        "return (isinstance(value, (list, tuple))",
+        RUNTIME + "test_kaputte_parkposition_wird_beim_laden_der_config_abgewiesen"),
     "boss-learned-once": (
         "autoclicker.runtime.boss_detection", "_handle_new_boss",
         "if name in existing_names or already_pending:", "if name in existing_names:",
@@ -751,6 +770,30 @@ def run_check(name: str, mutated: bool) -> int:
     return 0
 
 
+def _run_case(name: str, environment: dict) -> "tuple[bool, str]":
+    """Basis und Mutant eines Falls, nacheinander. Gibt (erkannt?, Zeile) zurück."""
+    for mode in ("base", "mutated"):
+        # Jeder Lauf in einem eigenen, leeren Ordner — nie im Repo. Die
+        # Pfade der App sind CWD-relativ, und die Testfaelle hier werden
+        # beim Namen geladen, also ohne den Arbeitsordner von
+        # `root_tests.main()`: ein Item-Scan-Fall schrieb so bei jeder
+        # Gegenprobe `.run.json` in die echten Daten. `run_check` legt das
+        # Repo selbst in `sys.path`.
+        with tempfile.TemporaryDirectory(prefix="mutation_",
+                                         ignore_cleanup_errors=True) as workdir:
+            try:
+                run = subprocess.run(
+                    [sys.executable, str(Path(__file__).resolve()),
+                     "--case", name, "--kind", mode],
+                    cwd=workdir, env=environment, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=TIMEOUT)
+            except subprocess.TimeoutExpired:
+                return False, f"FEHLER {name}: Zeitlimit ({mode})"
+        if run.returncode:
+            return False, f"FEHLER {name} ({mode})\n{run.stdout}\n{run.stderr}"
+    return True, f"ERKANNT {name}: Basis grün, Mutant durch Assertion rot"
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -758,39 +801,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--kind", choices=("base", "mutated"), help=argparse.SUPPRESS)
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
+                        help="so viele Fälle gleichzeitig (Standard: Kerne)")
     args = parser.parse_args()
     if args.kind:
         return run_check(args.case[0], args.kind == "mutated")
-    error = 0
     environment = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
-    for name in args.case or CASES:
-        for mode in ("base", "mutated"):
-            # Jeder Lauf in einem eigenen, leeren Ordner — nie im Repo. Die
-            # Pfade der App sind CWD-relativ, und die Testfaelle hier werden
-            # beim Namen geladen, also ohne den Arbeitsordner von
-            # `root_tests.main()`: ein Item-Scan-Fall schrieb so bei jeder
-            # Gegenprobe `.run.json` in die echten Daten. `run_check` legt das
-            # Repo selbst in `sys.path`.
-            with tempfile.TemporaryDirectory(prefix="mutation_",
-                                             ignore_cleanup_errors=True) as workdir:
-                try:
-                    run = subprocess.run(
-                        [sys.executable, str(Path(__file__).resolve()),
-                         "--case", name, "--kind", mode],
-                        cwd=workdir, env=environment, capture_output=True, text=True,
-                        encoding="utf-8", errors="replace", timeout=60)
-                except subprocess.TimeoutExpired:
-                    run = None
-            if run is None:
-                print(f"FEHLER {name}: Zeitlimit ({mode})", flush=True)
-                error += 1
-                break
-            if run.returncode:
-                print(f"FEHLER {name} ({mode})\n{run.stdout}\n{run.stderr}", flush=True)
-                error += 1
-                break
-        else:
-            print(f"ERKANNT {name}: Basis grün, Mutant durch Assertion rot", flush=True)
+    # Die Fälle sind voneinander unabhängig — jeder hat seinen Ordner und seine
+    # Prozesse. Nacheinander brauchten 141 Fälle (282 Prozessstarts) rund zehn
+    # Minuten, fast nur Python- und Paketimport. Ausgegeben wird in der
+    # Reihenfolge von CASES, nicht in der des Fertigwerdens: so steht ein
+    # Lauf immer gleich da und lässt sich mit dem vorigen vergleichen.
+    names = args.case or list(CASES)
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        results = pool.map(lambda name: _run_case(name, environment), names)
+        error = 0
+        for detected, line in results:
+            print(line, flush=True)
+            error += not detected
     return 1 if error else 0
 
 

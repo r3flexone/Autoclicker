@@ -110,10 +110,22 @@ def _config_rules() -> tuple:
         ("ocr_min_confidence", lambda v: v < 0 or v > 1, 0.3),
         ("ocr_retry_count", lambda v: v < 0, 0),
         ("scan_mouse_after", lambda v: v not in SCAN_MOUSE_AFTER, SCAN_MOUSE_BACK),
+        # False = nicht parken, True = Bildschirmmitte, [x, y] = diese Stelle. Alles
+        # andere (drei Zahlen, ein Text) parkte die Maus still in der Mitte.
+        ("scan_park_mouse", lambda v: not _park_position_valid(v), False),
         # Window-Fokus-Check
         ("window_focus_action", lambda v: v not in ("pause", "stop"), "pause"),
         ("humanize_click_jitter", lambda v: v < 0, 0),
     )
+
+
+def _park_position_valid(value) -> bool:
+    """`scan_park_mouse`: ein Schalter oder genau zwei Zahlen (x, y)."""
+    if isinstance(value, bool):
+        return True
+    return (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                    for v in value))
 
 
 def _shown(value) -> str:
