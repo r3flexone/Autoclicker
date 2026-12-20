@@ -208,6 +208,47 @@ Im Sequenz-Editor:
 - `wait 1 color` → Nur auf die Punkt-Farbe warten (kein Klick)
 - `wait pixel` → Auf eine Farbe an der aktuellen Mausposition warten (kein Punkt, kein Klick)
 
+## Studio im Alltag
+
+Das Logo links oben öffnet das **Dashboard**. Die Übersicht zeigt den letzten
+protokollierten Lauf, offene Hinweise, den heutigen Scanwert, Favoriten und den
+letzten Marktstand. **Darstellung & Start** stellt die Größe von 90 bis 125 %
+ein. Hier kannst du die obere Navigation einklappen, das Dashboard als Startseite
+wählen oder die kompakte Ansicht aktivieren. Ohne Änderung öffnet sich der Editor.
+
+- **Strg+K** oder **Suche** öffnet das Menü. Durchsuche Ansichten,
+  Sequenzen, Blöcke der offenen Sequenz und Einstellungen. Pfeiltasten
+  wählen den Treffer, Enter öffnet ihn, Escape schließt das Menü.
+- **Sequenzen** merkt Sterne und frei benannte Ordner. „Starten“ lädt die
+  gewählte Sequenz und verwendet den normalen Startweg. Speichere offene
+  Änderungen vor dem Wechsel. Die Ordner sind nur eine Gruppierung im Studio.
+- **Editor → Blöcke suchen & Phasenübersicht** zeigt Treffer nach Typ und
+  Text. Die Übersicht springt zum Block und klappt ganze Phasen ein oder aus.
+  Die Zeitangabe summiert die geplanten Verzögerungen vor den Aktionen.
+- **Scans** führt von Aufnahme und Slots über das Lernen zum Test und zum
+  Speichern. Unter **Teilen** zeigt die Vorschau, welche Sequenzen ersetzt werden.
+- **Live-Run → Mini-Monitor** reduziert die laufende Ansicht im Studio.
+  Bei endlichen Abläufen schätzt das Studio die Restzeit anhand der bisherigen
+  Laufzeit und des Blockfortschritts. Wiederholungen zählen mit. Zeitgesteuerte
+  Phasen, ein Einstieg mitten im Ablauf und Pausen schränken die Schätzung ein.
+- **Bericht → Laufverlauf, Vergleich & Marktziele** vergleicht zwei Sequenzen
+  anhand von bis zu 50 lokalen Protokollen. Für Preis- und Ertragshinweise
+  wählst du ein Produkt der letzten Stundenrangliste und setzt ein Mindestgebot
+  oder Scanwert-Ziel. Die Hinweise werden beim Öffnen oder Aktualisieren
+  berechnet. Es werden keine Nachrichten verschickt und keine Läufe ausgelöst.
+- **Einstellungen** kann nur Änderungen gegenüber dem Standard anzeigen.
+  „Abschnitt zurücksetzen“ merkt Standardwerte vor. Prüfe die Auswahl rechts
+  und übernimm sie mit „Einstellungen speichern“.
+
+Der Scanwert schätzt den Wert erkannter Items mit den aktuellen lokalen
+Marktpreisen vor Kosten. Ein Fund ist kein Beleg für einen Verkauf. Fehlende
+Preise werden gekennzeichnet. Das Farmmodell der Marktanalyse basiert auf
+Rezepten, Kosten und den dort verfügbaren Geboten.
+
+Die persönlichen Einstellungen liegen unter `sequences/.studio-view.json`
+außerhalb der einzelnen Sequenzordner. Favoriten, Ordner und Marktziele sind
+an den Sequenznamen gebunden.
+
 ## Hotkeys
 
 ### Aufnahme
@@ -862,11 +903,11 @@ Diese Transformation wird auf **alle** Koordinaten angewendet. Eine Koordinate s
 Statt ZIPs zu verschicken: im Studio unter **Teilen → Teilen-Ordner → Ordner
 wählen …** einen synchronisierten Ordner einstellen, auf jedem PC. Danach
 
-- schreibt **Bündel schreiben** dorthin statt nach `exports/` — eine einzelne
+- schreibt **Exportieren** dorthin statt nach `exports/` — eine einzelne
   angehakte Sequenz heisst dabei wie sie (`raid.zip`), ein neuer Export ersetzt
   also den alten, und die anderen PCs finden unter demselben Namen immer die
   neueste Fassung;
-- stehen unter **Vorhandene Bündel** auch die Bündel der anderen PCs (Marke
+- stehen unter **Gespeicherte Exporte** auch die Bündel der anderen PCs (Marke
   „Teilen-Ordner“); **Vorschau öffnen** zeigt, was darin steckt, und
   **Jetzt importieren** rechnet die Koordinaten über die Fenstergrösse auf
   diesen PC um.

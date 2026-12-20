@@ -263,6 +263,7 @@ class BridgeViewMixin:
         rows = self._lines(step, type_value)
         block = {
             "row": row,
+            "delay_seconds": step.delay_before or 0,
             "type": type_value,
             "label": BLOCK_LABELS[type_value],
             "color": hex_color(BLOCK_COLORS[type_value]),

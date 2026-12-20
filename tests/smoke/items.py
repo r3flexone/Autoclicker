@@ -482,6 +482,7 @@ def run():
         expect(dup["chipsAuto"] == 0 and dup["chipsHelme"] == 1,
                f"die Rangübersicht markiert anders als die Maske: {dup}")
 
+        expect(f.count("#ux-scan-end") == 1, "Test- und Speicherschritt fehlen")
         error.extend(f.error)
     return error
 

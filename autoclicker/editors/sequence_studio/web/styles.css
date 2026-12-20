@@ -2160,3 +2160,86 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
  .farm-value{min-width:0}
  .farm-controls select{max-width:135px}
 }
+
+/* Studio, gemeinsame Bedienelemente und Navigation */
+#studio-home{padding:0;border:0;background:transparent;cursor:pointer}
+#studio-home:hover,#studio-home[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent);border-radius:4px}
+#view-home>.mkt-tiles{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none}
+#view-home .mkt-tile{min-width:0;grid-template-columns:minmax(0,1fr)}
+#view-home .ux-grid .ux-box{margin:0}
+#view-home .ux-box .btn{overflow-wrap:anywhere;white-space:normal}
+#view-home>.ux-options{margin:16px 0}
+#view-home .ux-grid{margin-bottom:14px}
+@media(max-width:800px){#view-home>.mkt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1400px){.header .tab{font-size:13px}}
+@media(max-width:860px){
+ .header .tabs{max-width:calc(100% - 42px);overflow-x:auto}
+ .page.left,.page.right{max-width:28vw}
+ .ux-line{overflow-wrap:anywhere}
+}
+#studio-menu{flex:none;font-size:12px;padding:2px 8px}
+#studio-dialog{width:min(610px,90vw);background:var(--panel);color:var(--text);border:1px solid var(--line);
+  padding:18px;border-radius:12px;box-shadow:0 16px 80px #0008}
+#studio-dialog::backdrop{background:#050910aa}
+.ux-results{display:grid;gap:5px;max-height:60vh;overflow:auto;padding:5px;margin:8px 0}
+.ux-results .btn{justify-content:flex-start;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.ux-results b{color:var(--accent);margin-top:8px}
+#view-home{overflow:auto;flex:1;min-height:0;width:min(100%,1220px);align-self:center;padding:18px 26px 36px}
+#view-home h2{margin:0;font-size:24px}
+#view-home .mkt-tiles{margin:18px 0}
+.ux-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(405px,100%),1fr));gap:14px}
+.ux-box,.ux-stack{display:flex;flex-direction:column;gap:10px;min-width:0;overflow-wrap:anywhere}
+.ux-box{font-size:14px}
+.ux-box h3{margin:0}
+.ux-box small,.ux-progress small,#ux-board small,.ux-library small{color:var(--muted);font-size:12px}
+.ux-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.ux-line input:not([type=checkbox]){flex:1;min-width:90px}
+.ux-line label,.ux-options label{display:flex;align-items:center;gap:8px;min-width:0}
+.ux-options{margin:10px 0}
+.ux-options summary,#ux-board summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--text);padding:7px 0}
+.ux-options summary:hover,#ux-board summary:hover{color:var(--accent)}
+.ux-options label{margin:8px 0}
+.ux-options input[type=checkbox],.farm-check input[type=checkbox]{width:16px;height:16px;flex:none}
+.ux-options input:not([type=checkbox]),.ux-options select{min-width:0;width:auto;max-width:60%}
+.ux-options .ux-box select{flex:1}
+.ux-box svg[role=group]{width:100%;background:var(--sub);border-radius:6px}
+.ux-box circle:focus,.ux-box circle:hover{stroke:var(--text);stroke-width:3;cursor:pointer}
+.ux-warning{color:var(--accent)}
+.ux-best{display:grid;gap:4px;border-left:3px solid var(--accent);padding:5px 10px;margin:0}
+.ux-best small{color:var(--muted);font-size:12px}
+.ux-library{grid-column:1/-1;font-size:13px}
+.ux-library select{width:auto;max-width:210px}
+.ux-card-tools{border-top:1px solid var(--line);padding-top:8px}
+.ux-star[aria-pressed=true] path{fill:var(--accent);stroke:var(--accent)}
+@supports (grid-template-rows:subgrid){.seq-card{grid-row:span 7}}
+#ux-board{padding:0 14px;flex:none;background:var(--panel);border-bottom:1px solid var(--line)}
+#ux-board[open]{max-height:45%;overflow:auto}
+#ux-board .ux-results{max-height:none}
+#ux-board .ux-line{margin:5px 0}
+#ux-board select{width:auto}
+#insp-title{overflow-wrap:anywhere;min-width:0;line-height:1.4}
+.insp-header{flex-wrap:wrap}
+.insp-header #insp-title{flex:1 1 calc(100% - 32px)}
+.insp-header #btn-block-copy{margin-left:auto}
+.ux-folded{max-width:145px;min-width:110px}
+.ux-running{display:none}
+.ux-progress{display:grid;gap:4px}
+.run.ux-mini{gap:8px;padding:14px}
+.run.ux-mini .run-middle{grid-template-columns:1fr}
+.run.ux-mini .run-left>:not(:first-child),.run.ux-mini .phase-strip{display:none}
+.run.ux-mini .tile{display:flex;flex-wrap:wrap;gap:12px}
+.run.ux-mini .run-controls{bottom:-14px;margin:0;padding:8px}
+#ux-scan-end{margin-top:10px;gap:6px}
+body:not(.studio-expert) .cfg-row .cfg-key{display:none}
+.ux-reset{margin-left:10px;font-weight:400;font-size:12px}
+body:not(.studio-tight) :is(.cfg-row .hint,.share-card .hint,.seq-note,.tools-checked,.cfg-help){font-size:13px;line-height:1.5}
+body.studio-tight :is(.section,.share-card,.seq-card,.cfg-row){padding:8px}
+body.studio-tight :is(.ux-grid,.ux-box,.cards){gap:6px}
+@media(max-width:1399px){
+  .ux-running{display:inline-block;max-width:98px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .header:has(.ux-running) .seq-chip select{width:76px}
+}
+@media(max-width:1099px){
+  .header:has(.ux-running) .seq-chip{display:none}
+  .ux-line .btn{padding:5px 8px}
+}

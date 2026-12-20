@@ -112,7 +112,7 @@ def _sequence_name(path: Path, lines: list[dict]) -> str:
     return parts[2] if len(parts) == 3 else path.stem
 
 
-def evaluate(paths: list[Path]) -> dict:
+def evaluate(paths: list[Path], *, breakdown: bool = False) -> dict:
     """Wertet Session-Logs aus und gibt reine Daten zurueck — ohne eine Zeile Ausgabe.
 
     Getrennt von `report()`, weil der Bericht-Reiter des Studios dieselbe
@@ -155,6 +155,10 @@ def evaluate(paths: list[Path]) -> dict:
             own[ev] += 1
             _tally_line(z, ev, counters, own_waits, per_step)
         sessions.append(_session_row(path, lines, duration, own, own_waits))
+        if breakdown:
+            for event, key in (("item_found", "products"), ("timeout", "problems")):
+                sessions[-1][key] = Counter((line.get("detail") or "").strip()
+                                            for line in lines if line.get("event") == event)
         if sessions[-1]["waits_measured"]:
             for k in ("planned", "color", "pause"):
                 waits[k] += own_waits[k]

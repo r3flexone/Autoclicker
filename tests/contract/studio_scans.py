@@ -1438,12 +1438,12 @@ check("und der Kopf klebt oben",
 # Ohne eigenen Hintergrund scrollen die Masken sichtbar dahinter durch.
 check("mit eigenem Hintergrund", "background:var(--panel)}" in
       _html18[_html18.index(".scan-header{"):_html18.index(".scan-header{") + 120])
-# **Der Rueckgaengig-Knopf heisst „Zurück", nicht „'Bogen Zeus': Prioritaet".**
+# **Der Rueckgaengig-Knopf heisst „Rückgängig", nicht „'Bogen Zeus': Prioritaet".**
 # Der letzte Schritt IM Namen ist die genauere Auskunft und die schlechtere
 # Beschriftung: sie wurde zweizeilig, wechselte bei jeder Aenderung ihre Laenge,
 # und was der Knopf TUT, musste man aus ihr heraussuchen.
 check("der Rueckgaengig-Knopf traegt einen festen Namen",
-      'icon("undo"), "Zurück")));' in _html18)
+      'icon("undo"), "Rückgängig")));' in _html18)
 check("und die Beschreibung steht im Tooltip",
       '"STRG+Z — nimmt zurück: " + SC.undo.what' in _html18)
 # Der Schalter bekommt dieselbe Flaeche wie seine Nachbarn — sonst haengt er als

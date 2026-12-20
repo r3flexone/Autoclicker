@@ -651,6 +651,8 @@ async function goTo(t) {
   // Leere Zustände anderer Reiter („Marktwert-Datei prüfen") schicken
   // hierher, statt den Config-Schlüssel zu nennen und einen suchen zu lassen.
   if (t.view === "settings") {
+    studio.changes=false;
+    if ($("ux-changes")) $("ux-changes").checked=false;
     setView("settings", true);
     await renderSettings(true);
     if (!C || view !== "settings") return;
@@ -698,6 +700,7 @@ async function goTo(t) {
   if (t.field && $(t.field)) return $(t.field).focus();
   if (t.phase !== undefined && t.row !== undefined) {
     selectedPhase = null;
+    studio.folded.delete(t.phase);
     await call("select", {phase: t.phase, row: t.row, mode: "single"});
     const card = document.querySelector(".card.selected");
     if (card) card.scrollIntoView({block: "center", behavior: "smooth"});
@@ -758,7 +761,7 @@ let view = "editor";
 
 /* Reiter, die nicht an der offenen Sequenz hängen: sie lesen config.json, die
  * Session-Logs, die Marktanalyse bzw. remote.json. */
-const GLOBAL_VIEWS = ["report", "market", "remote", "settings"];
+const GLOBAL_VIEWS = ["home", "report", "market", "remote", "settings"];
 
 /** Schaltet zwischen Editor, Übersicht und Live-Run um.
  *
@@ -766,8 +769,9 @@ const GLOBAL_VIEWS = ["report", "market", "remote", "settings"];
  * Momentaufnahme steht er auch nicht — er ändert ja nichts an der Sequenz.
  * Der Editor bleibt dabei im Dokument stehen (nur `hidden`), damit
  * Scrollstand und ungespeicherte Eingaben den Ausflug überleben. */
-function setView(next, navigated) {
+function setView(next, navigated, reportChoice) {
   const switched = next !== view;
+  $("studio-home").setAttribute("aria-pressed",String(next==="home"));
   view = next;
   // Die Meldung des vorigen Reiters raeumen — nur bei reiner Navigation (ein
   // Reiter, „Zum Live-Run", ein Werkzeug öffnen, eine Sprungmarke; s.
@@ -785,6 +789,8 @@ function setView(next, navigated) {
     // unsichtbar. `aria-selected` trägt denselben Zustand für sie.
     t.setAttribute("aria-selected", String(t.dataset.view === next));
   }
+  $("view-home").hidden = next !== "home";
+  if (next==="home") studioHome();
   $("editor-body").hidden = next !== "editor";
   $("view-sequences").hidden = next !== "sequences";
   $("view-run").hidden = next !== "run";
@@ -799,7 +805,7 @@ function setView(next, navigated) {
   // Reiter bearbeiten andere Dateien und haben ihren eigenen Knopf. Unsichtbar
   // statt `hidden`: der Platz bleibt, und der Kopf springt beim Wechsel nicht.
   for (const n of document.querySelectorAll("[data-sequence]"))
-    n.classList.toggle("off-view", ["settings", "scans", "share", "tools",
+    n.classList.toggle("off-view", ["settings", "scans", "share", "tools", "home",
                                     "report", "market", "remote"].includes(next));
   // Die Auswahl bleibt in jedem Reiter stehen (sonst springt der Kopf), aber in
   // denen, die für ALLE Sequenzen gelten, wird sie blass und sagt es: dort
@@ -818,7 +824,7 @@ function setView(next, navigated) {
   if (next === "tools") renderTools(true);
   // Bei jedem Oeffnen frisch: waehrend das Fenster offensteht, schreibt ein
   // Lauf im Hauptprozess weiter in dieselbe CSV.
-  if (next === "report") renderReport();
+  if (next === "report") renderReport(reportChoice);
   // Frisch beim Oeffnen: die Analyse kann inzwischen von der Kommandozeile
   // gelaufen sein. Solange sie von hier aus laeuft, fragt der Reiter nach.
   if (next === "market") renderMarket();
@@ -1138,6 +1144,7 @@ function cardKey(e, phase, block) {
 
 function renderPhases() {
   const target = $("phases");
+  studioBoard();
   target.replaceChildren();
   if (!S.phases.some((p) => p.index === selectedPhase)) selectedPhase = null;
   // **Ein leeres Board sagt, wie man anfaengt.** Vorher stand links als
@@ -1427,6 +1434,11 @@ function renderPhase(phase) {
           phase.blocks.length === 1 ? " Block" : " Blöcke")));
 
   const column = el("div", {class: "phase", "data-phase": String(phase.index)}, head);
+  if (studio.folded.has(phase.index)) {
+    column.classList.add("ux-folded");
+    column.append(studioButton("Ausklappen",()=>{studio.folded.delete(phase.index);renderPhases();}));
+    return column;
+  }
   phase.blocks.forEach((block, i) => {
     column.appendChild(dropZone(phase.index, i));
     column.appendChild(renderCard(phase, block));
@@ -1752,7 +1764,9 @@ async function renderSequenceList() {
     el("div", {class: "segment"}, SEQ_ORDERS.map(([key, text]) =>
       el("button", {class: key === seqOrder ? "on" : "",
         onclick: () => { seqOrder = key; renderSequenceList(); }}, text)))));
-  const rows = seqSorted(listEl);
+  target.append(studioLibrary(listEl));
+  const rows = seqSorted(listEl).filter(s=>(!studio.group||folderName(s)===studio.group)
+    && (!studio.onlyFavorites||studio.prefs.favorites[s.name]));
   if (!rows.length) {
     target.appendChild(el("p", {class: "empty", style: "grid-column:1/-1"},
       "Keine Sequenz passt zu „" + seqFilter + "“."));
@@ -1854,6 +1868,7 @@ function seqCard(s) {
           : "Räumt den ganzen Sequenzordner nach backups/ weg",
         onclick: () => askDelete(s),
       }, "Löschen"))));
+  if (!s.broken) cardEl.append(studioCardTools(s));
   return cardEl;
 }
 
@@ -1929,6 +1944,8 @@ function runEdge(z) {
   button.title = active ? "Lauf von „" + (running || "?") + "“ stoppen"
                         : "„" + (open || "Sequenz") + "“ starten";
   button.classList.toggle("danger", active);
+  button.setAttribute("aria-label",button.title);
+  if (running && running!==open) button.append(el("span",{class:"ux-running"},running));
   // Die Lampe am Reiter: dass etwas laeuft, sieht man auch aus dem Editor.
   $("tab-run-lamp").classList.toggle("on", active);
 }
@@ -2162,6 +2179,7 @@ async function renderRun() {
   runEdge(z);   // auch hier mitfuehren, sonst kippt die Flanke
   if (view !== "run") return;
   const target = $("view-run");
+  target.classList.remove("ux-mini");
   target.replaceChildren();
   if (!z || !z.active) {
     if (z && z.countdown) {
@@ -2219,6 +2237,7 @@ async function renderRun() {
        "Zyklus " + (z.cycle || 0) + " / " + (z.cycles ? z.cycles : "∞")),
     el("span", {class: "num"}, "läuft " + duration(now - (z.start || now)))));
 
+  studioRun(target,z,now,paused);
   target.appendChild(phaseStrip(z));
   // **Wartet der Lauf auf eine Entscheidung, steht die Tafel oben** — direkt
   // unter der Phasenleiste, vor Block, Scan und Zählern. Sie stand darunter,
@@ -3355,6 +3374,7 @@ function shortcutTable() {
   const modes = SCAN_MODES.map((m) => m.text + " (" + m.shortcut + ")").join(" · ");
   return [
     ["Überall", [
+      ["Studio durchsuchen und Ansicht wechseln", "STRG K"],
       ["Speichern (Sequenz, Scans oder Einstellungen — je nach Reiter)", "STRG S"],
       ["Rückgängig / Wiederherstellen", "STRG Z · STRG Y"],
       ["Rückfrage schliessen · Modus verlassen · Auswahl aufheben", "ESC"],
@@ -3975,6 +3995,7 @@ function scanSteps() {
   const scan = SC.scans.find((c) => c.name === SC.open);
   const slots = scan ? scan.slots.length : SC.slots.length;
   const items = scan ? scan.items.length : SC.items.length;
+  studioScanSteps();
   $("scan-step-1-status").textContent = photoPresent()
     ? "Bild gespeichert · " + SC.photo.width + "×" + SC.photo.height : "Noch kein Bild";
   $("scan-step-2-status").textContent = slots
@@ -4949,7 +4970,7 @@ function scanBuildInspector() {
     // Liste nur der Rest. Jetzt sind es drei Knopfzeilen plus Reiter.
     el("div", {class: "button-pair"},
       scanSaveButton(),
-      // **Der Knopf heisst „Zurück", die Beschreibung steht im Tooltip.** Er
+      // **Der Knopf heisst „Rückgängig", die Beschreibung steht im Tooltip.** Er
       // trug den letzten Schritt im Namen („↶ 'Bogen Zeus': Priorität") — das
       // ist die genauere Auskunft und die schlechtere Beschriftung: sie wurde
       // zweizeilig, wechselte bei jeder Änderung ihre Länge, und was der Knopf
@@ -4960,7 +4981,7 @@ function scanBuildInspector() {
                       ? "STRG+Z — nimmt zurück: " + SC.undo.what
                         + " (" + SC.undo.depth + " Schritte gemerkt)"
                       : "Nichts zum Rückgängigmachen",
-                    onclick: () => callScan("scan_undo")}, icon("undo"), "Zurück")));
+                    onclick: () => callScan("scan_undo")}, icon("undo"), "Rückgängig")));
   const work = el("div", {class: "button-pair"},
     scanKind === "item"
       // **Derselbe Befehl heisst ueberall gleich.** Er stand hier als „Items
@@ -6483,7 +6504,7 @@ function shareRenderExport() {
     onclick: () => callShare("export_start",
       {parts: shareExport, sequences: chosen,
        name: shareName})},
-    "Bündel schreiben"));
+    "Exportieren"));
   target.appendChild(bodyEl);
 }
 
@@ -6495,7 +6516,7 @@ function shareFolderCard() {
     el("h3", {}, labeled("Teilen-Ordner",
       "Ein Ordner in OneDrive, Dropbox oder auf einem Netzlaufwerk. Bündel "
       + "landen dort, und was andere PCs dort ablegen, steht hier unter "
-      + "„Vorhandene Bündel“. Geteilt werden Bündel, nicht die Sequenzen "
+      + "„Gespeicherte Exporte“. Geteilt werden Bündel, nicht die Sequenzen "
       + "selbst: jeder PC hat eigene Monitore, und erst der Import rechnet die "
       + "Stellen auf sein Fenster um.", "share-folder")));
   // Derselbe Aufbau wie „Datei wählen …" beim Import: der Dialog als Knopf,
@@ -6537,11 +6558,11 @@ async function saveEverythingForShare() {
 function shareRenderMiddle() {
   const target = $("share-middle");
   target.replaceChildren(shareFolderCard());
-  const cardEl = el("div", {class: "share-card"}, el("h3", {}, "Vorhandene Bündel"));
+  const cardEl = el("div", {class: "share-card"}, el("h3", {}, "Gespeicherte Exporte"));
   if (!T.exports.length) {
     cardEl.appendChild(el("p", {class: "hint"}, T.folder.set
       ? "Noch keins — weder im Teilen-Ordner noch unter exports/."
-      : "Noch keins. „Bündel schreiben“ legt eines unter exports/ an."));
+      : "Noch keins. „Exportieren“ legt eines unter exports/ an."));
   }
   const listEl = el("div", {class: "share-list"});
   for (const e of T.exports) {
@@ -6642,6 +6663,9 @@ function shareImportPlan(target, i) {
   const listEl = el("div", {class: "share-list"});
   const plan = (i.plan || {})[shareMerge ? "merge" : "replace"] || [];
   if (shareImport.sequences) {
+    const replaced=plan.filter(p=>p.action==="replace");
+    if (replaced.length) target.append(el("p",{class:"ux-warning",role:"status"},
+      "Vorhandene Sequenzen werden ersetzt · "+replaced.map(p=>p.name).join(", ")));
     for (const p of plan) {
       const [badge, kind] = SHARE_PLAN[p.action] || ["?", ""];
       const name = p.action === "renamed" ? p.name + " → " + p.target : p.name;
@@ -6914,6 +6938,11 @@ function reportRenderMiddle() {
   const target = $("rep-middle");
   target.replaceChildren();
   const b = B.brief;
+  if (B.sessions?.length) {
+    const panel=el("details",{class:"ux-options ux-trends"},el("summary",{},"Laufverlauf, Vergleich & Marktziele"));
+    panel.ontoggle=()=>{if(panel.open && panel.childElementCount===1) studioTrends(panel);};
+    target.append(panel);
+  }
   if (!b || !b.sessions) {
     target.appendChild(emptyState("Noch nichts auszuwerten",
       "Der Bericht zeigt, was vergangene Läufe hinterlassen haben: welcher "
@@ -7331,6 +7360,8 @@ async function farmHistory(target) {
       dot.onfocus = dot.onmouseenter = dot.onclick = () => { tip.textContent = text; };
     });
   }
+  const pointsInChart=[...chart.querySelectorAll("circle")];
+  pointsInChart.forEach((d,i)=>studioDataPoint(pointsInChart,i));
   plot.append(el("div",{class:"farm-pair"},points[0].date,points.at(-1).date),tip,
     el("small",{},"Letzter Lauf je Tag oder Tagesmittel. Verdichtete Tage enthalten weder Rang noch Mengen. Die Werte folgen den damaligen Kontoboni und Preisen."));
 }
@@ -8465,7 +8496,7 @@ function toolsBuildCheck() {
   }
   out.push(el("div", {class: "tools-metrics"},
     toolsMetric(String(toolsReport.errors || 0), "Fehler", "error"),
-    toolsMetric(String(toolsReport.hints || 0), "Hinweise", "hint"),
+    toolsMetric(String(toolsReport.hints || 0), toolsReport.hints===1?"Hinweis":"Hinweise", "hint"),
     toolsMetric(String(toolsReport.checked.length), "Bereiche", "neutral")));
   // Fehler zuerst: „laeuft so nicht" schlaegt „ist vermutlich nicht gewollt".
   for (const level of ["error", "hint"]) {
@@ -8801,8 +8832,10 @@ function toolsBuildChecked() {
     listEl.appendChild(el("div", {class: "hint", style: "white-space:normal"},
       "Noch nichts geprüft."));
   } else {
+    const clear = !toolsReport.findings.length;
+    listEl.append(el("small",{},clear ? "Keine Befunde." : "Prüfumfang · Befunde stehen in der Mitte."));
     for (const b of toolsReport.checked)
-      listEl.appendChild(el("div", {class: "tools-checked"}, toolsIcon("ok"), el("span", {}, b)));
+      listEl.appendChild(el("div", {class: "tools-checked"}, clear ? toolsIcon("ok") : null, el("span", {}, b)));
   }
   return [head, listEl];
 }
@@ -10040,6 +10073,7 @@ function cfgWhy(m) {
 }
 
 function cfgMatches(key) {
+  if (studio.changes && !(key in cfgChanged) && cfgEqual(C.values[key],C.defaults[key])) return false;
   if (!cfgSearch) return true;
   const m = C.meta[key] || {};
   return (key + " " + (m.label || "") + " " + (m.help || ""))
@@ -10067,7 +10101,8 @@ function renderCfgList() {
   target.replaceChildren();
   C.sections.forEach((a, i) => {
     const open = a.keys.filter((k) => k in cfgChanged).length;
-    const match = cfgSearch ? a.keys.filter(cfgMatches).length : 0;
+    const match = cfgSearch || studio.changes ? a.keys.filter(cfgMatches).length : 0;
+    if (studio.changes && !match) return;
     target.appendChild(el("button", {
       class: "cfg-nav" + (!cfgSearch && i === cfgSection ? " on" : ""),
       "data-section": String(i),
@@ -10101,13 +10136,14 @@ function renderCfgFields() {
   // Liste zeigt mit, wo man steht (`cfgSpy`). Bei einer Suche bleiben nur die
   // Abschnitte mit Treffern — wer sucht, weiss ja gerade nicht, wo der Wert steht.
   const groups = C.sections.map((a, i) => [a, i])
-    .filter(([a]) => !cfgSearch || a.keys.some(cfgMatches));
+    .filter(([a]) => (!cfgSearch && !studio.changes) || a.keys.some(cfgMatches));
   if (!groups.length) {
-    target.appendChild(el("p", {class: "empty"}, "Kein Feld passt zu „" + cfgSearch + "“."));
+    target.appendChild(el("p", {class: "empty"}, studio.changes && !cfgSearch ?
+      "Alle Einstellungen entsprechen dem Standard." : "Kein Feld passt zu „" + cfgSearch + "“."));
     return;
   }
   for (const [a, i] of groups) {
-    target.appendChild(el("div", {class: "cfg-group", id: "cfg-sec-" + i}, a.title));
+    target.appendChild(el("div", {class: "cfg-group", id: "cfg-sec-" + i}, a.title, studioReset(a)));
     for (const key of a.keys) if (cfgMatches(key)) target.appendChild(cfgRow(key));
   }
   // Ein Neuaufbau nach einer Änderung darf die Stelle nicht verlieren, an der
@@ -10504,6 +10540,7 @@ function wire() {
   };
   $("board").addEventListener("scroll", edgesSoon, {passive: true});
   $("cfg-fields").addEventListener("scroll", cfgSpy, {passive: true});
+  $("ux-board").addEventListener("toggle",studioBoard);
   window.addEventListener("resize", edgesSoon);
   $("board-step-left").appendChild(icon("left", 14));
   $("board-step-right").appendChild(icon("right", 14));
@@ -10885,5 +10922,7 @@ waitForBridge().then(async () => {
   await call("snapshot");
   // CTRL+ALT+V startet denselben Prozess wie CTRL+ALT+B, nur mit vorgewaehltem
   // Reiter. Erst NACH der ersten Momentaufnahme, weil sie den Wunsch mitbringt.
+  await studioInit();
   if (S && S.start_view && S.start_view !== "editor") setView(S.start_view);
+  else if (studio.prefs.home) setView("home",true);
 });

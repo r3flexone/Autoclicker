@@ -24,9 +24,9 @@
     <div class="row">
       <!-- Dieselbe SVG-Datei ist auch die Quelle fuer Browser-, Fenster- und
            Taskleisten-Symbol. So kann das Motiv nicht an drei Stellen auseinanderlaufen. -->
-      <div class="badge">
+      <button class="badge" id="studio-home" data-view="home" aria-label="Dashboard" title="Dashboard">
         <img src="sequenz-studio-logo.svg" alt="" aria-hidden="true" draggable="false">
-      </div>
+      </button>
       <span class="title">SEQUENZ-STUDIO</span>
     </div>
     <!-- Drei Gruppen statt acht gleichrangiger Reiter: BAUEN (Editor,
@@ -109,6 +109,7 @@
     <button class="btn quiet help" id="btn-help" title="Tastenkürzel (?)" aria-label="Tastenkürzel">?</button>
   </header>
 
+  <main id="view-home" hidden></main>
   <div class="body" id="editor-body">
     <aside class="page left">
       <!-- Bleibt beim Scrollen stehen — dieselbe Regel wie im Kopf der rechten
@@ -173,6 +174,7 @@
          liegen. Ganz links schaltet sie die Seitenleiste weg, wenn das Board
          mehr Platz braucht. -->
     <main class="board-wrap">
+      <details id="ux-board"><summary>Blöcke suchen &amp; Phasenübersicht</summary></details>
       <nav class="phase-nav" id="phase-nav" aria-label="Phasen"></nav>
       <div class="board-frame">
         <div class="board" id="board">
@@ -471,6 +473,7 @@
       <div class="section">
         <span class="heading">EINSTELLUNGEN</span>
         <input id="cfg-search" placeholder="filtern…" autocomplete="off">
+        <label class="farm-check"><input type="checkbox" id="ux-changes">Nur geänderte Werte</label>
       </div>
       <div class="section growing" id="cfg-list" style="gap:2px"></div>
     </aside>
@@ -488,6 +491,7 @@
        darf auf zwei Zeilen umbrechen — die eine Meldung, die man lesen MUSS,
        ist die lange, und die verschwand hinter dem „…". -->
   <footer class="footer">
+    <button class="btn quiet" id="studio-menu" title="Navigation und Suche (Strg+K)">Suche</button>
     <span class="lamp-small" id="footer-lamp"></span>
     <!-- `role=status` macht die Meldung zur Live-Region: eine Sprachausgabe
          sagt Erfolg und Fehler an, ohne dass jemand nach unten springt. -->
@@ -529,6 +533,8 @@
   </div>
 </dialog>
 
+  <dialog id="studio-dialog" aria-label="Navigation und Suche"></dialog>
+  <script src="workspace.js"></script>
   <script src="app.js?v=20261123-1"></script>
 </body>
 </html>

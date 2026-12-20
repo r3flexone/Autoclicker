@@ -162,6 +162,10 @@ def run():
         expect("20× · 1 geklickt · Ore · P2" in text,
                f"die Zeile unter dem Namen stimmt nicht: {text!r}")
         f.image("live_run")
+        f.click(".ux-mini-toggle")
+        expect(f.count("#view-run.ux-mini") == 1 and f.count(".run-controls") == 1,
+               "Mini-Monitor ohne Steuerung")
+        f.click(".ux-mini-toggle")
 
         # **Im kleinen Fenster bleiben Pause und Stopp erreichbar.** Die
         # Steuerleiste stand unter Block, Scan und Zählern — bei 960×540 zwei

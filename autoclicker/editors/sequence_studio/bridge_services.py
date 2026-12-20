@@ -67,6 +67,28 @@ class BridgeServicesMixin:
         self._sequence_facts_cache[key] = (stamp, facts)
         return facts
 
+    def studio_preferences(self, data: Optional[dict] = None) -> dict:
+        """Ansicht und persönliche Zuordnungen getrennt von den exportierbaren Sequenzen."""
+        import json
+        from ...utils import atomic_write
+
+        path = Path(self.sequences_dir) / ".studio-view.json"
+        keys = {"favorites", "folders", "links", "scale", "compact", "home", "expert", "collapsed"}
+        try:
+            if data is not None:
+                if not isinstance(data, dict):
+                    return {"error": "Unbekannte Ansicht."}
+                values = {k: data[k] for k in keys if k in data}
+                atomic_write(path, json.dumps(values, ensure_ascii=False, allow_nan=False))
+                return {"ok": True}
+            if path.is_file():
+                values = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(values, dict):
+                    return {k: values[k] for k in keys if k in values}
+        except (ValueError, OSError) as exc:
+            return {"error": f"Studio-Einstellungen nicht verfügbar. {exc}"}
+        return {}
+
     def sequence_list(self, data: Optional[dict] = None) -> list[dict]:
         """Kennzahlen aller gespeicherten Sequenzen für die Übersicht.
 

@@ -173,6 +173,11 @@ class BridgeMarketMixin:
             return {"error": f"Markteinstellungen nicht gespeichert. {exc}"}
         return {"ok": True}
 
+    def studio_market(self, data: Optional[dict] = None) -> dict:
+        """Dashboard und Vergleich bleiben unabhängig vom ausgewählten historischen Lauf."""
+        summary, error = self._market_read()
+        return {"created": summary.get("created", ""), "top": summary.get("top", []), "error": error}
+
     def market_query(self, data: dict) -> dict:
         """Wie der Lauf selbst isoliert und ohne Import der Analyse ins Studio."""
         if not isinstance(data, dict) or data.get("action") not in ("rank", "purchase", "history"):

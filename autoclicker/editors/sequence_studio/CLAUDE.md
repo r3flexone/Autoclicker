@@ -30,6 +30,19 @@ Begründungen zu diesem Bereich gehören hierher, nicht in die Wurzel.
     GUI-freies Laden/Speichern; `model.py`: Board und Farbhelfer.
   - `web/`: HTML, CSS, JavaScript und Logo.
 
+## Gemeinsame Studio-Ansichten
+
+`web/workspace.js` steht vor `web/app.js` im Dokument. Es stellt Funktionen
+für Dashboard, Suche, Phasennavigation, Mini-Monitor und Berichtsvergleich
+bereit. Erst nach dem ersten Snapshot ruft `studioInit()` die Brücke auf.
+`studio_preferences` speichert die Ansicht atomar außerhalb der exportierten
+Sequenzen. `studio_market` liest den jüngsten Bericht ohne Änderung der
+historischen Auswahl. `studio_trends` verwendet den vorhandenen Log-Leser
+mit optionaler Aufteilung pro Sitzung, bewertet alle mit demselben Preisstand
+und lässt unbekannte Werte leer. Der Start aus einer Karte läuft über
+`switchSequence` und `sendRun`. Der Browser-Test `tests/smoke/workspace.py`
+simuliert den Laufbefehl.
+
 ## Fenster, Prozess und Reiter
 
 **Das Studio läuft als eigener Prozess**, nicht im Hauptprozess: ein
@@ -1420,7 +1433,7 @@ Sequenzen selbst: `autoclicker/CLAUDE.md`. Vier Regeln für den Reiter:
 - **Angelegt wird kein Ordner.** Ein vertippter Pfad legte sonst irgendwo einen
   an, und das Bündel käme nirgends an. Geschrieben wird über `config_write()`,
   damit der Hauptprozess (Konsolen-Export) mitzieht.
-- **Ein fehlender Ordner sperrt „Bündel schreiben“ und sagt es** (`folder.found`)
+- **Ein fehlender Ordner sperrt „Exportieren“ und sagt es** (`folder.found`)
   — vorher, nicht erst im Status nach dem Klick.
 - **Die Liste sagt, woher ein Bündel kommt**, als Wort („Teilen-Ordner“ /
   „exports“), und eingelesen wird über den Pfad aus der Liste (`e.path`), nicht

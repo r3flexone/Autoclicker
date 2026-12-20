@@ -46,6 +46,23 @@ class BridgeReportMixin:
 
     # ------------------------------------------------------------ Momentaufnahme
 
+    def studio_trends(self, data: Optional[dict] = None) -> dict:
+        """Erkannte Items aller Sitzungen mit demselben lokalen Preisstand bewerten."""
+        evaluate, error = self._report_tool()
+        if not evaluate:
+            return {"error": error, "rows": []}
+        paths = self._report_files(self._report_folder())
+        report = evaluate(paths, breakdown=True)
+        prices = self._yield(report) or {}
+        values = {name: price for name, _, price, _ in prices.get("rows", [])}
+        rows = []
+        for session in report["sessions"]:
+            products = session.pop("products")
+            known = set(products).intersection(values)
+            gold = sum(products[name] * values[name] for name in known) if known else None
+            rows.append(dict(session, gold=gold, missing=len(products.keys() - values.keys())))
+        return {"rows": rows, "limit": MAX_FILES, "unreadable": len(report["unreadable"])}
+
     def report_data(self, data: Optional[dict] = None) -> dict:
         """Alles, was der Reiter zeichnet. Eigener Gegenstand, nicht die Sequenz.
 

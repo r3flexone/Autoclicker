@@ -75,7 +75,7 @@ def run():
         f.page.press("#share-folder", "Enter")
         f.settle()
         expect("Teilen-Ordner" in f.status(), f"Ordner setzen: {f.status()!r}")
-        f.click_text("#share-export button", "Bündel schreiben")
+        f.click_text("#share-export button", "Exportieren")
         expect(Path("onedrive/farm.zip").exists(),
                f"farm.zip fehlt im Teilen-Ordner: {f.status()!r}")
         # Gemessen an der Marke der Zeile, nicht am Text der Spalte: dort steht

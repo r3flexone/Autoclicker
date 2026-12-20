@@ -39,6 +39,46 @@ class StudioCloseTest(unittest.TestCase):
         self.assertTrue(save_sequence_file(seq, path))
         return StudioBridge(seq, path, "sequences")
 
+    def test_studio_ansicht_ist_getrennt_von_sequenz_und_export(self):
+        bridge = self._bridge()
+        original = bridge.filepath.read_bytes()
+        values = {"scale": 110, "folders": {"test": "Kampf"}, "favorites": {"test": True}}
+        self.assertTrue(bridge.studio_preferences(dict(values, extra="ignorieren"))["ok"])
+        other = StudioBridge(Sequence("test"), bridge.filepath, "sequences")
+        self.assertEqual(other.studio_preferences(), values)
+        self.assertEqual(bridge.filepath.read_bytes(), original)
+        self.assertEqual(len(bridge.sequence_list()), 1)
+        with patch.object(utils, "atomic_write", side_effect=OSError("gesperrt")):
+            self.assertIn("gesperrt", bridge.studio_preferences({})["error"])
+        self.assertEqual(other.studio_preferences(), values)
+
+    def test_dashboard_aendert_keine_laufauswahl(self):
+        bridge = self._bridge()
+        bridge._market_choice = "alt"
+        with patch.object(bridge, "_market_read", return_value=({"top": [{"item": "Erz"}]}, "")):
+            self.assertEqual(bridge.studio_market()["top"][0]["item"], "Erz")
+        self.assertEqual(bridge._market_choice, "alt")
+
+    def test_sitzungswerte_ohne_preis_bleiben_unbekannt(self):
+        bridge = self._bridge()
+        folder = Path("logs")
+        folder.mkdir(exist_ok=True)
+        for i, item in enumerate(("Erz", "Unbekannt")):
+            (folder / f"{i}.csv").write_text(
+                "timestamp,elapsed_sec,event,detail,x,y,extra\n"
+                f"2026-02-01 00:00:00,0,session_start,Lauf{i},,,\n"
+                f"2026-02-01 00:00:01,1,item_found,{item},,,\n"
+                "2026-02-01 00:00:02,2,timeout,Bank,,,\n"
+                "2026-02-01 00:01:00,60,session_end,Ende,,,\n", encoding="utf-8")
+        with (patch.object(bridge, "_report_folder", return_value=folder),
+              patch.object(bridge, "_yield", return_value={"rows": [["Erz", 1, 150, 150]]}) as price):
+            first, second = bridge.studio_trends()["rows"]
+        price.assert_called_once()
+        self.assertEqual((first["gold"], first["duration"]), (150, 60))
+        self.assertEqual(first["problems"], {"Bank": 1})
+        self.assertIsNone(second["gold"])
+        self.assertEqual(second["missing"], 1)
+
     def test_rettung_ist_am_gemeldeten_pfad_vollstaendig_ladbar(self):
         bridge = self._bridge()
         original = bridge.filepath.read_bytes()

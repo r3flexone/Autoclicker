@@ -536,6 +536,7 @@ _html = (Path(__file__).resolve().parent.parent.parent
          / "autoclicker/editors/sequence_studio/web/index.html").read_text("utf-8")
 _js = (Path(__file__).resolve().parent.parent.parent
        / "autoclicker/editors/sequence_studio/web/app.js").read_text("utf-8")
+_js += (Path(__file__).resolve().parents[2] / "autoclicker/editors/sequence_studio/web/workspace.js").read_text("utf-8")
 _asked = set(re.findall(r'\$\("([a-zA-Z0-9_-]+)"\)', _js))
 _present = set(re.findall(r'id="([a-zA-Z0-9_-]+)"', _html))
 # Was die Seite selbst anlegt, zaehlt mit: im Aufbau (`id: "x"`) und als

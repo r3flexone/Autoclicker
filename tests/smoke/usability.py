@@ -271,6 +271,11 @@ def run():
         f.settle()
         expect("HERSTELLUNGSEVENT" in f.text("#insp-title"),
                f"ENTER auf dem Phasenkopf öffnet nicht sein Menü: {f.text('#insp-title')!r}")
+        expect(f.page.evaluate("""() => {
+          const rect = id => document.getElementById(id).getBoundingClientRect();
+          const title=rect("insp-title"), copy=rect("btn-block-copy");
+          return title.right <= copy.left || title.bottom <= copy.top;
+        }"""), "Langer Phasenname überlagert Duplizieren")
         f.image("bedienung_standardfenster")
         error.extend(f.error)
 
@@ -338,7 +343,7 @@ def run():
         f.click_text("#share-export button", "Nur die offene")
         expect(f.page.input_value("#share-name") == "abendrunde",
                f"der getippte Name ist weg: {f.page.input_value('#share-name')!r}")
-        f.click_text("#share-export button", "Bündel schreiben")
+        f.click_text("#share-export button", "Exportieren")
         expect(Path("exports/abendrunde.zip").exists(), f"abendrunde.zip fehlt: {f.status()!r}")
         buttons = f.page.evaluate("() => [...document.querySelectorAll('#share-middle button')]"
                                   ".map(b => b.innerText.trim())")

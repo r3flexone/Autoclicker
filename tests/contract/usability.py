@@ -379,7 +379,7 @@ try:
     check("ein langer Name kürzt sich, statt den Kopf umzubrechen",
           "#btn-run .btn-text{max-width:" in (REPO_WEB / "styles.css").read_text("utf-8"))
     check("Reiter für alle Sequenzen machen die Auswahl blass",
-          'const GLOBAL_VIEWS = ["report", "market", "remote", "settings"];' in _web
+          'const GLOBAL_VIEWS = ["home", "report", "market", "remote", "settings"];' in _web
           and '.classList.toggle("global", global)' in _web)
     check("der Einstellungen-Knopf sagt seinen Zweck, nicht die Datei",
           '"Einstellungen speichern"' in _web and '"In config.json schreiben"' not in _web)
