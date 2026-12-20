@@ -1661,6 +1661,18 @@ class MeasurementRankingTest(unittest.TestCase):
         expected = units * 150 * (1 - cfg.PLAYER_MARKET_TAX)
         self.assertIn(f"Gold/h aktuell    {expected:,.0f}", out.getvalue())
 
+    def test_studio_abbruch_unterbricht_quotenpause_vor_weiterem_abruf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "cancel"
+            marker.touch()
+            with patch.dict(os.environ, STUDIO_MARKET_CANCEL=str(marker)), patch.object(
+                    _analysis.requests, "get") as request:
+                with self.assertRaises(_analysis.MarketCancelled):
+                    _analysis._market_sleep(20)
+                with self.assertRaises(_analysis.MarketCancelled):
+                    _analysis.fetch_orderbook_depth(-999)
+                request.assert_not_called()
+
     def test_fehlgeschlagener_abruf_und_fehlgeschlagener_studioexport_liefern_fehlerstatus(self):
         from contextlib import redirect_stdout
         from io import StringIO

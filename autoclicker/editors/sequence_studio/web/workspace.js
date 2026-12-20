@@ -47,7 +47,7 @@ function studioOptions() {
     farmCheck("Kompakte Ansicht",p.compact,v => {studioPref("compact",v); setBoardCompact(v);}),
     farmCheck("Navigation einklappen",p.collapsed,v => studioPref("collapsed",v)),
     farmCheck("Dashboard beim Start",p.home,v => studioPref("home",v)),
-    farmCheck("Technische Feldnamen",p.expert,v => studioPref("expert",v)));
+    farmCheck("Technische Feldnamen",p.expert,v => {p.mode=v?"expert":"normal";studioPref("expert",v);benchBar();}));
 }
 function studioNavigate(key) {
   if (key === "record") return toolsOpen("recording");
@@ -206,7 +206,7 @@ function studioStartButton(s) {
         setStatus({kind:"warn",text:"Bitte zuerst die Scan-Änderungen speichern."});return;
       }
       if (!s.open) {
-        if (S.dirty) {
+        if (S.dirty || S.tabs?.some(t=>t.name===s.name&&t.dirty)) {
           setStatus({kind:"warn",text:"Vor dem Start einer anderen Sequenz die offenen Änderungen speichern."});
           return;
         }

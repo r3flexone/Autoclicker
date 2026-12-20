@@ -19,7 +19,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
+import uuid
 import time
 from pathlib import Path
 from typing import Optional
@@ -85,6 +87,7 @@ class BridgeMarketMixin:
 
     def _market_init(self) -> None:
         self._market_start_lock = threading.Lock()
+        self._market_cancel = None
         self._market_proc: Optional[subprocess.Popen] = None
         self._market_started: Optional[float] = None
         self._market_finished: Optional[float] = None
@@ -197,10 +200,23 @@ class BridgeMarketMixin:
         with self._market_start_lock:
             return self._market_start((data or {}).get("account"))
 
+    def market_cancel(self, data=None) -> dict:
+        """Nur dem eigenen Auftrag einen Abbruch am nächsten sicheren Punkt melden."""
+        with self._market_start_lock:
+            if not self._market_cancel or not self._market_running():
+                return {"error": "Keine eigene Analyse aktiv."}
+            try:
+                self._market_cancel.touch()
+            except OSError as exc:
+                return {"error": str(exc)}
+            return {"ok": True}
+
     def _market_start(self, account=None) -> dict:
         if self._market_running():
             return dict(self.market_data(), message="Die Analyse läuft schon.")
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        cancel = Path(tempfile.gettempdir()) / f"studio-market-{uuid.uuid4().hex}.cancel"
+        env["STUDIO_MARKET_CANCEL"] = str(cancel)
         if isinstance(account, dict):
             env["IDLECLANS_MARKET_ACCOUNT"] = json.dumps(account)
         try:
@@ -220,6 +236,7 @@ class BridgeMarketMixin:
             return dict(self.market_data(), message=message)
         self._market_started = time.time()
         self._market_finished = None
+        self._market_cancel = cancel
         self._market_proc = proc
         return dict(self.market_data(), message="Analyse gestartet.")
 
@@ -320,6 +337,11 @@ class BridgeMarketMixin:
         code = proc.poll()
         if code is not None and self._market_finished is None:
             self._market_finished = time.time()
+            if self._market_cancel:
+                try:
+                    self._market_cancel.unlink(missing_ok=True)
+                except OSError:
+                    pass
             if code == 0:
                 self._market_choice = ""
         end = self._market_finished or time.time()
@@ -328,6 +350,7 @@ class BridgeMarketMixin:
         hint = _INSTALL_HINT if code and any(_MISSING_PACKAGE in z for z in tail) else ""
         return {
             "running": code is None,
+            "cancelling": bool(self._market_cancel and self._market_cancel.exists()),
             "started": True,
             "ok": None if code is None else code == 0,
             "seconds": int(end - (self._market_started or end)),

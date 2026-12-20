@@ -47,8 +47,12 @@ def _studio_run(analyze, folder: Path) -> int:
 
 def _analyze() -> int:
     # Erst nach dem Öffnen des Protokolls laden: auch fehlende Pakete werden dort gemeldet.
-    from .analysis import main
-    return main()
+    from .analysis import MarketCancelled, main
+    try:
+        return main()
+    except MarketCancelled:
+        print("Analyse im Studio abgebrochen.")
+        return 130
 
 
 if __name__ == "__main__":

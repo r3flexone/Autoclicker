@@ -2243,3 +2243,41 @@ body.studio-tight :is(.ux-grid,.ux-box,.cards){gap:6px}
   .header:has(.ux-running) .seq-chip{display:none}
   .ux-line .btn{padding:5px 8px}
 }
+
+/* Werkbank und verstellbare Spalten */
+#bench-bar{display:flex;gap:6px;align-items:center;background:var(--panel);padding:6px 10px;
+  overflow-x:auto;scrollbar-width:thin;flex:none;border-bottom:1px solid var(--line)}
+#bench-bar button{flex:none;padding:4px 8px}
+.left-closed > .bench-grip.left{display:none}
+.bench-grip{flex:0 0 6px;cursor:col-resize;position:relative;touch-action:none;z-index:2;
+  background:var(--line);opacity:.65}
+.bench-grip:hover,.bench-grip:focus-visible,.bench-grip:active{opacity:1;background:var(--accent)}
+#bench{width:min(980px,94vw);max-height:88vh;margin:auto;background:var(--panel);color:var(--text);
+  border:1px solid var(--line);border-radius:12px;padding:18px;overflow:auto;line-height:1.5}
+#bench::backdrop{background:#050910bb}
+#bench .ux-line{margin:6px 0}
+#bench input[type=number]{max-width:110px}
+#bench input[type=file]{max-width:240px}
+#bench select,#bench label,#bench .btn{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#bench select{width:auto;min-width:0}
+#bench .btn{color:var(--text)}
+#bench .primary{color:var(--bg)}
+#bench summary{cursor:pointer;padding:6px 0;color:var(--text)}
+#bench pre{white-space:pre-wrap;max-height:25vh;overflow:auto;padding:10px;background:var(--bg)}
+#bench-status{color:var(--ok);margin:8px 0;position:sticky;top:0;background:var(--panel);z-index:2}
+#bench-status:is([data-kind=err],[data-kind=warn]),.bench-warning{color:var(--accent)}
+.bench-body{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.bench-note{color:var(--muted);margin:4px 0}
+.bench-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:10px}
+.bench-stage{position:relative;overflow:hidden;background:var(--bg);cursor:crosshair}
+.bench-stage img{display:block;width:100%}
+.bench-overlay{position:absolute;inset:0;opacity:.5}
+.bench-pin{position:absolute;transform:translate(-50%,-50%);cursor:pointer;
+  border:2px solid white;border-radius:20px;background:#132041;color:white;
+  font-weight:bold;width:26px;height:26px;box-shadow:0 2px 6px #0009}
+.bench-pin:hover,.bench-pin.current{background:var(--accent);color:var(--bg);z-index:1}
+.bench-list{position:relative;max-height:32vh;overflow:auto}
+.bench-list>div{border-bottom:1px solid var(--line);padding:5px 10px}
+.bench-list .current{background:var(--sub);box-shadow:inset 3px 0 var(--accent)}
+.bench-list small{color:var(--muted)}
+#bench progress{accent-color:var(--accent)}

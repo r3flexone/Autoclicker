@@ -249,6 +249,39 @@ Die persönlichen Einstellungen liegen unter `sequences/.studio-view.json`
 außerhalb der einzelnen Sequenzordner. Favoriten, Ordner und Marktziele sind
 an den Sequenznamen gebunden.
 
+### Werkbank im Editor
+
+- **Bedienung** bietet Einsteiger, Standard und Experte. Ziehe die Spaltengrenzen
+  oder fokussiere sie und drücke die Pfeiltasten. **Alt+Links / Rechts** bewegt
+  sich zwischen besuchten Ansichten. Ein Rechtsklick auf Block, Phase, Punkt
+  oder Sequenz öffnet die zugehörigen Aktionen.
+- **Assistent** führt zur Aufnahme, zum Inventarscan, zum Warten auf eine
+  Farbänderung oder zum eigenen Block. **Strg+Umschalt+P** öffnet die Simulation.
+  Sie zeigt die geplante Reihenfolge ohne Maus- oder Tastatureingaben. Bei
+  Endlosschleifen siehst du einen Zyklus. Das Studio kann die Reaktion des
+  Spiels und damit die tatsächliche Dauer bedingter Wartezeiten nicht vorhersagen.
+- **Bild & Simulation** nimmt lokale Bilder entgegen. Verwende einen Screenshot
+  in Originalauflösung und stelle bei Ausschnitten den Ursprung ein. Wähle
+  einen nummerierten Klick oder einen Trigger und klicke auf die neue Position.
+  Die Änderung betrifft alle Verwendungen dieses Punktes. Mit einem zweiten
+  gleich großen Bild lässt sich ein Fehlerbild einblenden. Die Bilder bleiben
+  im Fenster und werden nicht in die Versionshistorie aufgenommen.
+- **Versionen** sichert Sequenz und Punkte unter `backups/studio/`. Du kannst
+  einen Stand benennen, als bewährt markieren, vergleichen und als Entwurf
+  übernehmen. Einzelne Blöcke und Phasen werden als Kopien eingefügt.
+  **Bausteine** speichert eine Blockauswahl als Vorlage. Prüfe die Scans
+  separat. Der **Papierkorb** holt ganze gelöschte Sequenzordner aus
+  `backups/sequences/` zurück, sofern das Ziel frei ist.
+- **Reiter +** öffnet eine weitere Sequenz. Geänderte Entwürfe werden beim
+  Wechsel zusätzlich lokal gesichert. **Strg+Umschalt+H** zeigt die Ersetzungen
+  in allen offenen Sequenzen vorab. Speichern und Rückgängig gelten je Reiter.
+- **Laufvergleich** zeigt Zeitüberschreitungen und fehlgeschlagene Nachprüfungen.
+  Die Protokolle enthalten keine Versionskennung. Weise bekannte Sitzungen
+  deshalb von Hand dem passenden Sicherungspunkt zu. Die Zuordnung liegt
+  mit dem Layout und der Editorposition in `sequences/.studio-view.json`.
+- **Markt → Analyse abbrechen** fordert den Abbruch der vom Fenster gestarteten
+  Analyse an. Laufende Anfragen und begonnene Exporte dürfen noch fertig werden.
+
 ## Hotkeys
 
 ### Aufnahme

@@ -17,6 +17,7 @@ from .bridge_remote import BridgeRemoteMixin
 from .bridge_editing import BridgeEditingMixin
 from .bridge_services import BridgeServicesMixin
 from .bridge_share import BridgeShareMixin
+from .bridge_workbench import BridgeWorkbenchMixin
 from .bridge_view import BridgeViewMixin
 from .bridge_tools import BridgeToolsMixin
 from .model import Lane, PalettePoint, SequenceBoard, palette_from_sequence, sequence_to_board
@@ -30,6 +31,7 @@ class StudioBridge(
     BridgeEditingMixin,
     BridgeServicesMixin,
     BridgeShareMixin,
+    BridgeWorkbenchMixin,
     BridgeViewMixin,
     BridgeToolsMixin,
     ScanPart,
@@ -62,6 +64,7 @@ class StudioBridge(
         # Bereich aus min/max der ganzen Auswahl berechnet und liess sich mit
         # demselben Umschalt-Klick nicht wieder abwählen.
         self.sel_anchor: Optional[int] = None
+        self._tabs = {}
         self._edit_init()
         self._dirty = False
         # Wurde in dieser Sitzung mindestens einmal geschrieben? Nur dafür da,

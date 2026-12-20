@@ -148,6 +148,6 @@ def studio_web_source() -> str:
     web = REPO / "autoclicker/editors/sequence_studio/web"
     return "\n".join(
         (web / name).read_text(encoding="utf-8")
-        for name in ("index.html", "styles.css", "workspace.js", "app.js")
+        for name in ("index.html", "styles.css", "workbench.js", "workspace.js", "app.js")
         if (web / name).exists()
     )

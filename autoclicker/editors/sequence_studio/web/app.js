@@ -613,7 +613,7 @@ async function call(name, data) {
     const answer = await window.pywebview.api[name](data === undefined ? null : data);
     // Ein gelungenes „Speichern & weiter" ist ein Wechsel wie `load`/`new`; ein
     // abgewiesenes lässt die Sequenz stehen — dann bleibt auch alles andere.
-    const switched = name === "load" || name === "new"
+    const switched = name === "work_tab" || name === "load" || name === "new"
       || (name === "save_and_continue" && !!answer && !answer.question
           && (answer.file !== before || !answer.dirty));
     if (switched) {
@@ -747,11 +747,15 @@ async function ask(name, data) {
 
 function adopt(next) {
   if (!next) return;
+  const changedFile = S && S.file !== next.file;
+  if (changedFile) benchRemember();
   S = next;
   // Nach einem Phasen-Befehl sagt die Brücke, welche Phase gewählt bleibt —
   // Duplizieren, Umstellen und Verschieben ändern die Indizes.
   if (S.phase_focus !== null && S.phase_focus !== undefined) selectedPhase = S.phase_focus;
   render();
+  if (changedFile && bench.ready) benchResume(true);
+  else if (!changedFile) benchRemember();
   if (S.question) showQuestion(S.question);
 }
 
@@ -770,6 +774,7 @@ const GLOBAL_VIEWS = ["home", "report", "market", "remote", "settings"];
  * Der Editor bleibt dabei im Dokument stehen (nur `hidden`), damit
  * Scrollstand und ungespeicherte Eingaben den Ausflug überleben. */
 function setView(next, navigated, reportChoice) {
+  benchHistory(next);
   const switched = next !== view;
   $("studio-home").setAttribute("aria-pressed",String(next==="home"));
   view = next;
@@ -866,6 +871,7 @@ function render() {
   // schaltet ihn wieder an, wenn die Momentaufnahme ihn anbietet.
   renderUndo(S.undo);
   renderHeader();
+  benchBar();
   renderSequence();
   renderPoints();
   renderPhases();
@@ -1952,6 +1958,7 @@ function runEdge(z) {
 
 /** Einen Lauf-Befehl abschicken, nachfassen — und melden, wenn niemand zuhört. */
 async function sendRun(command, extra) {
+  if (["start","start_manual","schedule"].includes(command) && !await benchCheck(command,extra)) return;
   await call("run_command", Object.assign({command: command}, extra || {}));
   runFollowUp();
   mailboxFollowUp();
@@ -7484,6 +7491,13 @@ function marketRenderLeft() {
     class: "btn primary wide", disabled: !!run.running, onclick: marketStart,
     title: "Startet die Marktanalyse mit den konfigurierten Spielboni"},
     icon("play"), run.running ? "Läuft … " + repDuration(run.seconds) : "Analyse starten"));
+  if (run.running) head.append(studioButton(run.cancelling?"Abbruch angefordert":"Analyse abbrechen",async()=>{
+    const result=await ask("market_cancel");
+    if (!result) return;
+    setStatus({kind:result.error?"err":"ok",text:result.error||
+      "Abbruch angefordert. Aktive Abrufe und ein begonnener Export dürfen fertig werden."});
+    if (view==="market") renderMarket();
+  },{disabled:run.cancelling}));
   target.replaceChildren(head);
   if (M.created && !M.selected_run)
     head.append(el("p",{class:"hint",title:M.created}, farmAge(M.created)));
@@ -10923,6 +10937,7 @@ waitForBridge().then(async () => {
   // CTRL+ALT+V startet denselben Prozess wie CTRL+ALT+B, nur mit vorgewaehltem
   // Reiter. Erst NACH der ersten Momentaufnahme, weil sie den Wunsch mitbringt.
   await studioInit();
+  await benchInit();
   if (S && S.start_view && S.start_view !== "editor") setView(S.start_view);
   else if (studio.prefs.home) setView("home",true);
 });

@@ -121,6 +121,8 @@ def run():
         Path(RUN_STATUS_FILE).write_text(json.dumps(_status(False)), encoding="utf-8")
         f.page.wait_for_function("!" + lamp, timeout=5000)
         f.click("#btn-run")
+        expect("Scan fehlt: Inventar" in f.text("#bench"), "Startprüfung erkennt fehlenden Scan nicht")
+        f.click_text("#bench button", "Trotzdem starten")
         own = _status(True)
         own["start"] = time.time()
         Path(RUN_STATUS_FILE).write_text(json.dumps(own), encoding="utf-8")

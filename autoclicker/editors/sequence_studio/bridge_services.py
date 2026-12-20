@@ -73,7 +73,8 @@ class BridgeServicesMixin:
         from ...utils import atomic_write
 
         path = Path(self.sequences_dir) / ".studio-view.json"
-        keys = {"favorites", "folders", "links", "scale", "compact", "home", "expert", "collapsed"}
+        keys = {"favorites", "folders", "links", "scale", "compact", "home", "expert", "collapsed",
+                "layout", "mode", "positions", "reports"}
         try:
             if data is not None:
                 if not isinstance(data, dict):
@@ -320,7 +321,8 @@ class BridgeServicesMixin:
         folder = self._sequence_folder(name)
         if folder is None or not folder.is_dir():
             return {"ok": False, "message": f"'{name}' gibt es nicht (mehr)."}
-        if folder.resolve() == self.filepath.parent.resolve():
+        if folder.resolve() == self.filepath.parent.resolve() or any(
+                t.filepath.parent.resolve() == folder.resolve() for t in self._tabs.values()):
             return {"ok": False, "message": (
                 f"'{name}' ist gerade geöffnet. Erst eine andere laden — sonst "
                 "legt der nächste Druck auf Speichern den Ordner wieder an.")}
@@ -980,6 +982,8 @@ class BridgeServicesMixin:
                                    "Vor dem Laden speichern?",
                            "proceed_label": "Verwerfen", "save": True}
             return self.snapshot()
+        if name in self._tabs:
+            return self.work_tab({"name": name})
         path = next((p for n, p in list_available_sequences() if n == name), None)
         seq = load_sequence_file(path) if path else None
         if seq is None:
@@ -1063,6 +1067,8 @@ class BridgeServicesMixin:
         """Name, Zyklen, Beschreibung oder Folgesequenz der Sequenz ändern."""
         field, value = (data or {}).get("field"), (data or {}).get("value")
         if field == "name":
+            if value in self._tabs:
+                return self._report("In einem anderen Reiter geöffnet.", "warn")
             # „Danach diese nochmal" zeigt per Namen auf sich selbst — ohne das
             # Nachziehen zeigte es nach dem Umbenennen ins Leere.
             if self.board.next_sequence and self.board.next_sequence == self.board.name:
@@ -1131,6 +1137,13 @@ class BridgeServicesMixin:
             }
             return self.snapshot()
 
+        if any(t.filepath.resolve() == new.resolve() or t.board.name == self.board.name
+               for t in self._tabs.values()):
+            return self._report("Ziel ist in einem anderen Reiter geöffnet.", "err")
+        try:
+            self._archive_before_save(old)
+        except (OSError, ValueError, TypeError) as exc:
+            return self._report(f"Nicht gespeichert. Sicherung fehlgeschlagen. {exc}", "err")
         moved = self._save_move_folder(old, new)
         if isinstance(moved, dict):
             return moved

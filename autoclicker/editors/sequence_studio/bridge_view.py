@@ -88,6 +88,7 @@ class BridgeViewMixin:
         self._edit_current["sel"] = self._edit_selection()
         return {
             "file": str(self.filepath),
+            "tabs": [{"name": n, "dirty": t._dirty} for n, t in self._tabs.items()],
             "start_view": self.start_view,
             "name": self.board.name,
             "description": self.board.description,

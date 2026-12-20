@@ -39,6 +39,104 @@ class StudioCloseTest(unittest.TestCase):
         self.assertTrue(save_sequence_file(seq, path))
         return StudioBridge(seq, path, "sequences")
 
+    def test_werkbank_stand_vergleich_markierung_und_undo(self):
+        b = self._bridge()
+        key = b.work_checkpoint({"title": "Vorher"})["id"]
+        b.work_move({"point": 7, "x": 123, "y": 234})
+        self.assertIn("123", b.work_compare({"id": key, "good": True})["diff"])
+        self.assertTrue(b.work_list()["items"][0]["good"])
+        b.work_restore({"id": key})
+        self.assertEqual(b.points[0].x, 10)
+        b.undo()
+        self.assertEqual(b.points[0].x, 123)
+        b.save()
+        self.assertEqual(len(b.work_list()["items"]), 2)
+        self.assertIn("error", b.work_compare({"id": "../test"}))
+
+    def test_werkbank_vorlage_und_teilwiederherstellung_eigene_punkte(self):
+        b = self._bridge()
+        b.select({"phase": 0, "row": 0})
+        for template in (True, False):
+            key = b.work_checkpoint({"title": "Teil", "template": template})["id"]
+            b.work_restore({"id": key, "phase": 0, "row": 0})
+            self.assertEqual(len(b.board.lanes[0].steps), 2)
+            self.assertNotEqual(b.board.lanes[0].steps[-1].point_id, 7)
+            b.undo()
+            self.assertEqual(len(b.points), 1)
+
+    def test_werkbank_reiter_vorschau_und_getrenntes_undo(self):
+        b = self._bridge()
+        seq = Sequence("zwei", description="Ziel")
+        other = Path("sequences/zwei/sequence.json")
+        save_sequence_file(seq, other)
+        b.work_move({"point": 7, "x": 222, "y": 333})
+        b.work_tab({"name": "zwei"})
+        self.assertEqual(b.board.name, "zwei")
+        self.assertFalse(b.sequence_delete({"name": "test"})["ok"])
+        args = {"old": "Ziel", "new": "Quelle"}
+        hits = b.work_replace(args)["hits"]
+        self.assertEqual(len(hits), 2)
+        self.assertIn("error", b.work_replace(dict(args, preview=[])))
+        self.assertEqual(b.work_replace(dict(args, preview=hits))["count"], 2)
+        self.assertEqual(b.board.description, "Quelle")
+        self.assertEqual(load_sequence_file(other).description, "Ziel")
+        b.work_tab({"name": "test"})
+        self.assertEqual(b.points[0].name, "Quelle")
+        b.undo()
+        self.assertEqual((b.points[0].name, b.points[0].x), ("Ziel", 222))
+        b.undo()
+        self.assertEqual(b.points[0].x, 10)
+
+    def test_werkbank_pruefung_ohne_eingabe(self):
+        from autoclicker.models import WaitCondition
+        b = self._bridge()
+        steps = b.board.lanes[0].steps
+        steps[0].wait_condition = WaitCondition(point_id=7, timeout=0)
+        steps.extend([SequenceStep(point_id=42), SequenceStep(item_scan="Fehlt"),
+                      SequenceStep(wait_only=True)])
+        with patch.object(b, "run_command") as run:
+            a, missing, scan, wait = b.work_plan()[0]
+            run.assert_not_called()
+        self.assertEqual([m["role"] for m in a["markers"]], ["Klick", "Trigger"])
+        self.assertIn("Unbegrenzt", str(a["issues"]))
+        self.assertTrue(missing["issues"] and scan["issues"])
+        self.assertFalse(wait["issues"])
+
+    def test_werkbank_phase_mit_zeit_und_wiederholungen(self):
+        b = self._bridge()
+        lane = b.board.add_loop_lane()
+        lane.scheduled_start, lane.repeat = "12:34", 7
+        lane.steps.append(SequenceStep(point_id=7))
+        key = b.work_checkpoint({"title": "Plan"})["id"]
+        b.work_restore({"id": key, "phase": 1, "lane": True})
+        copy_lane = b.board.loop_lanes()[1]
+        self.assertEqual((copy_lane.repeat, copy_lane.scheduled_start), (7, "12:34"))
+        self.assertNotEqual(copy_lane.steps[0].point_id, 7)
+
+    def test_werkbank_sicherungsfehler_verhindert_teilersetzung(self):
+        b = self._bridge()
+        args = {"old": "Ziel", "new": "Quelle"}
+        args["preview"] = b.work_replace(args)["hits"]
+        with patch.object(b, "_store_version", side_effect=OSError("voll")):
+            self.assertIn("error", b.work_replace(args))
+            self.assertEqual(b.points[0].name, "Ziel")
+            original = b.filepath.read_bytes()
+            b.work_move({"point": 7, "x": 300, "y": 100})
+            self.assertTrue(b.save()["dirty"])
+            self.assertEqual(original, b.filepath.read_bytes())
+
+    def test_werkbank_papierkorb_ohne_ueberschreiben(self):
+        b = self._bridge()
+        path = Path("sequences/zwei/sequence.json")
+        save_sequence_file(Sequence("zwei"), path)
+        self.assertTrue(b.sequence_delete({"name": "zwei"})["ok"])
+        self.assertIn("error", b.work_recover({"id": ".."}))
+        path.parent.mkdir()
+        self.assertIn("error", b.work_recover({"id": "zwei"}))
+        path.parent.rmdir()
+        self.assertEqual(b.work_recover({"id": "zwei"})["name"], "zwei")
+        self.assertTrue(path.exists())
+
     def test_studio_ansicht_ist_getrennt_von_sequenz_und_export(self):
         bridge = self._bridge()
         original = bridge.filepath.read_bytes()
@@ -68,6 +166,7 @@ class StudioCloseTest(unittest.TestCase):
                 "timestamp,elapsed_sec,event,detail,x,y,extra\n"
                 f"2026-02-01 00:00:00,0,session_start,Lauf{i},,,\n"
                 f"2026-02-01 00:00:01,1,item_found,{item},,,\n"
+                "2026-02-01 00:00:01,1,verify_miss,Inventar,,,\n"
                 "2026-02-01 00:00:02,2,timeout,Bank,,,\n"
                 "2026-02-01 00:01:00,60,session_end,Ende,,,\n", encoding="utf-8")
         with (patch.object(bridge, "_report_folder", return_value=folder),
@@ -76,6 +175,7 @@ class StudioCloseTest(unittest.TestCase):
         price.assert_called_once()
         self.assertEqual((first["gold"], first["duration"]), (150, 60))
         self.assertEqual(first["problems"], {"Bank": 1})
+        self.assertEqual(first["misses"], {"Inventar": 1})
         self.assertIsNone(second["gold"])
         self.assertEqual(second["missing"], 1)
 

@@ -465,6 +465,10 @@ def run():
             expect(gap <= 4, f"das Log steht {round_} nicht unten (Abstand {gap} px)")
             f.page.evaluate("marketRenderLeft()")
         f.image("markt_laeuft")
+        b._market_cancel = Path("markt-test.cancel")
+        f.click_text("#mkt-left button", "Analyse abbrechen")
+        expect(b._market_cancel.exists() and "Abbruch angefordert" in f.text("#mkt-left"),
+               "Abbruch erreicht den eigenen Analyseauftrag nicht")
         error.extend(f.error)
 
     # Ohne Datei: ein Leerzustand, der den Start anbietet — kein leerer Reiter.

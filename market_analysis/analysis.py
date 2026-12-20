@@ -117,12 +117,33 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
 # Daten Laden
 # ---------------------------------------------------------------
 
+class MarketCancelled(Exception):
+    """Abbruch zwischen Abrufen, nie mitten im Schreiben der Ergebnisse."""
+
+
+def _check_cancel():
+    marker = os.environ.get("STUDIO_MARKET_CANCEL")
+    if marker and os.path.isfile(marker):
+        raise MarketCancelled()
+
+
+def _market_sleep(seconds):
+    if not os.environ.get("STUDIO_MARKET_CANCEL"):
+        return time.sleep(seconds)
+    while seconds > 0:
+        _check_cancel()
+        interval = min(0.5, seconds)
+        time.sleep(interval)
+        seconds -= interval
+
+
 def _get_json(url: str, timeout: int = 30, context: str = "API") -> requests.Response:
     """Ein Request, ein Fehlerbild: Netzwerkfehler und HTTP-Fehlercodes werden hier zu
     einer verstaendlichen Meldung. Ohne das kippt ein 500er/HTML-Fehlerdokument spaeter
     als kryptischer JSONDecodeError raus - oder schlimmer: der Lauf rechnet mit einer
     halben Antwort weiter."""
     try:
+        _check_cancel()
         resp = requests.get(url, timeout=timeout)
     except requests.RequestException as exc:
         raise RuntimeError(f"{context}: Request fehlgeschlagen ({exc}) - URL: {url}") from exc
@@ -750,7 +771,7 @@ def _wait_for_quota(response) -> None:
             print(f"  API-Limit erreicht (50 Abrufe je Minute) - warte {seconds:.0f} s "
                   "auf das naechste Fenster ...")
             _quota_notice_until = time.monotonic() + seconds
-    time.sleep(seconds)
+    _market_sleep(seconds)
 
 
 def _valid_depth(depth, item_id: int) -> bool:
@@ -781,6 +802,7 @@ def fetch_orderbook_depth(item_id: int) -> dict | None:
         return _orderbook_cache[item_id]
     url = COMPREHENSIVE_URL_TEMPLATE.format(item_id=item_id)
     for attempt in range(ORDERBOOK_QUOTA_RETRIES + 1):
+        _check_cancel()
         try:
             r = requests.get(url, timeout=15)
         except Exception:
@@ -854,7 +876,7 @@ def enrich_with_longterm_averages(df: pd.DataFrame) -> pd.DataFrame:
 
         if i % 25 == 0 or i == len(unique_ids):
             print(f"  ... {i}/{len(unique_ids)}")
-        time.sleep(LONGTERM_AVERAGES_REQUEST_DELAY_S)
+        _market_sleep(LONGTERM_AVERAGES_REQUEST_DELAY_S)
 
     avg_df = pd.DataFrame(rows)
     return df.merge(avg_df, on="ItemID", how="left")
@@ -2712,6 +2734,7 @@ def main() -> int:
     if not df_reason.empty:
         print_reason_highlights(df_reason)
 
+    _check_cancel()
     print_summary(df, df_chain)
     df_sensitivity = pd.DataFrame()
     if SHOW_PRICE_SENSITIVITY_CHART and not df_chain.empty:
@@ -2729,6 +2752,7 @@ def main() -> int:
     print_ritual_power(ritual_power)
     df_history = build_history_df(df_summary) if HISTORY_ENABLED else df_summary
 
+    _check_cancel()
     export_path = EXPORT_PATH
     try:
         export_excel(df, df_chain, export_path, df_sensitivity, df_recommendation, df_reason,

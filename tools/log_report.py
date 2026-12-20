@@ -156,7 +156,8 @@ def evaluate(paths: list[Path], *, breakdown: bool = False) -> dict:
             _tally_line(z, ev, counters, own_waits, per_step)
         sessions.append(_session_row(path, lines, duration, own, own_waits))
         if breakdown:
-            for event, key in (("item_found", "products"), ("timeout", "problems")):
+            for event, key in (("item_found", "products"), ("timeout", "problems"),
+                               ("verify_miss", "misses")):
                 sessions[-1][key] = Counter((line.get("detail") or "").strip()
                                             for line in lines if line.get("event") == event)
         if sessions[-1]["waits_measured"]:
