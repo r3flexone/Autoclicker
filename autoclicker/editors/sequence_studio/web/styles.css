@@ -2136,6 +2136,7 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .farm-entry.selected{border-color:var(--accent)}
 .farm-star,.farm-item{background:none;color:var(--text);border:0;cursor:pointer;padding:9px}
 .farm-star{font-size:20px;color:var(--muted)}
+.farm-star[aria-pressed=true] path{fill:currentColor}
 .farm-star[aria-pressed=true],.farm-value .risky,.farm-detail .risky{color:var(--mkt-potion)}
 .farm-value .safe{color:var(--ok)}
 .farm-item{display:grid;grid-template-columns:minmax(120px,1fr) 1fr auto;align-items:center;flex:1;gap:12px;

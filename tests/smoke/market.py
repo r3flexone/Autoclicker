@@ -102,7 +102,13 @@ def _check_planner(expect, error):
         expect("angepasst" in f.text("#mkt-left summary"), "Kontoboni nicht gespeichert")
         f.click_text(".farm-controls button", "24 h")
         expect("Iron Ore" in f.text(".farm-entry:first-child"), "Tagesranking unverändert")
+        f.page.select_option("[aria-label='Absatzrisiko']", "high")
+        expect(f.count(".farm-entry") == 1 and "Oak Log" in f.text(".farm-entry"), "Absatzrisiko falsch")
+        f.page.select_option("[aria-label='Skill']", "Mining")
+        expect("Keine passenden Produkte" in f.text("#mkt-middle"), "Widersprüchliche Filter ignoriert")
+        f.click_text("#mkt-left button", "Filter zurücksetzen")
         f.click(".farm-entry:first-child .farm-star")
+        expect(f.count('.farm-star[aria-pressed="true"] svg.icon-star') == 1, "Favoritenstern fehlt")
         f.page.fill("[aria-label='Item suchen']", "oak")
         expect(f.count(".farm-entry") == 1 and "Oak Log" in f.text("#mkt-right"), "Suche oder Details falsch")
         f.click_text("#mkt-left button", "Filter zurücksetzen")
@@ -147,6 +153,16 @@ def _check_planner(expect, error):
         expect("195 Stück Oak Log" in f.page.evaluate("window.copiedList"), "Falscher Inhalt der Kopie")
         f.click("#mkt-right details input[type=checkbox]")
         expect(f.count("#mkt-right details input:checked") == 1, "Einkauf nicht abhakbar")
+        with patch.object(b, "_market_start", return_value=b.market_data()) as start:
+            f.click_text("#mkt-left button", "Analyse starten")
+            start.assert_called_once_with({"EQUIPPED_TOOL_BONUS": 4})
+        error.extend(f.error)
+    # Neues Fenster ohne Webspeicher übernimmt die gespeicherten Einstellungen.
+    with Window(b) as f:
+        f.tab("market")
+        f.page.wait_for_selector(".farm-item", timeout=5000)
+        expect(f.count(".farm-entry") == 1 and "Iron Ore" in f.text(".farm-entry"),
+               "Favorit oder Filter nach Neustart verloren")
         error.extend(f.error)
 
 

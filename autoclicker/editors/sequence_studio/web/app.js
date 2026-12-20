@@ -41,6 +41,7 @@ function el(tag, attrs, ...children) {
  * `currentColor`, damit sie die Schriftfarbe des Knopfs erben, in dem sie
  * stehen. Wer ein neues braucht, traegt es hier ein, nicht als Zeichen. */
 const ICONS = {
+  star: '<path d="M8 1.3l2.1 4.2 4.6.7-3.35 3.25.8 4.6L8 11.9l-4.15 2.15.8-4.6L1.3 6.2l4.6-.7z"/>',
   play: '<path d="M4 2.5v11l9-5.5z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" stroke="none"/>',
   pause: '<path d="M5.5 3v10M10.5 3v10"/>',
@@ -7220,7 +7221,7 @@ function farmRender(target) {
     list.append(el("div", {class:"farm-entry" + (farm.selected === r ? " selected" : "")},
       el("button", {class:"farm-star", "aria-label":"Favorit " + title, "aria-pressed":String(!!farm.stars[r.id]),
         onclick:() => { farm.stars[r.id] = !farm.stars[r.id]; marketSave(); farmRefresh(); }},
-        farm.stars[r.id] ? "★" : "☆"),
+        icon("star", 18)),
       el("button", {class:"farm-item", onclick:() => {
         farm.id = r.id; farm.selected = r; $("mkt-right").scrollTop = 0;
         list.querySelector(".selected")?.classList.remove("selected");
