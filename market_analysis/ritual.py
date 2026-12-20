@@ -285,4 +285,6 @@ def evaluate(items: dict[int, SacrificeItem], depths: dict, rituals: list,
         purchases.append({"ritual": name, "required": required,
                           **(purchase or {"gold": None, "power": None, "rp_per_gold": None,
                                           "buy": []})})
-    return {"lot": lot, "items": rows, "rituals": purchases}
+    return {"lot": lot, "items": rows, "rituals": purchases,
+            "offers": [[item.item_id, item.name, item.power, price, amount]
+                       for _, price, amount, item in offers]}

@@ -218,7 +218,7 @@ Ausflug überleben.
 | Teilen | Bündel schreiben und einlesen | `share_data()` + `export_/import_*` |
 | Werkzeuge | prüfen, kalibrieren, Klick-Runde | `tool_data()` + `tool_/calib_*` |
 | Bericht | was die vergangenen Läufe hinterlassen haben | `report_data()` |
-| Markt | beste Items der Marktanalyse, ihr Verlauf, Ritual Power pro Gold, die Analyse starten | `market_data()` + `market_run()` |
+| Markt | beste Items der Marktanalyse, ihr Verlauf, Ritual Power pro Gold, die Analyse starten | `market_data()`, `market_run()`, `market_query()`, `market_preferences()` |
 | Fernstart | was ein Wort aus Discord auf diesem PC startet | `remote_data()` + `remote_*` |
 | Einstellungen | `config.json` bearbeiten | `config_read()` / `config_write()` |
 
@@ -1659,7 +1659,15 @@ Stelle, an der eine neue Datei vergessen wird, und der Lauf bleibt dabei grün.
 sie schreibt `market_analysis/output/zusammenfassung.json` (dieselben Zeilen wie
 ihre Blätter „Zusammenfassung" und „Verlauf"), der Reiter liest die Datei —
 dieselbe Regel wie bei `marktwert.json`, und dieselben zwei Tests halten den
-Import-Baum getrennt. Vier Regeln:
+Import-Baum getrennt. Zusätzlich enthält die Datei die Preisstufen und Rezepte
+für die Planung. Für ältere Daten erscheint die bisherige Bonusansicht.
+
+- **Der Planer läuft separat** (`python -m market_analysis.planner`). Über
+  `market_query()` bekommt er Dauer und Verkaufsart, Ritualmengen oder bis zu zwei
+  Produkt-IDs für den Vergleich. Das Studio filtert die sortierten Alternativen
+  und zeigt je Produkt den ersten Treffer. `market_preferences()` schreibt
+  Kontoboni, Filter und Favoriten atomar in `market_analysis/output/studio.json`.
+  Nur der Analyseprozess bekommt Kontoboni über `IDLECLANS_MARKET_ACCOUNT`.
 
 - **Den Start übernimmt ein eigener Prozess** (`python -m market_analysis.run --studio`).
   Er reserviert den Ausgabeordner per SQLite-Schreibsperre, öffnet danach
@@ -1684,8 +1692,8 @@ Import-Baum getrennt. Vier Regeln:
   Autoclickers, und ohne den Hinweis stünde dort nur ein Traceback.
 - **Eine fehlende Datei ist der Normalfall vor dem ersten Lauf**, kein Fehler —
   der Leerzustand bietet den Start an. Eine kaputte wird gemeldet.
-- **Welches Item der Verlauf zeigt, entscheidet die Brücke** (`market_data({item})`),
-  nicht das Skript; die Seite zeichnet nur. Das Diagramm ist das einzige Eigene:
+- **Welches Item der Verlauf unter „Boni“ zeigt, entscheidet die Brücke** (`market_data({item})`),
+  nicht das Skript; die Seite zeichnet nur. Das Bonusdiagramm zeigt
   Kacheln oben, je Item EIN gestapelter Balken — rosenrot bis zum Standard ohne
   Ausrüstung, blau bis zur Zahl des Rangs (deren letzte Stücke violett und türkis:
   was die Guardian-Werkzeuge und die Lager-Upgrades einbringen, beide stecken im Rang), gold der Trank obendrauf — so

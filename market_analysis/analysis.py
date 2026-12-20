@@ -69,7 +69,7 @@ try:
     )
     from .recipes import apply_flax_saving, build_all_recipes
     from .extended_json import load as load_extended_json
-    from . import history, ritual
+    from . import history, planner, ritual
 except ImportError:  # direkter Skriptstart bleibt unterstützt
     from activities import farm_activities  # type: ignore
     from config import (  # type: ignore
@@ -109,6 +109,7 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
     from recipes import apply_flax_saving, build_all_recipes  # type: ignore
     from extended_json import load as load_extended_json  # type: ignore
     import history  # type: ignore
+    import planner  # type: ignore
     import ritual  # type: ignore
 
 
@@ -1973,7 +1974,8 @@ def product_names(df_chain: pd.DataFrame, item_info_map: dict) -> dict:
 
 def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
                         path: str = SUMMARY_JSON_PATH, when: datetime | None = None,
-                        products: dict | None = None, ritual_power: dict | None = None) -> int:
+                        products: dict | None = None, ritual_power: dict | None = None,
+                        planner_data: dict | None = None) -> int:
     """Zusammenfassung und Verlauf als JSON - fuer den Reiter "Markt" im Studio.
 
     Dieselben Zeilen wie die beiden Blaetter, also keine zweite Rechnung. Leer
@@ -1985,6 +1987,8 @@ def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
     payload = {"created": (when or datetime.now()).strftime("%Y-%m-%d %H:%M"),
                "top": _summary_records(df_summary, products), "history": _summary_records(df_history, products),
                "ritual": ritual_power or {}}
+    if planner_data is not None:
+        payload["planner"] = planner_data
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
     partial = path + ".part"
@@ -2329,6 +2333,18 @@ def export_excel(df: pd.DataFrame, df_chain: pd.DataFrame, path: str,
         df.sort_values("Gold/h", ascending=False).to_excel(writer, sheet_name="Rohdaten", index=False)
         if df_sensitivity is not None and not df_sensitivity.empty:
             df_sensitivity.to_excel(writer, sheet_name="Preis_Sensitivitaet", index=False)
+
+        # Die Farben wechseln mit der Aufgabe, auch bei ausgeblendeten Auswertungen.
+        for title, sheet in writer.sheets.items():
+            if title.startswith("Ritual_"):
+                color = "8055B3"
+            elif title in {"Ketten", "Realistisch_Farmbar", "Nach_Skill_Level"}:
+                color = "237A63"
+            elif title in {"Rohdaten", "Preis_Sensitivitaet"}:
+                color = "64748B"
+            else:
+                color = "2867AD"
+            sheet.sheet_properties.tabColor = color
 
         for sheet_name, sort_col in SORT_COLUMN_PER_SHEET.items():
             if sheet_name not in writer.sheets:
@@ -2741,8 +2757,14 @@ def main() -> int:
     # kommt erst als Rueckgabewert, damit der Reiter "Markt" ihn meldet.
     status = 0
     try:
+        bonuses = {str(r["ItemID"]): {"standard": _json_value(r.get(PLAIN_COLUMN)),
+                                      "storage": _json_value(r.get(STORAGE_COLUMN)),
+                                      "tools": _json_value(r.get(TOOLS_COLUMN))}
+                   for r in df_recommendation.to_dict("records")}
+        planning = planner.snapshot(all_recipes_best, market_map, item_info_map,
+                                    fish_to_cooked, _orderbook_cache, bonuses)
         export_summary_json(df_summary, df_history, when=when, products=products,
-                            ritual_power=ritual_power)
+                            ritual_power=ritual_power, planner_data=planning)
     except OSError as e:
         print(f"⚠ Zusammenfassung fuers Studio konnte nicht geschrieben werden: {e}")
         status = 1

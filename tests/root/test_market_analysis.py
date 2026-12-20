@@ -17,7 +17,7 @@ from unittest.mock import patch
 from datetime import datetime, timedelta
 
 from market_analysis import config as cfg
-from market_analysis import extended_json, history, pricing, ritual
+from market_analysis import extended_json, history, planner, pricing, ritual
 from market_analysis.config import (
     COMPREHENSIVE_AVG_FIELDS, GOLD_ITEM_ID, net_player_price, saving_factor,
 )
@@ -66,6 +66,119 @@ def _recipe(name, skill, item_id, base_time, amount=1, costs=None, xp=0.0):
         "ItemAmount": amount, "ExpReward": xp, "Costs": costs or [],
         "TaskId": item_id, "LevelRequirement": 1,
     })
+
+
+class FarmPlannerTest(unittest.TestCase):
+    @staticmethod
+    def recipe(item, seconds, *costs):
+        return dict(item_id=item, item_amount=1, skill="Mining", name=f"item_{item}",
+                    base_time_ms=seconds * 1000, level=1, xp=5,
+                    costs=[dict(Item=i, Amount=q) for i, q in costs])
+
+    def plan(self, recipes, bases, bids=None, asks=None):
+        info = {i: dict(base_value=v, name=f"item_{i}") for i, v in bases.items()}
+        depths = {i: {"highestBuyPricesWithVolume": [dict(key=p, value=q) for p, q in (bids or {}).get(i, [])],
+                      "lowestSellPricesWithVolume": [dict(key=p, value=q) for p, q in (asks or {}).get(i, [])]}
+                  for i in bases}
+        data = planner.snapshot(recipes, {}, info, {}, depths, {})
+        return json.loads(json.dumps(data, allow_nan=False))
+
+    def test_tagesrang_aus_allen_produkten_und_npc_rest(self):
+        data = self.plan([self.recipe(i, 36) for i in range(1, 18)],
+                         {i: 20 if i == 17 else 1 for i in range(1, 18)},
+                         {i: [(100, 100)] for i in range(1, 17)})
+        self.assertEqual(planner.rank(data)["rows"][-1]["id"], 17)
+        rows = planner.rank(data, 24)["rows"]
+        self.assertEqual(rows[0]["id"], 17)
+        self.assertEqual(rows[1]["channel"], "Spieler + NPC")
+        self.assertAlmostEqual(rows[1]["total"], 9900 + 2300 * cfg.NPC_SELL_BOOST_MULTIPLIER)
+        for hours in (0, 25):
+            with self.assertRaises(ValueError):
+                planner.rank(data, hours)
+
+    def test_guenstigere_alternative_und_geteilter_vorrat(self):
+        data = self.plan([self.recipe(1, 36), self.recipe(2, 36, (1, 2)),
+                          self.recipe(2, 18, (1, 1), (cfg.GOLD_ITEM_ID, 2))],
+                         {1: 1, 2: 50}, asks={1: [(2, 100), (4, 100)]})
+        rows = [r for r in planner.rank(data)["rows"] if r["id"] == 2]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["cost"], 1000)
+        self.assertAlmostEqual(rows[1]["units"], 3600 / 54)
+        self.assertAlmostEqual(rows[1]["steps"][0][3], 3600 / 54)
+        self.assertEqual(len(rows[1]["steps"]), 2)
+        self.assertFalse(any(r["buy"] for r in planner.rank(data, 4)["rows"]))
+
+    def test_filter_koennen_alternatives_rezept_nutzen(self):
+        quick = dict(self.recipe(1, 10), level=80)
+        cheap = self.recipe(1, 100)
+        rows = planner.rank(self.plan([cheap, quick], {1: 10}))["rows"]
+        self.assertEqual([r["level"] for r in rows], [80, 1])
+
+    def test_fischzug_bewertet_beifang_einmal(self):
+        fish = dict(self.recipe(1, 36), skill="Fishing")
+        data = self.plan([fish, self.recipe(2, 36, (1, 1))], {1: 10, 2: 20})
+        data.update(fish={"1": 2}, cook=.5, rest=True)
+        cooked = [r for r in planner.rank(data, mode="npc")["rows"] if r["skill"] == "Fishing" and r["id"] == 2]
+        self.assertEqual(cooked[0]["units"], 50)
+        self.assertAlmostEqual(cooked[0]["gold"], 1500 * cfg.NPC_SELL_BOOST_MULTIPLIER)
+
+    def test_keine_gratis_zutaten_oder_rekursion(self):
+        data = self.plan([self.recipe(1, 20, (2, 1)), self.recipe(2, 20, (1, 1)),
+                          self.recipe(3, 5, (99, 1))], {1: 1, 2: 1, 3: 5})
+        self.assertEqual(planner.rank(data)["rows"], [])
+
+    def test_geduld_trank_und_npc(self):
+        data = self.plan([self.recipe(1, 36)], {1: 10}, asks={1: [(80, 20)]})
+        row = planner.rank(data, mode="patience")["rows"][0]
+        self.assertEqual(row["price"], 79)
+        self.assertTrue(row["estimate"])
+        data["prices"]["1"]["measured"] = False
+        npc = planner.rank(data, mode="npc", potion=True)["rows"][0]
+        self.assertAlmostEqual(npc["gold"], 1000 * (cfg.NPC_SELL_BOOST_MULTIPLIER + cfg.GATHERING_GOLD_SHARE))
+        self.assertFalse(planner.rank(data)["rows"][0]["estimate"])
+
+    def test_ritualvorrat_nur_einmal_einsetzen(self):
+        power = dict(rituals=[dict(ritual="A", required=80), dict(ritual="B", required=50)],
+                     offers=[[1, "oak", 10, 2, 10], [2, "coal", 20, 9, 2]])
+        query = dict(counts={"A": 1, "B": 1}, extra=10, owned=20)
+        plan = planner.purchase(power, query)
+        self.assertEqual(plan["remaining"], 120)
+        self.assertEqual(plan["result"]["gold"], 29)
+        self.assertIsNone(planner.purchase(power, dict(query, extra=40))["result"])
+        self.assertEqual(planner.purchase(power, dict(query, owned=500))["remaining"], 0)
+        with self.assertRaises(ValueError):
+            planner.purchase(power, dict(query, owned=-1))
+
+    def test_vergleich_letzter_lauf_und_verdichtete_tage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.sqlite"
+            self.assertEqual(planner.series(path, [1], 7), [])
+            self.assertFalse(path.exists())
+            db = history.open_db(str(path))
+            try:
+                for hours, gold in [(240, 10), (0, 30), (0, 40)]:
+                    with history.run_ctx(db, datetime.now() - timedelta(hours=hours)) as run:
+                        history.write_items(db, run, [dict(item="a", item_id=1, gold_h_real=gold, rang=2),
+                                                      dict(item="b", item_id=2, gold_h=50, ask_vol=7)])
+                with db:
+                    limit = (datetime.now() - timedelta(days=5)).date().isoformat()
+                    history.condense_until(db, limit)
+                    db.execute("DELETE FROM items WHERE tag < ?", (limit,))
+            finally:
+                db.close()
+            rows = planner.series(path, [1, 2], 7)
+            self.assertEqual([(r["gold"], r["supply"]) for r in rows], [(40, None), (50, 7)])
+            self.assertEqual([r["gold"] for r in planner.series(path, [1], 30)], [10, 40])
+
+    def test_kontoboni_nur_im_kindprozess(self):
+        original = cfg.SKILLS["Mining"].equipment_speed_boost
+        env = dict(os.environ, IDLECLANS_MARKET_ACCOUNT=json.dumps(
+            dict(EQUIPMENT_BASE_BOOST=10, EQUIPPED_TOOL_BONUS=0, DAILY_BOOST_ACTIVE=True)))
+        result = subprocess.check_output([sys.executable, "-c",
+            "from market_analysis import config as c; print(c.SKILLS['Mining'].equipment_speed_boost, c.DAILY_XP_BOOST)"],
+            env=env, cwd=Path(cfg.__file__).resolve().parents[1], text=True)
+        self.assertEqual(result.strip(), "0.1 0.04")
+        self.assertEqual(cfg.SKILLS["Mining"].equipment_speed_boost, original)
 
 
 class MarketStartTest(unittest.TestCase):
@@ -2648,6 +2761,8 @@ class MeasurementRankingTest(unittest.TestCase):
             path = os.path.join(folder, "ritual.xlsx")
             _analysis.export_excel(df, _pd.DataFrame(), path, ritual_power=power)
             book = load_workbook(path)
+            self.assertNotEqual(book["Ritual_Power"].sheet_properties.tabColor.rgb,
+                                book["Rohdaten"].sheet_properties.tabColor.rgb)
             rows = list(book["Ritual_Power"].iter_rows(values_only=True))
             first = dict(zip(rows[0], rows[1]))
             self.assertEqual((first["Item"], first["RP pro Stück"]), ("enchanted_robe", 139))
@@ -2660,7 +2775,15 @@ class MeasurementRankingTest(unittest.TestCase):
             book.close()
             target = os.path.join(folder, "zusammenfassung.json")
             summary = _analysis.build_summary_df(self._overview_rec())
-            _analysis.export_summary_json(summary, summary, target, ritual_power=power)
+            game = self._wood_game()
+            info = _analysis.build_item_info_map(game)
+            report = planner.snapshot(_analysis.prepare_recipes(game["Tasks"], info), MARKET, info, {},
+                                      {100: OAK_BOOK}, {})
+            _analysis.export_summary_json(summary, summary, target, ritual_power=power, planner_data=report)
+            result = planner.query(dict(action="purchase", counts={"klein": 1}), Path(folder))
+            self.assertEqual(result["result"]["buy"][0]["pieces"], 10)
+            rows = planner.query(dict(action="rank", hours=1, mode="instant"), Path(folder))["rows"]
+            self.assertIn("oak_log", [r["name"] for r in rows])
             data = json.loads(Path(target).read_text(encoding="utf-8"))
         self.assertEqual(data["ritual"], power)
 

@@ -1,0 +1,276 @@
+"""Farmplanung für das Studio aus einem gemeinsamen Marktstand.
+
+Das Studio ruft dieses Modul separat auf. Keine Live-Abfrage beim Umschalten.
+Pro Zutat wird ein ganzer Herstellungsweg oder der Zukauf gewählt.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from collections import defaultdict
+from datetime import date, timedelta
+from itertools import islice, product
+from pathlib import Path
+
+if __package__:
+    from . import config as cfg, orderbook as book, pricing, ritual
+else:
+    import config as cfg
+    import orderbook as book
+    import pricing
+    import ritual
+
+
+def snapshot(recipes, market, info, fish, depths, bonuses):
+    """Nur benötigte Preisstufen, Rezepte und Kontowerte in der Studio-Datei."""
+    ids = {r["item_id"] for r in recipes}
+    ids.update(c["Item"] for r in recipes for c in r["costs"])
+    ids.update(i for r in recipes for i, _ in r.get("bonus_drops", ()))
+    ids.update(fish.values())
+    ids.discard(None)
+    prices = {}
+    for i in ids:
+        m, depth = market.get(i, {}), depths.get(i)
+        allowed = pricing.is_player_shop_tradeable(info.get(i, {}))
+        bids = book.buy_levels_from_depth(depth) if allowed else []
+        asks = book.sell_levels_from_depth(depth) if allowed else []
+        if depth is None and allowed:
+            bids = [(m["buy"], m["buyVol"])] if pricing.valid_sell_market(m) else []
+            asks = [(m["sell"], m["sellVol"])] if pricing.valid_buy_market(m) else []
+        prices[str(i)] = dict(name=info.get(i, {}).get("name"), bids=bids, asks=asks,
+                              npc=pricing.npc_sell_price(i, info), measured=depth is not None,
+                              volume=(depth or {}).get(cfg.COMPREHENSIVE_VOLUME_FIELD) or 0,
+                              month=(depth or {}).get(cfg.COMPREHENSIVE_AVG_FIELDS["Avg30D"]) or 0)
+    return dict(recipes=recipes, prices=prices, fish=fish, bonuses=bonuses,
+                cook=cfg.AUTO_COOK_CHANCE, rest=cfg.AUTO_COOK_SELL_REST,
+                share=cfg.GATHERING_GOLD_SHARE, potion=cfg.TRICKERY_GOLD_IN_GOLD_H,
+                bases={str(i): info[i].get("base_value", 0) for i in ids if i in info},
+                gathering=[s for s, v in cfg.SKILLS.items() if v.is_gathering])
+
+
+def _source(r, data, fish):
+    """Ausbeute, Beifang und Ziel eines Fischzugs."""
+    i, amount = r["item_id"], r["item_amount"]
+    if i not in fish or not data["cook"] or r["skill"] != cfg.AUTO_COOK_SOURCE_SKILL:
+        yield i, amount, r.get("bonus_drops", ())
+        return
+    cooked = fish[i]
+    for target, other, share in ((cooked, i, data["cook"]), (i, cooked, 1 - data["cook"])):
+        if share:
+            yield target, amount * share, [(other, amount * (1 - share))] if data["rest"] else []
+
+
+def _paths(data, prices):
+    """Zeit, XP, Materialbilanz und Schritte je Stück. Positive Mengen sind Bedarf."""
+    by_id = defaultdict(list)
+    fish = {int(k): v for k, v in data["fish"].items()}
+    for r in data["recipes"]:
+        for target, amount, drops in _source(r, data, fish):
+            by_id[target].append((r, amount, drops))
+
+    def paths(item, seen):
+        if item in seen:
+            return
+        for r, amount, drops in by_id.get(item, ()):
+            costs = defaultdict(float)
+            for c in r["costs"]:
+                costs[c["Item"]] += c["Amount"] / amount
+            options = []
+            for i, qty in costs.items():
+                if not qty:
+                    continue
+                parts = [] if i == cfg.GOLD_ITEM_ID else list(islice(paths(i, seen | {item}), MAX_PATHS + 1))
+                if i == cfg.GOLD_ITEM_ID or prices.get(i, {}).get("asks"):
+                    parts.insert(0, (0, 0, 0, {i: 1}, []))
+                options.append([(qty, part) for part in parts])
+                if not parts:
+                    break
+            for combination in product(*options):
+                balance = defaultdict(float)
+                for i, qty in drops:
+                    balance[i] -= qty / amount
+                seconds = r["base_time_ms"] / amount / 1000
+                xp = r["xp"] / amount
+                potion = 0
+                if r["skill"] in data["gathering"]:
+                    potion = data["bases"].get(str(r["item_id"]), 0) * data["share"] * r["item_amount"] / amount
+                steps = []
+                for qty, (duration, experience, bonus, materials, actions) in combination:
+                    seconds += duration * qty
+                    xp += experience * qty
+                    potion += bonus * qty
+                    for i, n in materials.items():
+                        balance[i] += n * qty
+                    steps.extend((s, name, level, count * qty) for s, name, level, count in actions)
+                steps.append((r["skill"], r["name"], r.get("level") or 0, 1))
+                yield seconds, xp, potion, balance, steps
+    return by_id, paths
+
+
+# Schutz vor kombinatorischer Explosion bei verschachtelten Rezeptalternativen.
+MAX_PATHS = 4096
+
+
+def _buy(asks, needed):
+    gold = 0
+    for price, available in sorted(asks):
+        take = min(needed, available)
+        gold += take * price
+        needed -= take
+        if needed <= 1e-8:
+            return gold
+    return None
+
+
+def _sale(p, units, hours, mode):
+    npc = p["npc"]
+    if mode == "npc":
+        return units * npc, npc, "NPC", 1 if npc else 0
+    levels, _ = book.bids_for_measurement(p["bids"], units / hours)
+    best = max((price for price, _ in levels), default=0)
+    if mode == "patience" and (best or p["asks"]):
+        price = max(best, min((v for v, _ in p["asks"]), default=0) - 1 if p["asks"] else p["month"])
+        if price > 0 and cfg.net_player_price(price, max(units, 1)) > npc:
+            return units * cfg.net_player_price(price, max(units, 1)), price, "Angebot", min(1, p["volume"] / units)
+    usable = [(v, n) for v, n in levels if cfg.net_player_price(v, max(units, 1)) > npc]
+    gross, sold, _ = book.walk_orderbook(usable, units)
+    if not sold and npc:
+        return units * npc, npc, "NPC", 1
+    # Auch bei weniger als einem Stück ist die Steuerbasis wenigstens ein Stück.
+    net = cfg.net_player_price(gross / sold, max(1, sold)) * sold if sold else 0
+    revenue = net + (units - sold) * npc
+    return revenue, best, "Spieler + NPC" if npc and sold < units else "Spieler", sold / units
+
+
+def _quote(item, path, prices, hours, mode, potion_on):
+    seconds, xp, potion, balance, steps = path
+    units = hours * 3600 / seconds
+    output = units * (1 - balance.get(item, 0))
+    if output <= 0:
+        return None
+    p = prices[item]
+    earned, price, channel, coverage = _sale(p, output, hours, mode)
+    if earned <= 0:
+        return None
+    cost, side, purchases = balance.get(cfg.GOLD_ITEM_ID, 0) * units, 0, []
+    measured = channel == "NPC" or p["measured"]
+    for i, quantity in balance.items():
+        if i in (item, cfg.GOLD_ITEM_ID) or abs(quantity) < 1e-12:
+            continue
+        other = prices[i]
+        if quantity > 0:
+            gold = _buy(other["asks"], units * quantity)
+            if gold is None:
+                return None
+            cost += gold
+            purchases.append([other["name"] or str(i), units * quantity, gold])
+            measured &= other["measured"]
+        else:
+            side += _sale(other, -quantity * units, hours, "npc" if mode == "npc" else "instant")[0]
+            measured &= other["measured"] or mode == "npc" or not other["bids"]
+    total = earned + side - cost + (potion * units if potion_on else 0)
+    return dict(id=item, name=p["name"] or steps[-1][1], skill=steps[-1][0],
+                level=max(s[2] for s in steps),
+                steps=[(s, name, level, count * units) for s, name, level, count in steps], buy=purchases,
+                units=output, xp=xp * units / hours, cost=cost, side=side,
+                potion=potion * units / hours, gold=total / hours, total=total,
+                price=price, ask=min((v for v, _ in p["asks"]), default=0), npc=p["npc"], channel=channel, coverage=coverage,
+                bid=max((v for v, _ in p["bids"]), default=0), month=p["month"],
+                volume=p["volume"], measured=measured, estimate=not measured or channel == "Angebot")
+
+
+def rank(data, hours=1, mode="instant", potion=None):
+    """Je Filterkombination den besten Weg behalten.
+
+    Ein niedrigeres Level oder ein anderer Skill können eine langsamere
+    Alternative zur einzigen passenden machen. Das Studio wählt nach dem
+    Filtern die erste Zeile pro Produkt in absteigender Gold-Reihenfolge.
+    """
+    if mode not in ("instant", "patience", "npc") or type(hours) is not int or not 1 <= hours <= 24:
+        raise ValueError("Bitte 1 bis 24 Stunden und eine Verkaufsart wählen.")
+    prices = {int(k): p for k, p in data["prices"].items()}
+    by_id, paths = _paths(data, prices)
+    rows, limited = [], []
+    for item in by_id:
+        best = {}
+        for n, path in enumerate(islice(paths(item, set()), MAX_PATHS + 1)):
+            if n == MAX_PATHS:
+                limited.append(prices[item]["name"] or str(item))
+                break
+            row = _quote(item, path, prices, hours, mode, data["potion"] if potion is None else potion)
+            if row:
+                key = (bool(row["buy"]), row["skill"], row["level"], len(row["steps"]),
+                       row["channel"], row["estimate"], row["coverage"] < .999999)
+                if key not in best or row["gold"] > best[key]["gold"]:
+                    best[key] = row
+        for row in best.values():
+            row["bonuses"] = data["bonuses"].get(str(item), {})
+            rows.append(row)
+    return {"potion": data["potion"], "items": [[i, prices[i]["name"] or by_id[i][0][0]["name"]] for i in by_id],
+            "rows": sorted(rows, key=lambda r: -r["gold"]), "limited": limited}
+
+
+def purchase(power, query):
+    """Alle gewählten Rituale teilen sich ein einziges Angebotsbuch."""
+    counts = query.get("counts", {})
+    need = query.get("extra", 0)
+    owned = query.get("owned", 0)
+    if not isinstance(counts, dict) or any(type(v) is not int or not 0 <= v <= 10**12 for v in (need, owned)):
+        raise ValueError("Ungültige RP-Menge.")
+    for r in power["rituals"]:
+        count = counts.get(r["ritual"], 0)
+        if type(count) is not int or not 0 <= count <= 100000:
+            raise ValueError("Ungültige Anzahl.")
+        need += count * r["required"]
+    remaining = max(0, need - owned)
+    offers = [(rp / price, price, qty, ritual.SacrificeItem(i, name, 0, 0, rp))
+              for i, name, rp, price, qty in power["offers"]]
+    result = ritual.cheapest_purchase(offers, remaining) if remaining else None
+    return dict(required=need, remaining=remaining, result=result)
+
+
+def series(path, items, days):
+    """Je Tag die neueste Detailmessung oder den verdichteten Tageswert zeigen."""
+    if not path.is_file():
+        return []
+    since = (date.today() - timedelta(days=days - 1)).isoformat()
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+    try:
+        data = {}
+        for item in items[:2]:
+            for sql in (
+                "SELECT tag,gold_h_real,gold_h,bid,ask,NULL,NULL,kosten_h,NULL "
+                "FROM daily WHERE item_id=? AND tag>=?",
+                "SELECT tag,gold_h_real,gold_h,bid,ask,bid_vol,ask_vol,kosten_h,rang "
+                "FROM items WHERE item_id=? AND tag>=? ORDER BY run_id",
+            ):
+                for row in conn.execute(sql, (int(item), since)):
+                    day, real, gold, bid, ask, demand, supply, cost, place = row
+                    data[item, day] = dict(id=item, date=day, gold=real if real is not None else gold,
+                                           bid=bid, ask=ask, demand=demand, supply=supply,
+                                           cost=cost, place=place)
+        return sorted(data.values(), key=lambda r: r["date"])
+    finally:
+        conn.close()
+
+
+def query(request, folder):
+    action = request.get("action")
+    if action == "history":
+        return {"points": series(folder / "market_history.sqlite", request["ids"],
+                                 min(365, max(1, int(request["days"]))))}
+    report = json.loads((folder / "zusammenfassung.json").read_text(encoding="utf-8"))
+    if action == "purchase":
+        return purchase(report["ritual"], request)
+    if action != "rank":
+        raise ValueError("Unbekannte Anfrage.")
+    return rank(report["planner"], request["hours"], request["mode"])
+
+
+if __name__ == "__main__":
+    try:
+        answer = query(json.load(sys.stdin), Path("market_analysis/output"))
+    except (ValueError, KeyError, OSError, TypeError, sqlite3.Error) as exc:
+        answer = {"error": f"Planung nicht verfügbar. Analyse erneut starten. ({exc})"}
+    print(json.dumps(answer, allow_nan=False))

@@ -7,6 +7,7 @@ ist: siehe README.md im selben Ordner.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 
@@ -56,8 +57,24 @@ class SkillConfig:
 # Grundausruestung 55% bei allen Skilling-Skills, +6% durch das Werkzeug des gerade
 # aktiven Skills. Die Loadouts wechseln ingame automatisch mit der Taetigkeit, deshalb
 # zaehlt has_tool (= Werkzeug vorhanden), nicht der Momentanwert im Boosts-Screen.
-EQUIPMENT_BASE_BOOST = 0.55
-EQUIPPED_TOOL_BONUS = 0.06
+# Nur der vom Studio gestartete Kindprozess bekommt diese Einstellungen.
+_account = json.loads(os.environ.get("IDLECLANS_MARKET_ACCOUNT", "{}"))
+
+
+def _account_value(key, default):
+    if key not in _account:
+        return default
+    value = _account[key]
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+    elif type(value) in (float, int) and 0 <= value <= 100:
+        return value / 100
+    raise ValueError(f"Ungültiger Kontowert für {key}")
+
+
+EQUIPMENT_BASE_BOOST = _account_value("EQUIPMENT_BASE_BOOST", 0.55)
+EQUIPPED_TOOL_BONUS = _account_value("EQUIPPED_TOOL_BONUS", 0.06)
 
 # False friert den Ist-Zustand ein: nur CURRENTLY_EQUIPPED_TOOL_SKILL bekommt den Bonus.
 ASSUME_TOOL_EQUIPPED_PER_SKILL = True
@@ -68,8 +85,8 @@ def equip(has_tool: bool = True) -> float:
     return EQUIPMENT_BASE_BOOST + (EQUIPPED_TOOL_BONUS if has_tool else 0.0)
 
 
-GLOVES_DOUBLE_CHANCE = 0.05          # alle Skilling-Handschuhe
-CLAN_GATHERERS_SPEED_BOOST = 0.05    # Clan-Upgrade "Gatherers", nur is_gathering=True
+GLOVES_DOUBLE_CHANCE = _account_value("GLOVES_DOUBLE_CHANCE", 0.05)          # alle Skilling-Handschuhe
+CLAN_GATHERERS_SPEED_BOOST = _account_value("CLAN_GATHERERS_SPEED_BOOST", 0.05)    # Clan-Upgrade "Gatherers", nur is_gathering=True
 
 
 # ------------------------------------------------------------------
@@ -103,7 +120,7 @@ def saving_factor(*pairs: tuple[bool, float]) -> float:
 # farming" (Spieltext, 02.12.2026). Hier stand 25 % unter dem Namen "Potion of
 # Trickery" - der Trank ist aber etwas anderes: er gibt beim Sammeln Gold (s.
 # GATHERING_GOLD_SHARE), keine Samen.
-FARMING_TRICKERY_ACTIVE = True
+FARMING_TRICKERY_ACTIVE = _account_value("FARMING_TRICKERY_ACTIVE", True)
 FARMING_TRICKERY_SAVE = 0.50
 
 # Plank bargain (Konto-Upgrade, 3/3): "Reduces the gold cost in all Carpentry tasks
@@ -122,7 +139,7 @@ DELICATE_MANUFACTURING_FLAX = ("magical_flax", "enchanted_flax", "cursed_flax") 
 # Trickery, also multiplikativ dazu -> mit beiden bleiben 67,5% der Samen uebrig.
 # Eingeschaltet am 02.12.2026: alle Lager-Upgrades sind gebaut. Food, Ammunition,
 # Potion und Key storage sind geprueft und aendern kein Gold/h (Kampf bzw. Trankdauer).
-SEED_STORAGE_ACTIVE = True
+SEED_STORAGE_ACTIVE = _account_value("SEED_STORAGE_ACTIVE", True)
 SEED_STORAGE_SAVE = 0.10
 
 # Ore Storage (18.08.2026): 10% Erz gespart. Wirkt auf die Erz-Zeile der
@@ -135,7 +152,7 @@ SEED_STORAGE_SAVE = 0.10
 # not being consumed. Bars and planks are never saved." (Spieltext, 02.12.2026).
 # Fuer die Staemme s. `cost_factor` in recipes.py (Block "planks" der Carpentry).
 # Eingeschaltet am 02.12.2026: alle Lager-Upgrades sind gebaut.
-ORE_STORAGE_ACTIVE = True
+ORE_STORAGE_ACTIVE = _account_value("ORE_STORAGE_ACTIVE", True)
 ORE_STORAGE_SAVE = 0.10
 
 # Guardian-Werkzeuge (Spieltexte, 02.12.2026) - nur, was Gold/h aendert:
@@ -166,18 +183,18 @@ FARMING_COST_MULTIPLIER = saving_factor(
 # es ein eigener Kauf ist - besitzt du sie, extra_yield_xp=True beim Skill setzen.
 EXTRA_YIELD_XP_SHARE = 0.25
 
-XP_BOOST_TOTAL = 0.25 + 0.25         # Clan house + House
+XP_BOOST_TOTAL = _account_value("XP_BOOST_TOTAL", 0.25 + 0.25)         # Clan house + House
 
 # Daily Boost ("Flamme" im Profil) - temporaer, vor dem Lauf kurz pruefen.
 # Die +4 %, die ingame auf jedem Skill stehen, sind Resin (Bonus-XP-Items, nicht
 # immer vorhanden) - der Normalfall rechnet ohne (02.12.2026).
-DAILY_BOOST_ACTIVE = False
+DAILY_BOOST_ACTIVE = _account_value("DAILY_BOOST_ACTIVE", False)
 DAILY_XP_BOOST_PERCENT = 0.04
 DAILY_XP_BOOST = DAILY_XP_BOOST_PERCENT if DAILY_BOOST_ACTIVE else 0.0
 
 # NPC-Verkaufspreis: beide Quellen multiplikativ = 1.155x (per Wiki bestaetigt).
-OFFER_THEY_CANT_REFUSE_ACTIVE = True   # Clan-Upgrade, +10%
-POTION_OF_NEGOTIATION_ACTIVE = True    # permanent, +5%
+OFFER_THEY_CANT_REFUSE_ACTIVE = _account_value("OFFER_THEY_CANT_REFUSE_ACTIVE", True)   # Clan-Upgrade, +10%
+POTION_OF_NEGOTIATION_ACTIVE = _account_value("POTION_OF_NEGOTIATION_ACTIVE", True)    # permanent, +5%
 NPC_SELL_BOOST_MULTIPLIER = (
     (1.10 if OFFER_THEY_CANT_REFUSE_ACTIVE else 1.0)
     * (1.05 if POTION_OF_NEGOTIATION_ACTIVE else 1.0)
@@ -226,7 +243,7 @@ SKILL_RELIABILITY: dict[str, tuple[float, str]] = {
     "Farming": (0.5, "Samen nur als Zufallsdrop"),
 }
 
-AUTO_COOK_CHANCE = 0.5               # Anteil der Faenge, der bereits gekocht ankommt
+AUTO_COOK_CHANCE = _account_value("AUTO_COOK_CHANCE", 0.5)               # Anteil der Faenge, der bereits gekocht ankommt
                                      # (ingame bestaetigt am 02.12.2026)
 AUTO_COOK_SOURCE_SKILL = "Fishing"
 
@@ -251,11 +268,11 @@ GATHERING_GOLD_SHARE = 0.25
 # Der Trank ist ein Verbrauchsgut wie Resin - der Normalfall rechnet OHNE. Sein Ertrag
 # steht trotzdem bei jedem Item in der Spalte "Trank-Bonus/h"; True rechnet ihn
 # zusaetzlich ins Gold/h und damit in die Rangfolge.
-TRICKERY_GOLD_IN_GOLD_H = False
+TRICKERY_GOLD_IN_GOLD_H = _account_value("TRICKERY_GOLD_IN_GOLD_H", False)
 
 # Smelting Magic: Chance, Erz beim Ore->Bar-Schmelzen nicht zu verbrauchen (hoechster
 # Tier = 30%, Tiers stacken nicht). Wirkt nur auf *_bar-Rezepte, nicht aufs Schmieden.
-SMELTING_MAGIC_ACTIVE = True
+SMELTING_MAGIC_ACTIVE = _account_value("SMELTING_MAGIC_ACTIVE", True)
 SMELTING_MAGIC_SAVE = 0.30
 
 # Was von der Erz-Zeile eines *_bar-Rezepts uebrig bleibt: Smelting Magic und Ore
@@ -287,6 +304,10 @@ COST_MULTIPLIER_WITHOUT_TOOLS = {"Brewing": 1.0}
 # auch otherworldly_bar erfasst wird (enthaelt Astronomical ore, heisst aber nicht so).
 # Spieltext 02.12.2026: "excluding Astronomical & OW ore".
 SMELTING_MAGIC_EXCLUDED_ITEM_NAMES = ("astronomical_ore", "otherworldly_ore")
+
+
+if _account and (equip() >= 1 or CLAN_GATHERERS_SPEED_BOOST >= 1):
+    raise ValueError("Ausrüstung plus Werkzeug und der Sammlerbonus müssen jeweils unter 100 % liegen.")
 
 
 SKILLS: dict[str, SkillConfig] = {

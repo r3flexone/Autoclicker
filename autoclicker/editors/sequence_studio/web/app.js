@@ -7073,6 +7073,307 @@ function reportRenderRight() {
  * Gebaut aus denselben Bausteinen wie der Bericht (`tools-metrics`,
  * `share-card`, `rep-rank`); eigen ist nur die Zeile mit drei Balken je Item. */
 
+// Die Brücke rechnet je Marktstand und Dauer. Suche und Filter bleiben lokal.
+const farm = {hours:1, mode:"instant", filters:{}, stars:{}, account:{}, days:30, metric:"gold", request:0};
+let farmWrites = Promise.resolve();
+function marketSave() {
+  // Überholende Schreibvorgänge bei schnellen Eingaben vermeiden.
+  farmWrites = farmWrites.then(async () => {
+    const {stars,account,filters} = farm;
+    const saved = await ask("market_preferences", {stars,account,filters});
+    if (saved?.error) setStatus({kind:"err",text:saved.error});
+  });
+}
+function marketTitle(name) {
+  return String(name || "").replace(/_/g, " ").replace(/(^|\s)\S/g, x => x.toUpperCase());
+}
+function farmSelect(label, choices, value, change) {
+  return el("label", {}, label, el("select", {"aria-label":label, onchange:e => change(e.target.value)},
+    choices.map(([k,text]) => el("option", {value:k, selected:String(k) === String(value ?? "")}, text))));
+}
+function farmNumber(label, value, max, change, min=0) {
+  return el("label", {}, label, el("input", {type:"number", min, max, value, "aria-label":label,
+    onchange:e => {
+      if (e.target.reportValidity()) change(e.target.value === "" ? "" : Number(e.target.value));
+      else e.target.value = value;
+    }}));
+}
+function farmCheck(text, checked, change) {
+  return el("label", {class:"farm-check"}, el("input", {type:"checkbox", checked:!!checked,
+    onchange:e => change?.(e.target.checked)}), text);
+}
+function farmAccount() {
+  const box = el("details", {class:"farm-fields", open:farm.accountOpen,
+    ontoggle:e => { if (e.target.isConnected) farm.accountOpen = e.target.open; }},
+    el("summary", {}, "Kontoboni" + (Object.keys(farm.account).length ? " · angepasst" : "")),
+    el("span", {class:"hint"}, "Gilt ab dem nächsten Start im Studio. Leere Felder übernehmen die Konfiguration."));
+  function set(key, v) {
+    if (v === "") delete farm.account[key];
+    else farm.account[key] = v;
+    marketSave();
+    box.firstChild.textContent = "Kontoboni" + (Object.keys(farm.account).length ? " · angepasst" : "");
+  }
+  for (const [k,label] of Object.entries({EQUIPMENT_BASE_BOOST:"Ausrüstung", EQUIPPED_TOOL_BONUS:"Werkzeug",
+    CLAN_GATHERERS_SPEED_BOOST:"Sammler", GLOVES_DOUBLE_CHANCE:"Doppelte Beute",
+    XP_BOOST_TOTAL:"XP-Bonus", AUTO_COOK_CHANCE:"Auto-Kochen"}))
+    box.append(farmNumber(label + " (%)", farm.account[k] ?? "", 100, v => set(k,v)));
+  for (const [k,label] of Object.entries({SEED_STORAGE_ACTIVE:"Samenlager", ORE_STORAGE_ACTIVE:"Erzlager",
+    SMELTING_MAGIC_ACTIVE:"Schmelzmagie", FARMING_TRICKERY_ACTIVE:"Farming Trickery",
+    DAILY_BOOST_ACTIVE:"Tagesbonus", OFFER_THEY_CANT_REFUSE_ACTIVE:"NPC-Clanbonus",
+    POTION_OF_NEGOTIATION_ACTIVE:"Verhandlungstrank", TRICKERY_GOLD_IN_GOLD_H:"Goldtrank"}))
+    box.append(farmSelect(label, [["","Standard"],["true","An"],["false","Aus"]], farm.account[k],
+      v => set(k, v === "" ? "" : v === "true")));
+  box.append(el("button", {class:"btn wide", onclick:() => {
+    farm.account = {}; marketSave(); marketRenderLeft();
+  }}, "Kontoboni zurücksetzen"));
+  return box;
+}
+function farmActive() { return M.planning && marketTopic === "plan"; }
+function farmRefresh() {
+  marketRenderMiddle();
+  marketRenderRight();
+}
+function farmFilters() {
+  const f = farm.filters;
+  const set = (key, v) => { f[key] = v; marketSave(); $("mkt-middle").scrollTop = 0; farmRefresh(); };
+  const skills = [...new Set((farm.result?.rows || []).map(r => r.skill).concat(f.skill || []))].sort();
+  return el("div", {class:"section farm-fields"},
+    el("b", {}, "Produkte filtern"),
+    el("input", {type:"search", placeholder:"Item suchen …", "aria-label":"Item suchen",
+      value:f.search || "", oninput:e => set("search", e.target.value)}),
+    farmCheck("Nur Favoriten", f.only, v => set("only",v)),
+    farmSelect("Skill", [["","Alle"], ...skills.map(k => [k,k])], f.skill, v => set("skill",v)),
+    farmNumber("Max. Level", f.level ?? "", 1000, v => set("level",v)),
+    farmSelect("Herstellung", [["","Bester Weg"],["self","Nur selbst"],["buy","Mit Zukauf"]], f.route, v => set("route",v)),
+    farmSelect("Verkauf", [["","Alle"],["NPC","Nur NPC"],["player","Mit Spielern"]], f.sale, v => set("sale",v)),
+    farmSelect("Absatzrisiko", [["","Alle"],["low","Gering"],["high","Erhöht"]], f.risk, v => set("risk",v)),
+    farmSelect("Preisgrundlage", [["","Alle"],["real","Gemessen / NPC"],["est","Geschätzt"]], f.source, v => set("source",v)),
+    farmNumber("Min. Gold/h", f.gold ?? "", 1e12, v => set("gold",v), -1e12),
+    farmNumber("Max. Schritte", f.steps ?? "", 1000, v => set("steps",v), 1),
+    el("button", {class:"btn wide", onclick:() => {
+      farm.filters = {}; marketSave(); marketRenderLeft(); farmRefresh();
+    }}, "Filter zurücksetzen"));
+}
+function farmRisk(r) { return r.estimate || r.coverage < .999999; }
+function farmWarning(r) {
+  if (r.channel === "Angebot") return "Angebot · geschätzt";
+  if (r.channel === "NPC") return r.estimate ? "Kosten geschätzt" : "NPC · sicher";
+  if (r.coverage < .999999) return Math.floor(r.coverage*100) + "% Gebote" + (r.npc ? " + NPC" : " · Rest offen");
+  return r.estimate ? "Schätzung" : "Gebote reichen";
+}
+function farmVisible() {
+  const f = farm.filters, seen = new Set();
+  return farm.result.rows.filter(r => {
+    if (seen.has(r.id) || (f.only && !farm.stars[r.id]) || (f.skill && f.skill !== r.skill)
+        || (f.search && !marketTitle(r.name).toLowerCase().includes(marketTitle(f.search).trim().toLowerCase()))
+        || (f.route && (f.route === "buy") !== !!r.buy.length)
+        || (f.sale && (f.sale === "NPC") !== (r.channel === "NPC"))
+        || (f.risk && (f.risk === "high") !== farmRisk(r))
+        || (f.source && (f.source === "est") !== r.estimate)
+        || (f.level != null && f.level !== "" && r.level > f.level)
+        || (f.gold != null && f.gold !== "" && r.gold < f.gold)
+        || (f.steps && r.steps.length > f.steps)) return false;
+    seen.add(r.id);
+    return true;
+  });
+}
+async function farmLoad() {
+  const seq = ++farm.request;
+  farm.result = null;
+  const answer = await ask("market_query", {action:"rank", hours:farm.hours, mode:farm.mode});
+  if (seq !== farm.request) return;
+  farm.result = answer || {error:"Keine Antwort vom Planer."};
+  if (view === "market" && M.planning && (farmActive() || marketTopic === "history")) { marketRenderLeft(); farmRefresh(); }
+}
+function farmRender(target) {
+  const update = (k,v) => { farm[k] = v; farmLoad(); farmRefresh(); };
+  const duration = h => update("hours",h || 1);
+  target.append(el("div", {class:"farm-controls"},
+    segment([1,4,8,12,24].map(value => ({value, text:value + " h"})), farm.hours, duration),
+    farmNumber("Stunden", farm.hours, 24, duration, 1),
+    segment([{value:"instant",text:"Sofort"},{value:"patience",text:"Mit Geduld"},{value:"npc",text:"NPC"}],
+      farm.mode, v => update("mode",v))));
+  farm.selected = null;
+  if (!farm.result?.rows) {
+    target.append(el("p", {role:"status"}, farm.result?.error || "Produktionswege werden berechnet …"));
+    return;
+  }
+  const rows = farmVisible(), best = rows[0];
+  if (!best) {
+    target.append(el("p", {role:"status"}, "Keine passenden Produkte. Ändere die Filter oder die Verkaufsart."));
+    return;
+  }
+  farm.selected = rows.find(r => r.id === farm.id) || best;
+  target.append(el("div", {class:"mkt-tiles"},
+    mktTile("Beste Farm · Gold/h", mktGold(best.gold), marketTitle(best.name)),
+    mktTile("Gewinn in " + farm.hours + " h", mktGold(best.total) + " g", repNumber(best.units) + " Stück"),
+    mktTile("Absatzrisiko", farmRisk(best) ? "Erhöht" : "Gering", farmWarning(best))));
+  if (farm.result.limited.length) target.append(el("p", {class:"hint warning"},
+    "Nur die ersten 4.096 Wege geprüft für " + farm.result.limited.map(marketTitle).join(", ")));
+  target.append(el("p", {class:"hint"}, rows.length + (rows.length === 1 ? " Produkt" : " Produkte") + " · bester passender Weg · " +
+    (farm.mode === "patience" ? "Angebotspreis geschätzt, Verkauf nicht garantiert." :
+    "Sichtbare Preisstufen ohne Nachschub. Nicht verkaufte Ware zählt mit 0 g.")));
+  const list = el("div", {class:"farm-list"});
+  const scale = Math.max(1, best.gold);
+  for (const r of rows) {
+    const title = marketTitle(r.name);
+    list.append(el("div", {class:"farm-entry" + (farm.selected === r ? " selected" : "")},
+      el("button", {class:"farm-star", "aria-label":"Favorit " + title, "aria-pressed":String(!!farm.stars[r.id]),
+        onclick:() => { farm.stars[r.id] = !farm.stars[r.id]; marketSave(); farmRefresh(); }},
+        farm.stars[r.id] ? "★" : "☆"),
+      el("button", {class:"farm-item", onclick:() => {
+        farm.id = r.id; farm.selected = r; $("mkt-right").scrollTop = 0;
+        list.querySelector(".selected")?.classList.remove("selected");
+        entry.classList.add("selected"); marketRenderRight();
+      }}, el("span", {}, el("b", {}, title), el("small", {}, r.skill + " · Level " + r.level +
+        (r.buy.length ? " · Zukauf" : " · selbst"))),
+      el("span", {class:"farm-track"}, el("i", {style:"width:" + Math.max(0,r.gold/scale*100) + "%"})),
+      el("span", {class:"farm-value"}, el("b", {}, mktGold(r.gold) + " Gold/h"),
+        el("small", {class:farmRisk(r) ? "risky" : "safe"}, farmWarning(r))))));
+    const entry = list.lastChild;
+  }
+  target.append(list);
+}
+function farmDetail(target) {
+  const r = farm.selected;
+  target.replaceChildren();
+  if (!r) return;
+  const line = (key,value) => el("div", {class:"farm-pair"}, key, el("b", {}, value));
+  const card = el("div", {class:"section farm-detail"},
+    el("h3", {}, marketTitle(r.name)), el("b", {}, mktGold(r.total) + " g in " + farm.hours + " h"),
+    line("Produktion", repNumber(r.units) + " Stück"), line("XP/h gesamt", repNumber(r.xp)),
+    line("Verkauf", r.channel), line("Stückpreis ab Start", mktGold(r.price) + " g"),
+    line("NPC", r.npc ? mktGold(r.npc) + " g" : "—"), line("Höchstgebot", r.bid ? mktGold(r.bid) + " g" : "—"),
+    line("Angebot", r.ask ? mktGold(r.ask) + " g" : "—"),
+    line("Ø 30 Tage", r.month ? mktGold(r.month) + " g" : "—"), line("Tagesvolumen", mktGold(r.volume)),
+    el("span", {class:r.estimate ? "risky" : "hint"}, r.estimate ? "Schätzung" : "Orderbuch / NPC"),
+    el("h4", {}, "Herstellung"),
+    ...r.steps.map(([s,n,l,q],i) => el("div", {}, (i+1) + ". " + marketTitle(n),
+      el("small", {}, s + " · Level " + l + " · " + q.toLocaleString("de-DE",{maximumFractionDigits:2}) + " Stück"))),
+    line("Kosten", mktGold(r.cost) + " g"),
+    ...r.buy.map(([n,q,g]) => line(marketTitle(n), repNumber(q) + " × · " + mktGold(g) + " g")),
+    line("Nebenprodukte", mktGold(r.side) + " g"), el("h4", {}, "Boni je Stunde"),
+    line(farm.result.potion ? "Goldtrank inklusive" : "Goldtrank optional", mktGold(r.potion) + " g"),
+    el("small", {}, "Vergleich aus dem ursprünglichen Analyseweg"),
+    line("Ohne Ausrüstung", mktGold(r.bonuses.standard)), line("Werkzeug", mktPlus(r.bonuses.tools)),
+    line("Lager", mktPlus(r.bonuses.storage)),
+    el("button", {class:"btn", onclick:() => {farm.first = r.id; marketSwitch("history");}}, "Verlauf vergleichen"));
+  target.append(card);
+}
+
+function marketSwitch(key) {
+  marketTopic = key;
+  $("mkt-middle").scrollTop = $("mkt-right").scrollTop = 0;
+  marketRenderLeft();
+  farmRefresh();
+}
+function farmAge(stamp) {
+  const minutes = Math.floor((Date.now() - Date.parse(stamp.replace(" ", "T"))) / 60000);
+  if (!Number.isFinite(minutes) || minutes < 0) return stamp;
+  return "Preise · " + (minutes < 60 ? minutes + " min" : minutes < 1440 ?
+    Math.floor(minutes / 60) + " h" : Math.floor(minutes / 1440) + (minutes < 2880 ? " Tag" : " Tage")) + " alt";
+}
+async function farmHistory(target) {
+  const choices = (farm.result?.items || []).map(([id,n]) => [id,marketTitle(n)])
+    .sort((a,b) => a[1].localeCompare(b[1]));
+  const valid = id => choices.some(c => c[0] === id);
+  if (!valid(farm.first)) farm.first = farm.selected?.id ?? choices[0]?.[0];
+  if (!valid(farm.second) || farm.second === farm.first) farm.second = "";
+  const metrics = [["gold","Gold/h"],["bid","Kaufgebot"],["ask","Verkaufspreis"],["demand","Gebotsmenge"],
+    ["supply","Angebotsmenge"],["cost","Kosten/h"],["place","Rang"]];
+  const choose = k => v => { farm[k] = v === "" ? "" : +v; farmRefresh(); };
+  const plot = el("div", {class:"share-card farm-plot"}, "Lade Verlauf …");
+  target.append(el("div", {class:"farm-controls"},
+    farmSelect("Produkt", choices, farm.first, choose("first")),
+    farmSelect("Vergleich", [["","Keiner"], ...choices.filter(c => c[0] !== farm.first)], farm.second, choose("second")),
+    farmSelect("Messwert", metrics, farm.metric, v => {farm.metric = v; marketRenderMiddle();}),
+    segment([7,30,90,365].map(value => ({value,text:value + " T"})),farm.days,choose("days"))), plot);
+  if (!choices.length) { plot.textContent = farm.result?.error || "Noch keine Produkte."; return; }
+  const ids = [farm.first, farm.second].filter(i => i !== "");
+  const data = await ask("market_query", {action:"history", ids, days:farm.days});
+  if (!plot.isConnected) return;
+  const points = (data?.points || []).filter(p => Number.isFinite(p[farm.metric]));
+  if (!points.length) {
+    plot.textContent = data?.error || "Keine Messwerte für diese Auswahl. Zeitraum oder Messwert ändern.";
+    return;
+  }
+  const vals = points.map(p => p[farm.metric]), low = Math.min(...vals), high = Math.max(...vals);
+  const start = Date.parse(points[0].date), end = Date.parse(points.at(-1).date);
+  const svg = (tag,attrs,parent) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+    parent.append(node);
+    return node;
+  };
+  const tip = el("p", {role:"status"}, "Messpunkt für Tageswert auswählen.");
+  plot.replaceChildren();
+  const chart = svg("svg",{viewBox:"0 0 640 250",role:"group","aria-label":"Tageswerte"},plot);
+  for (const i of [0,.5,1]) {
+    const y = 20 + 200*i;
+    svg("line",{x1:86,x2:626,y1:y,y2:y,stroke:"var(--line)"},chart);
+    svg("text",{x:0,y:y+4},chart).textContent = mktGold(low + (high-low)*(farm.metric === "place" ? i : 1-i));
+  }
+  for (const [index,id] of ids.entries()) {
+    const color = index ? "#e29837" : "var(--accent)";
+    const name = choices.find(c => c[0] === id)[1];
+    const series = points.filter(p => p.id === id);
+    plot.append(el("b",{style:"color:" + color}, name + " · " + series.length + " Tage"));
+    const coords = series.map(p => {
+      const x = start === end ? 356 : 86 + (Date.parse(p.date)-start)/(end-start)*540;
+      const ratio = high === low ? .5 : (p[farm.metric]-low)/(high-low);
+      return [x,20+200*(farm.metric === "place" ? ratio : 1-ratio)];
+    });
+    svg("polyline",{points:coords.join(" "),stroke:color,"stroke-width":2,fill:"none"},chart);
+    coords.forEach(([cx,cy],i) => {
+      const p = series[i], text = name + " · " + p.date + " · " + mktGold(p[farm.metric]);
+      const dot = svg("circle",{cx,cy,r:4,tabindex:0,fill:color,"aria-label":text},chart);
+      dot.onfocus = dot.onmouseenter = dot.onclick = () => { tip.textContent = text; };
+    });
+  }
+  plot.append(el("div",{class:"farm-pair"},points[0].date,points.at(-1).date),tip,
+    el("small",{},"Letzter Lauf je Tag oder Tagesmittel. Verdichtete Tage enthalten weder Rang noch Mengen. Die Werte folgen den damaligen Kontoboni und Preisen."));
+}
+function marketShopping(lines) {
+  const box = el("div",{class:"share-card farm-detail"},el("b",{},"EINKAUFSLISTE"));
+  const texts = lines.map(z => repNumber(z.pieces) + " Stück " + marketTitle(z.item) +
+    " bis " + mktGold(z.up_to) + " g · " + mktGold(z.gold) + " g");
+  const status = el("small",{role:"status"});
+  const copy = async () => {
+    const text = texts.join("\n");
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const input = el("textarea",{"aria-label":"Liste zum Kopieren"},text);
+      box.append(input); input.select();
+      if (!document.execCommand("copy")) {status.textContent = "Mit Strg+C kopieren."; return;}
+      input.remove();
+    }
+    status.textContent = "Liste kopiert.";
+  };
+  box.append(...texts.map(t => farmCheck(t,false)),el("button",{class:"btn",onclick:copy},"Liste kopieren"),status);
+  return box;
+}
+function marketBasket(rituals) {
+  const request = {action:"purchase",counts:{}};
+  const result = el("div",{role:"status"});
+  const form = el("form",{class:"farm-fields",oninput:() => result.replaceChildren(),onsubmit:async e => {
+    e.preventDefault();
+    const pending = el("span",{},"Berechne Einkauf …");
+    result.replaceChildren(pending);
+    const answer = await ask("market_query",request);
+    if (!pending.isConnected) return;
+    if (!answer || answer.error) { result.textContent = answer?.error || "Keine Antwort."; return; }
+    result.replaceChildren(el("p",{},repNumber(answer.required) + " RP benötigt · " +
+      (!answer.remaining ? "gedeckt" : repNumber(answer.remaining) + " RP fehlen")));
+    result.append(answer.result ? el("div",{}, el("b",{}, mktGold(answer.result.gold) + " g für " +
+      repNumber(answer.result.power) + " RP"), marketShopping(answer.result.buy)) :
+      answer.remaining ? "Zu wenig Angebote." : "Kein Einkauf nötig.");
+  }}, ...rituals.map(r => farmNumber(marketTitle(r.ritual),0,100000,v => {request.counts[r.ritual] = v || 0;})),
+  farmNumber("Zusätzliche RP",0,1e12,v => {request.extra = v || 0;}),
+  farmNumber("Vorhandene RP",0,1e12,v => {request.owned = v || 0;}),
+  el("button",{class:"btn primary wide",type:"submit"},"Einkauf berechnen"));
+  return el("details",{class:"farm-fields"},el("summary",{},"Mehrere Rituale / eigene RP"),
+    el("p",{class:"hint"},"Anzahl je Ritual. Alle teilen sich die verfügbaren Sofortangebote."),form,result);
+}
 let M = null;
 let marketTimer = 0;
 
@@ -7083,7 +7384,14 @@ async function renderMarket(data) {
 }
 
 function marketPaint(answer) {
+  if (!farm.initialized) {
+    Object.assign(farm, answer.preferences || {});
+    farm.initialized = true;
+  }
+  const reload = answer.planning && (!M?.planning || M.created !== answer.created ||
+    (M.run?.running && !answer.run?.running));
   M = answer;
+  if (reload) farmLoad();
   const memo = rememberFocus();
   marketRenderLeft();
   marketRenderMiddle();
@@ -7098,7 +7406,7 @@ function marketPaint(answer) {
 
 async function marketStart() {
   marketLogScroll = null;
-  const answer = await ask("market_run", null);
+  const answer = await ask("market_run", {account:farm.account});
   if (!answer) return;
   if (answer.message)
     setStatus({text: answer.message, kind: answer.run && answer.run.running ? "ok" : "err"});
@@ -7145,6 +7453,10 @@ function marketRenderLeft() {
     title: "Startet die Marktanalyse mit den konfigurierten Spielboni"},
     icon("play"), run.running ? "Läuft … " + repDuration(run.seconds) : "Analyse starten"));
   target.replaceChildren(head);
+  if (M.created && !M.selected_run)
+    head.append(el("p",{class:"hint",title:M.created}, farmAge(M.created)));
+  target.append(farmAccount());
+  if (farmActive()) target.append(farmFilters());
 
   // Was der letzte Start ergeben hat. **Durchgelaufen ist grün und ohne
   // Ausgabe** — die Zeilen der Analyse braucht man nur, solange sie läuft
@@ -7246,7 +7558,7 @@ function mktLegend() {
  *  (`magical`) — gefragt am 03.12.2026: „was ist magical?“. Adressiert wird
  *  weiter mit dem Rezeptnamen, an ihm hängt der Verlauf. */
 function mktName(item) {
-  return (M.names && M.names[item]) || item;
+  return marketTitle((M.names && M.names[item]) || item);
 }
 
 function mktSource(z) {
@@ -7364,7 +7676,8 @@ function mktDayMark(z) {
     class: "mkt-day mono " + mark[1],
     title: "24 h farmen: " + {ok: "geht", knapp: "knapp", nein: "nicht ohne Preisverfall"}[z.day_verdict]
       + "\n" + mktGold(z.gold_24h) + " Gold/h über den Tag gegen " + mktGold(z.gear)
-      + " in der ersten Stunde" + share}, icon(mark[0], 11));
+      + " in der ersten Stunde" + share}, icon(mark[0], 11),
+    {ok:"24 h gut", knapp:"24 h knapp", nein:"24 h riskant"}[z.day_verdict]);
 }
 
 function mktBadge(z) {
@@ -7414,7 +7727,8 @@ function mktRow(z, scale) {
          + mktGold(z.gold_week) + " / " + mktGold(z.gold_month) : "")
       + (z.sold_to ? "\nVerkauf an: " + z.sold_to : "") + "\n\nKlick: Verlauf zeigen",
     onclick: () => renderMarket({item: z.item})},
-    el("span", {class: "mkt-name"}, mktName(z.item) + (z.sold_to === "NPC-Vendor" ? " (NPC)" : "")),
+    el("span", {class: "mkt-name"}, mktName(z.item) + (z.sold_to === "NPC-Vendor" ? " (NPC)" : ""),
+       el("small", {}, mktGold(value) + " Gold/h")),
     // EIN Balken je Item, gestapelt: rot bis zum Standard, blau und türkis bis
     // zur Zahl mit Ausrüstung (türkis ist der Teil, den die Lager einbringen),
     // gold der Trank obendrauf. Die ganze Länge ist also „mit Ausrüstung und
@@ -7454,7 +7768,7 @@ function mktChart(top) {
 /* Ritual Power: welches Item gibt am meisten RP fuer das wenigste Gold. Ein
  * zweites Thema im selben Reiter, mit derselben Aufteilung: Mitte die Rangliste,
  * rechts der Einkauf fuer ein Ritual statt des Verlaufs. Reiner Ansichtszustand. */
-let marketTopic = "farm";
+let marketTopic = "plan";
 let marketRitualBasis = "now";
 let marketRitual = "";
 
@@ -7468,11 +7782,12 @@ function mktRitualOpen() {
 }
 
 function mktTopicSwitch() {
-  if (!mktHasRitual()) return null;
-  return el("div", {class: "mkt-topic"},
-    segment([{value: "farm", text: "Farmen"}, {value: "ritual", text: "Ritual Power"}],
-            mktRitualOpen() ? "ritual" : "farm",
-            (key) => { marketTopic = key; marketRenderMiddle(); marketRenderRight(); }));
+  if (!M.planning && !mktHasRitual()) return null;
+  const options = M.planning ? [{value:"plan",text:"Planen"}, {value:"history",text:"Vergleich"}] : [];
+  options.push({value:"farm",text:M.planning ? "Boni" : "Farmen"});
+  if (mktHasRitual()) options.push({value:"ritual",text:"Ritual Power"});
+  const key = options.some(o => o.value === marketTopic) ? marketTopic : "farm";
+  return el("div", {class:"mkt-topic"}, segment(options,key,marketSwitch));
 }
 
 /* [Schlüssel, Beschriftung, RP-je-Gold-Feld, Preis-Feld, Spaltenkopf Preis,
@@ -7503,7 +7818,7 @@ function mktRitualTable(rows, basis) {
   for (const z of rows)
     table.appendChild(el("div", {class: "mkt-ritual-row",
       title: z.item + " · " + amountLabel + ": " + repNumber(z[amount])},
-      el("span", {class: "mkt-ritual-name"}, z.item),
+      el("span", {class: "mkt-ritual-name"}, marketTitle(z.item)),
       cell(repNumber(z.power), "RP je geopfertem Stück"),
       cell(repNumber(z[price]) + " g", about(z), mktBelowNpc(z, price) ? "below-npc" : ""),
       cell(mktShort(z[amount])),
@@ -7522,8 +7837,8 @@ function marketRenderRitual(target) {
     .sort((a, b) => b[key] - a[key]);
   const order = ranked("order_rp_per_gold")[0], now = ranked("now_rp_per_gold")[0];
   target.appendChild(el("div", {class: "mkt-tiles"},
-    now ? mktTile("Bestes sofort gekauft", mktRpPerGold(now.now_rp_per_gold) + " RP/g", now.item) : null,
-    order ? mktTile("Bestes per Kaufgebot", mktRpPerGold(order.order_rp_per_gold) + " RP/g", order.item) : null));
+    now ? mktTile("Bestes sofort gekauft", mktRpPerGold(now.now_rp_per_gold) + " RP/g", marketTitle(now.item)) : null,
+    order ? mktTile("Bestes per Kaufgebot", mktRpPerGold(order.order_rp_per_gold) + " RP/g", marketTitle(order.item)) : null));
   const rows = ranked(basis[2]).slice(0, 20);
   target.appendChild(el("div", {class: "share-card mkt-card"},
     heading("RITUAL POWER — RP PRO GOLD",
@@ -7549,22 +7864,15 @@ function marketRenderPurchase(target) {
       "Was du sofort kaufen musst, um die Ritual Power für ein Ritual zusammenzubekommen "
       + "— die günstigste Kombination ganzer Stücke aus den geprüften Angeboten.", "market-purchase")));
   const bodyEl = el("div", {class: "section growing"});
+  if (M.ritual.can_plan) bodyEl.append(marketBasket(rituals));
   for (const r of rituals)
     bodyEl.appendChild(el("button", {class: "rep-session" + (r === chosen ? " on" : ""),
       onclick: () => { marketRitual = r.ritual; marketRenderRight(); }},
-      el("span", {class: "rep-session-title"}, r.ritual),
+      el("span", {class: "rep-session-title"}, marketTitle(r.ritual)),
       el("span", {class: "rep-session-bottom"}, mktShort(r.required) + " RP · "
         + (r.gold === null ? "zu wenig Angebote"
                            : mktGold(r.gold) + " g · " + mktRpPerGold(r.rp_per_gold) + " RP/g"))));
-  if (chosen?.buy?.length) {
-    const card = el("div", {class: "share-card"},
-      el("span", {class: "heading"}, "EINKAUFSLISTE"));
-    const highest = chosen.buy.reduce((m, z) => Math.max(m, z.gold), 0) || 1;
-    for (const z of chosen.buy)
-      card.appendChild(repRank(z.item, repNumber(z.pieces) + " Stück", z.gold / highest,
-        "bis " + repNumber(z.up_to) + " g · " + mktGold(z.gold) + " g"));
-    bodyEl.appendChild(card);
-  }
+  if (chosen?.buy?.length) bodyEl.append(marketShopping(chosen.buy));
   target.appendChild(bodyEl);
 }
 
@@ -7573,6 +7881,8 @@ function marketRenderMiddle() {
   target.replaceChildren();
   const topic = mktTopicSwitch();
   if (topic) target.appendChild(topic);
+  if (farmActive()) { farmRender(target); return; }
+  if (M.planning && marketTopic === "history") { farmHistory(target); return; }
   if (mktRitualOpen()) { marketRenderRitual(target); return; }
   const top = M.top || [];
   if (!top.length) {
@@ -7606,12 +7916,24 @@ function marketRenderMiddle() {
       (M.selected_run ? "Lauf vom " : "Letzter Lauf vom ") + repBegin(top[0].date || M.created)
       + (top.some((z) => z.standard !== null && z.standard !== undefined) ? "."
          : " — damals ohne Standard und Trank erfasst.")),
+    !M.planning && !M.selected_run ? el("p",{class:"hint"},
+      "Für Planung und Preisvergleich die Analyse einmal neu starten.") : null,
     mktBasisSwitch(top), mktLegend(), mktChart(top));
   target.appendChild(card);
 }
 
 function marketRenderRight() {
   const target = $("mkt-right");
+  if (farmActive()) { farmDetail(target); return; }
+  if (M.planning && marketTopic === "history") {
+    const values = (farm.result?.items || []).filter(([id]) => id === farm.first || id === farm.second);
+    target.replaceChildren(el("div",{class:"section farm-detail"}, el("b",{},"Produkte im Vergleich"),
+      ...values.map(([id,name]) => el("button",{class:"btn",onclick:() => {
+        farm.id = id; marketSwitch("plan");
+      }},marketTitle(name))),
+      el("small",{},"Zurück zum Planer mit den gewählten Filtern. Dort gelten die aktuellen Preise des letzten Laufs.")));
+    return;
+  }
   if (mktRitualOpen()) { marketRenderPurchase(target); return; }
   // Der Name steht im Titel: „VERLAUF“ allein liess offen, WESSEN Verlauf
   // das ist — gefragt am 02.12.2026.

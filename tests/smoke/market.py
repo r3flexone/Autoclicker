@@ -74,6 +74,82 @@ def setup(with_file=True):
     return StudioBridge(seq, Path("sequences/farm/sequence.json"), "sequences")
 
 
+def _check_planner(expect, error):
+    from market_analysis import history, planner
+    from autoclicker.editors.sequence_studio.bridge_market import MARKET_SUMMARY_FILE
+
+    b = setup()
+    path = Path(MARKET_SUMMARY_FILE)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    info = {1: dict(name="oak_log", base_value=1), 2: dict(name="iron_ore", base_value=30)}
+    recipes = [dict(item_id=i, item_amount=1, name=v["name"], skill="Mining" if i == 2 else "Woodcutting",
+                    base_time_ms=36000, costs=[], level=10, xp=50) for i, v in info.items()]
+    payload["planner"] = planner.snapshot(recipes, {}, info, {},
+                                          {1: {"highestBuyPricesWithVolume": [{"key": 100, "value": 150}]}}, {})
+    payload["ritual"]["offers"] = [[1, "oak_log", 100, 10, 300]]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with Window(b) as f:
+        f.tab("market")
+        f.page.wait_for_selector(".farm-item", timeout=5000)
+        expect("Oak Log" in f.text(".farm-entry:first-child"), "Stundenranking fehlt")
+        expect("NPC · sicher" in f.text(".farm-entry:last-child"), "NPC-Verkauf fälschlich geschätzt")
+        expect(f.page.eval_on_selector_all(".farm-controls button", "els => els.every(e => e.offsetHeight < 40)"),
+               "Stunden oder Verkaufsart umbrechend")
+        f.image("markt_plan")
+        f.click("#mkt-left details summary")
+        f.page.fill("[aria-label='Werkzeug (%)']", "4")
+        f.click("#mkt-left details summary")
+        expect("angepasst" in f.text("#mkt-left summary"), "Kontoboni nicht gespeichert")
+        f.click_text(".farm-controls button", "24 h")
+        expect("Iron Ore" in f.text(".farm-entry:first-child"), "Tagesranking unverändert")
+        f.click(".farm-entry:first-child .farm-star")
+        f.page.fill("[aria-label='Item suchen']", "oak")
+        expect(f.count(".farm-entry") == 1 and "Oak Log" in f.text("#mkt-right"), "Suche oder Details falsch")
+        f.click_text("#mkt-left button", "Filter zurücksetzen")
+        f.click(".farm-fields input[type=checkbox]")
+        expect(f.count(".farm-entry") == 1 and "Iron Ore" in f.text("#mkt-right"), "Favoriten falsch")
+        f.page.evaluate("farmWrites")
+        saved = b.market_data()["preferences"]
+        expect(saved["stars"].get("2") and saved["filters"].get("only")
+               and saved["account"].get("EQUIPPED_TOOL_BONUS") == 4, "Einstellungen nicht übernommen")
+        f.click_text(".mkt-topic button", "Vergleich")
+        expect("Keine Messwerte" in f.text(".farm-plot"), "Fehlende Messwerte nicht erklärt")
+        db = history.open_db(str(path.with_name("market_history.sqlite")))
+        try:
+            with history.run_ctx(db) as run:
+                history.write_items(db, run, [dict(item="a", item_id=1, gold_h_real=800, rang=2),
+                                              dict(item="b", item_id=2, gold_h=500, rang=1)])
+        finally:
+            db.close()
+        f.page.select_option("[aria-label='Vergleich']", "1")
+        f.settle()
+        expect(f.count(".farm-plot circle") == 2, "Vergleich enthält nicht beide Produkte")
+        f.page.select_option("[aria-label='Messwert']", "place")
+        f.click_text(".farm-controls button", "7 T")
+        f.page.locator(".farm-plot circle").first.focus()
+        expect("Iron Ore" in f.text(".farm-plot [role=status]"), "Kein Tageswert beim Fokussieren")
+        f.click_text(".mkt-topic button", "Planen")
+        f.page.set_viewport_size({"width": 960, "height": 540})
+        f.image("markt_plan_960")
+        expect(f.page.eval_on_selector("#mkt-middle", "e => e.scrollWidth <= e.clientWidth"),
+               "Planer läuft seitlich über")
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.click_text(".mkt-topic button", "Ritual Power")
+        f.click("#mkt-right summary")
+        f.page.fill("[aria-label='Marked Skull']", "1")
+        f.page.fill("[aria-label='Vorhandene RP']", "500")
+        f.click_text("#mkt-right button", "Einkauf berechnen")
+        expect("195 Stück Oak Log" in f.text("#mkt-right"), "RP-Einkauf mit Vorrat falsch")
+        f.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
+            value: {writeText: async text => { window.copiedList = text; }}
+        })""")
+        f.click_text("#mkt-right details button", "Liste kopieren")
+        expect("195 Stück Oak Log" in f.page.evaluate("window.copiedList"), "Falscher Inhalt der Kopie")
+        f.click("#mkt-right details input[type=checkbox]")
+        expect(f.count("#mkt-right details input:checked") == 1, "Einkauf nicht abhakbar")
+        error.extend(f.error)
+
+
 @patch("autoclicker.editors.sequence_studio.bridge_market._repo_root", new=Path.cwd)
 def run():
     error = []
@@ -242,9 +318,9 @@ def run():
         expect(right.count("Platz") == 3, f"der Verlauf von oak fehlt: {right[:300]!r}")
         expect(f.page.eval_on_selector("#mkt-right select", "e => e.value") == "oak",
                "die Auswahl rechts folgt dem Klick nicht")
-        expect("VERLAUF VON OAK_LOG" in right, f"der Titel nennt das Produkt nicht: {right[:80]!r}")
+        expect("VERLAUF VON OAK LOG" in right, f"der Titel nennt das Produkt nicht: {right[:80]!r}")
         # Angezeigt wird das Produkt, gewählt bleibt das Rezept (Schlüssel des Verlaufs).
-        expect("oak_log" in f.text(".mkt-row:nth-of-type(2)"), "die Zeile nennt das Produkt nicht")
+        expect("Oak Log" in f.text(".mkt-row:nth-of-type(2)"), "die Zeile nennt das Produkt nicht")
         f.image("markt_verlauf")
 
         # **Ein Klick auf einen Lauf links zeigt dessen Auswertung.** Drei Läufe:
@@ -272,8 +348,8 @@ def run():
         f.click_text("#mkt-middle .mkt-topic button", "Ritual Power")
         names = ("els => els.map(e => e.textContent)")
         listed = f.page.eval_on_selector_all(".mkt-ritual-name", names)
-        expect(listed == ["enchanted_trousers", "cursed_robe", "leather_trousers",
-                          "green_leather_trousers"],
+        expect(listed == ["Enchanted Trousers", "Cursed Robe", "Leather Trousers",
+                          "Green Leather Trousers"],
                f"der Standard ist, was man sofort kaufen kann, das Beste oben: {listed!r}")
         expect("1,20" in f.text(".mkt-ritual-row:nth-of-type(2)"),
                f"RP pro Gold fehlt: {f.text('.mkt-ritual-row:nth-of-type(2)')!r}")
@@ -281,7 +357,7 @@ def run():
         f.image("markt_ritual")
         f.click_text("#mkt-middle .segment button", "Kaufgebot")
         listed = f.page.eval_on_selector_all(".mkt-ritual-name", names)
-        expect(listed == ["green_leather_trousers", "leather_trousers", "enchanted_trousers"],
+        expect(listed == ["Green Leather Trousers", "Leather Trousers", "Enchanted Trousers"],
                f"Kaufgebot sortiert nach seinem eigenen Preis, ohne Preis keine Zeile: {listed!r}")
         expect("113 g" in f.text(".mkt-ritual-row:nth-of-type(2)"),
                f"gezeigt wird das Gebot, das vorne steht: {f.text('.mkt-ritual-row:nth-of-type(2)')!r}")
@@ -307,6 +383,8 @@ def run():
         expect(f.count(".mkt-row") == 3 and "VERLAUF" in f.text("#mkt-right"),
                "zurück bei den Farmen fehlen Rangliste oder Verlauf")
         error.extend(f.error)
+
+    _check_planner(expect, error)
 
     # Jede Preisstufe allein reicht nicht, zusammen gibt es einen Einkauf.
     from autoclicker.editors.sequence_studio.bridge_market import MARKET_SUMMARY_FILE

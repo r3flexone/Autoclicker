@@ -76,6 +76,7 @@ def _ritual(raw) -> dict:
         return {}
     return {"lot": raw.get("lot") or 0,
             "items": [z for z in raw.get("items") or [] if isinstance(z, dict)],
+            "can_plan": bool(raw.get("offers")),
             "rituals": [z for z in raw.get("rituals") or [] if isinstance(z, dict)]}
 
 
@@ -126,7 +127,9 @@ class BridgeMarketMixin:
             self._market_item = items[0] if items else ""
         return {
             "file": MARKET_SUMMARY_FILE,
-            "available": bool(latest or history or summary.get("ritual")),
+            "preferences": self._market_preferences(),
+            "available": bool(latest or history or summary.get("ritual") or summary.get("planning")),
+            "planning": not self._market_choice and bool(summary.get("planning")),
             "error": error,
             "created": summary.get("created", ""),
             "top": top,
@@ -146,15 +149,55 @@ class BridgeMarketMixin:
             "run": run,
         }
 
+    @staticmethod
+    def _market_preferences() -> dict:
+        path = _repo_root() / "market_analysis/output/studio.json"
+        try:
+            values = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            return {}
+        return {k: values[k] for k in ("stars", "account", "filters")
+                if isinstance(values, dict) and isinstance(values.get(k), dict)}
+
+    def market_preferences(self, data: dict) -> dict:
+        """Auch bei privatem WebView-Profil zwischen Sitzungen merken."""
+        from ...utils import atomic_write
+
+        keys = ("stars", "account", "filters")
+        if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in keys):
+            return {"error": "Ungültige Markteinstellungen."}
+        try:
+            atomic_write(_repo_root() / "market_analysis/output/studio.json",
+                         json.dumps({k: data[k] for k in keys}, ensure_ascii=False, indent=2))
+        except (OSError, ValueError) as exc:
+            return {"error": f"Markteinstellungen nicht gespeichert. {exc}"}
+        return {"ok": True}
+
+    def market_query(self, data: dict) -> dict:
+        """Wie der Lauf selbst isoliert und ohne Import der Analyse ins Studio."""
+        if not isinstance(data, dict) or data.get("action") not in ("rank", "purchase", "history"):
+            return {"error": "Unbekannte Marktanfrage."}
+        env = dict(os.environ, PYTHONIOENCODING="utf-8",
+                   PYTHONPATH=str(Path(__file__).resolve().parents[3]))
+        try:
+            result = subprocess.run([sys.executable, "-m", "market_analysis.planner"],
+                                    cwd=str(_repo_root()), input=json.dumps(data), env=env,
+                                    capture_output=True, encoding="utf-8", timeout=30, check=True)
+            return json.loads(result.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return {"error": "Planung fehlgeschlagen. Bitte die Analyse neu starten."}
+
     def market_run(self, data: Optional[dict] = None) -> dict:
         """Startet die Analyse als eigenen Prozess; läuft schon einer, nicht noch einen."""
         with self._market_start_lock:
-            return self._market_start()
+            return self._market_start((data or {}).get("account"))
 
-    def _market_start(self) -> dict:
+    def _market_start(self, account=None) -> dict:
         if self._market_running():
             return dict(self.market_data(), message="Die Analyse läuft schon.")
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        if isinstance(account, dict):
+            env["IDLECLANS_MARKET_ACCOUNT"] = json.dumps(account)
         try:
             proc = subprocess.Popen(
                 [sys.executable, "-m", "market_analysis.run", "--studio"],
@@ -215,6 +258,7 @@ class BridgeMarketMixin:
             "top": [z for z in raw.get("top") or [] if isinstance(z, dict)],
             "history": [z for z in raw.get("history") or [] if isinstance(z, dict)],
             "ritual": _ritual(raw.get("ritual")),
+            "planning": bool(raw.get("planner")),
         }, ""
 
     @staticmethod

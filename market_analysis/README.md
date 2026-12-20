@@ -4,7 +4,7 @@ Zieht Marktpreise und Rezepte aus der Idle-Clans-API, rechnet für jedes farmbar
 Gold/h unter Berücksichtigung der Account-Upgrades und exportiert das Ergebnis nach
 Excel. Läuft eigenständig – kein Import aus `autoclicker/`, kein Windows nötig.
 
-**Was soll ich jetzt farmen?** Im Studio unter „Markt“ und im ersten Excel-Blatt
+**Was soll ich jetzt farmen?** In der Bonusansicht des Studios und im ersten Excel-Blatt
 steht auf Platz 1 das selbst farmbare Produkt mit dem höchsten gemessenen
 Nettoertrag je Stunde. Die Rechnung berücksichtigt die Zeit aller Arbeitsschritte,
 die in `config.py` eingestellten Boni, Nebenprodukte, Marktsteuer und Materialkosten.
@@ -12,6 +12,40 @@ Sie verkauft die Stundenproduktion in die aktuellen Gebote und nutzt bei Bedarf 
 Das zweite Excel-Blatt „Farmen 24 h“ ordnet die Aktivitäten nach dem mittleren
 Nettoertrag je Stunde, wenn du einen ganzen Tag farmst und in dieselben Gebote verkaufst.
 Fehlt die Messung, erscheint die Stundenschätzung als „Papier“. Der Tagesrang bleibt leer.
+
+## Im Studio planen
+
+Nach dem ersten neuen Lauf öffnet **Markt → Planen** den vollständigen Vergleich
+aller bewertbaren Produkte. Bei älteren Dateien bleiben Bonusansicht und Verlauf
+verfügbar. Der Planer liest die Rezepte und verfügbaren Preisstufen des letzten
+Laufs aus `output/zusammenfassung.json`. Das Alter steht links unter dem Startknopf.
+
+- Wähle 1 bis 24 Stunden. Alle Produkte werden für die gesamte Dauer neu bewertet.
+  **Sofort** verkauft zuerst in lohnende Gebote, dann an den NPC. Unverkäuflicher
+  Rest bringt 0 Gold. **Mit Geduld** schätzt einen eigenen Angebotspreis.
+  **NPC** berücksichtigt ausschließlich den Händler als Käufer.
+- Suche nach dem Produkt oder grenze die Liste nach Skill des letzten Schritts,
+  höchstem benötigtem Level, Herstellung, Verkaufsweg, Risiko, Datengrundlage,
+  Gold/h und Zahl der Schritte ein. Ein Stern merkt das Produkt. Ein Klick auf die
+  Zeile zeigt die Schritte, XP, Kosten, Preise und die Boni des Referenzwegs.
+- Pro Zutat vergleicht der Planer den kompletten Zukauf mit den möglichen
+  Rezepten. Er berücksichtigt die verfügbare Menge je Preisstufe ohne Nachschub.
+  Ohne vollständiges Buch dienen die verfügbaren Spitzenpreise und Mengen als
+  Schätzung. Stückzahlen sind Erwartungswerte. Gemischter Zukauf und Eigenbau
+  derselben einzelnen Zutat werden nicht optimiert. Bei mehr als 4.096 Wegen pro
+  Produkt weist das Studio auf die begrenzte Suche hin. Jeder Listeneintrag
+  beschreibt einen eigenen Plan mit dem gesamten Zeitbudget.
+- **Vergleich** zeigt für bis zu zwei Produkte den letzten Lauf pro Tag bzw.
+  archivierte Tagesmittel aus `market_history.sqlite`. Die Messwerte beziehen
+  sich auf die damaligen Läufe. Rang und Mengen sind nur für Detailtage verfügbar.
+- Unter **Ritual Power** lassen sich mehrere Rituale, zusätzliche und bereits
+  vorhandene RP kombinieren. Der Einkaufsplan teilt sich die Sofortangebote
+  aller berücksichtigten Opfergaben. Die Liste lässt sich abhaken und kopieren.
+
+Das Studio speichert Filter, Favoriten und Kontoboni in `output/studio.json`.
+Die Kontoboni ändern erst den nächsten im Studio gestarteten Lauf. Leere
+Felder und die Auswahl „Standard“ übernehmen die Werte aus `config.py`.
+Die Konsole verwendet weiterhin die Konfiguration aus der Datei.
 
 ```bash
 pip install -r market_analysis/requirements.txt
@@ -26,6 +60,7 @@ python market_analysis/analysis.py
 | Datei | Zweck |
 |---|---|
 | `analysis.py` | Hauptlauf: API → Rechnung → Excel + Chart |
+| `planner.py` | Vergleicht Produktionswege, liest Tageswerte aus der Historie und kombiniert Ritual-Einkäufe ohne Netzabruf |
 | `run.py` | Startet den Lauf für das Studio und sperrt parallele Analysen aus Studio und Konsole |
 | `pricing.py` | Verkaufsweg, Zutatenpreise, Ketten, Verlässlichkeit – die rechnende Schicht – und die Marktwert-Datei für den Autoclicker (`export_market_values`) |
 | `recipes.py` | Reine, separat getestete Rezept-Normalisierung |
@@ -140,7 +175,7 @@ mit etwas Zukauf ist so unplanbar wie das Schwächere von beiden. **Ein Verlust 
 gewichtet** – mit dem Faktor mal genommen stünde eine verlustreiche Kette mit Zukauf
 (Faktor 0) über jedem anderen Verlust.
 
-Die Konsole druckt dieselbe Farmrangliste wie das erste Excel-Blatt und das Studio.
+Die Konsole druckt dieselbe Farmrangliste wie das erste Excel-Blatt und die Bonusansicht.
 Die Gewichtung für Verlässlichkeit und die konfigurierbare Geduldsstrategie stehen
 im separaten Blatt „Empfehlung“.
 

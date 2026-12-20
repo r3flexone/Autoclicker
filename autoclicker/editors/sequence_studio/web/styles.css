@@ -1924,7 +1924,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-tile-value{font-size:22px;font-weight:600;color:var(--text)}
 .mkt-tile-sub{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mkt-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 10px;font-size:12px;color:var(--muted)}
-.mkt-day{display:inline-flex;align-items:center}
+.mkt-day{display:inline-flex;align-items:center;gap:3px;font-size:12px}
 .mkt-legend-item{display:inline-flex;align-items:center;gap:5px;padding:1px 4px;margin:0 -4px;
   border:0;border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .mkt-legend-item:hover{background:var(--sub)}
@@ -1962,7 +1962,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
    Schnitt (nicht gemessen) bleibt die Spalte leer, die Zeile blass. */
 .mkt-basis{display:flex;align-items:center;gap:8px;margin:4px 0 8px;max-width:420px}
 .mkt-basis .segment{flex:1}
-.mkt-badge{display:flex;justify-content:flex-end;gap:8px;font-size:11px;color:var(--dim);
+.mkt-badge{display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-size:13px;color:var(--dim);
   white-space:nowrap}
 .mkt-badge .low{color:var(--mkt-standard)}
 .mkt-badge .high{color:var(--ok)}
@@ -2103,4 +2103,59 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .cfg-middle{container-type:inline-size}
 @container (max-width:600px){
   .cfg-row{grid-template-columns:minmax(0,1fr);gap:8px}
+}
+
+/* Marktplanung */
+.mkt-name,.mkt-tile-sub,.mkt-tile-label{font-size:13px}
+.mkt-name small,.farm-item small,.farm-detail small{display:block;font-size:12px;color:var(--muted)}
+.mkt-topic{max-width:560px;margin:0 0 14px}
+.mkt-topic .segment,.farm-controls .segment{flex-wrap:wrap}
+.farm-fields{font-size:13px}
+details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
+.farm-fields summary{cursor:pointer;font-weight:600}
+.farm-fields>*,.farm-controls label{min-width:0;margin:5px 0}
+.farm-fields label,.farm-controls label,.farm-pair{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.farm-fields input[type=number],.farm-fields select{width:49%;min-width:0}
+.farm-fields input[type=search]{width:100%}
+.farm-fields input,.farm-fields select,.farm-controls select,.farm-controls input{font:inherit;padding:6px;
+  color:var(--text);background:var(--sub);border:1px solid var(--line);border-radius:5px}
+.farm-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.farm-controls input{width:60px}
+.farm-controls .segment button,.mkt-topic .segment button{flex:1 0 auto;white-space:nowrap;padding:7px 10px;font-size:13px}
+.farm-fields input[type=checkbox],.farm-detail input[type=checkbox]{width:16px;flex:none;height:16px}
+.farm-list{margin-top:10px}
+.farm-controls + .mkt-tiles{margin-top:10px}
+#mkt-middle .hint,#mkt-left .hint{font-size:13px}
+.farm-controls select{max-width:170px}
+.farm-check,.farm-fields .farm-check{display:flex;justify-content:flex-start;align-items:center;gap:8px;cursor:pointer}
+.farm-check:has(:checked){color:var(--muted)}
+.farm-detail .farm-check:has(:checked){text-decoration:line-through}
+.farm-list,.farm-detail,.farm-plot{display:grid;gap:6px}
+.farm-entry{display:flex;border:1px solid var(--line);border-radius:7px}
+.farm-entry:hover,.farm-entry.selected{background:var(--sub)}
+.farm-entry.selected{border-color:var(--accent)}
+.farm-star,.farm-item{background:none;color:var(--text);border:0;cursor:pointer;padding:9px}
+.farm-star{font-size:20px;color:var(--muted)}
+.farm-star[aria-pressed=true],.farm-value .risky,.farm-detail .risky{color:var(--mkt-potion)}
+.farm-value .safe{color:var(--ok)}
+.farm-item{display:grid;grid-template-columns:minmax(120px,1fr) 1fr auto;align-items:center;flex:1;gap:12px;
+  font-size:14px;text-align:left;overflow-wrap:anywhere}
+.farm-value{text-align:right;min-width:134px}
+.farm-track{height:9px;background:var(--line);border-radius:5px}
+.farm-track i{display:block;height:100%;border-radius:5px;background:var(--accent)}
+.farm-detail{gap:10px;font-size:14px;overflow-wrap:anywhere}
+.farm-detail h3,.farm-detail h4{margin:8px 0 0}
+.farm-pair b{text-align:right}
+.farm-plot{margin-top:16px}
+.farm-plot svg{width:100%;fill:var(--muted);font-size:13px}
+.farm-plot circle:hover,.farm-plot circle:focus{stroke:var(--text);stroke-width:3}
+@container (max-width:540px){
+ .farm-track{display:none}
+ .farm-controls + .mkt-tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+ .farm-controls + .mkt-tiles .mkt-tile{padding:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+ .farm-controls + .mkt-tiles .mkt-tile-value{font-size:16px;overflow-wrap:anywhere}
+ .farm-controls + .mkt-tiles .mkt-tile-sub{white-space:normal}
+ .farm-item{grid-template-columns:1fr auto;padding:6px;gap:4px}
+ .farm-value{min-width:0}
+ .farm-controls select{max-width:135px}
 }
