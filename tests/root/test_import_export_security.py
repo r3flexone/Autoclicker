@@ -83,7 +83,15 @@ class ImportExportSecurityTest(unittest.TestCase):
                 zf.writestr("manifest.json", content)
             ok, message = read_manifest(name)
             self.assertFalse(ok, name)
-            self.assertIn("Manifest nicht lesbar", message, name)
+            # Ob die tiefe Verschachtelung schon beim Lesen scheitert, hängt an
+            # der Stackgrösse des Systems (Linux liest sie durch). Eine Meldung
+            # gibt es in beiden Fällen; der RecursionError kommt unten gezielt.
+            expected = "Manifest" if name == "tief.zip" else "Manifest nicht lesbar"
+            self.assertIn(expected, message, name)
+        with patch("autoclicker.import_export.json.loads", side_effect=RecursionError):
+            ok, message = read_manifest("tief.zip")
+        self.assertFalse(ok)
+        self.assertIn("Manifest nicht lesbar", message)
         ok, message = read_manifest("gibtsnicht.zip")
         self.assertFalse(ok)
         self.assertNotIn("Manifest nicht lesbar", message)
