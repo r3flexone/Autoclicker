@@ -479,8 +479,8 @@ CASES = {
     # Kein Rückfall auf (0, 0), atomares Schreiben, Pfadprüfung beim Import.
     "no-zero-click-gate": (
         "autoclicker.runtime.debug", "step_gate",
-        "    if step.unresolved:\n",
-        "    if False:\n",
+        "    if step.unresolved or clicks_without_point(step):\n",
+        "    if clicks_without_point(step):\n",
         RUNTIME + "test_ein_fehlender_punkt_wird_nie_auf_null_null_geklickt"),
     "no-zero-click-resolve": (
         "autoclicker.persistence.sequences", "_resolve_click",

@@ -12,7 +12,10 @@ from test_support import install_platform_stubs
 
 install_platform_stubs()
 
-from autoclicker.import_export import export_bundle, import_bundle, calibrate_inventory
+from autoclicker.import_export import (
+    _remap_sequence_folder, calibrate_inventory, export_bundle, import_bundle,
+    read_manifest, transform_from_offset,
+)
 from autoclicker.models import (
     AutoClickerState, BossScanConfig, ClickPoint, ItemScanConfig, ItemSlot, Sequence,
 )
@@ -52,6 +55,38 @@ class ImportExportSecurityTest(unittest.TestCase):
     def tearDown(self):
         os.chdir(self._old_cwd)
         self._temp.cleanup()
+
+    def test_scan_namens_sequence_wird_beim_umrechnen_nicht_ausgelassen(self):
+        """`item_scans/sequence.json` ist ein Scan, nicht die Sequenzdatei."""
+        root = _write_sequence("Farm")
+        (root / "item_scans").mkdir()
+        scan = {"name": "x", "slots": {"S": {"scan_region": [10, 10, 20, 20],
+                                              "click_pos": [15, 15]}}}
+        for name in ("sequence.json", "andere.json"):
+            (root / "item_scans" / name).write_text(json.dumps(scan), encoding="utf-8")
+
+        _remap_sequence_folder(root, transform_from_offset((0, 0), (1000, 0)))
+
+        for name in ("sequence.json", "andere.json"):
+            data = json.loads((root / "item_scans" / name).read_text(encoding="utf-8"))
+            self.assertEqual(data["slots"]["S"]["scan_region"], [1010, 10, 1020, 20], name)
+            self.assertEqual(data["slots"]["S"]["click_pos"], [1015, 15], name)
+
+    def test_read_manifest_meldet_ein_unlesbares_manifest_statt_zu_werfen(self):
+        cases = {
+            "kodierung.zip": b"\xff\xfe\x00kaputt",
+            "tief.zip": ("[" * 100000 + "]" * 100000).encode("ascii"),
+            "kein_json.zip": b"{ das ist kein json",
+        }
+        for name, content in cases.items():
+            with zipfile.ZipFile(name, "w") as zf:
+                zf.writestr("manifest.json", content)
+            ok, message = read_manifest(name)
+            self.assertFalse(ok, name)
+            self.assertIn("Manifest nicht lesbar", message, name)
+        ok, message = read_manifest("gibtsnicht.zip")
+        self.assertFalse(ok)
+        self.assertNotIn("Manifest nicht lesbar", message)
 
     def test_export_does_not_read_template_outside_template_directory(self):
         root = _write_sequence("Sicher")

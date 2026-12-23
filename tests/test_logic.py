@@ -429,7 +429,7 @@ check("manueller Modus erzwingt persistente Ausgabe", _dbg.is_log_debug(_st) is 
 check("manueller Modus schaltet Stufe 2 NICHT ein", _dbg.is_detail_debug(_st) is False)
 
 # Gate-Tasten
-_step = SequenceStep(x=100, y=200, delay_before=5, name="Testpunkt")
+_step = SequenceStep(x=100, y=200, point_id=1, delay_before=5, name="Testpunkt")
 _orig_read_key = _dbg.read_command
 _results = {}
 for _key in ("w", "enter", "s", "q", "c"):
@@ -476,7 +476,8 @@ check("Gate ohne manuellen Modus: sofort run",
       _dbg.step_gate(_st, _step, "LOOP", 1, 3) == _dbg.GATE_RUN)
 
 # Zielpunkt: bei Farb-Bedingung zaehlt der Pruef-Pixel, nicht der Klickpunkt
-check("Zielpunkt Klick", _dbg.target_of(SequenceStep(x=10, y=20, delay_before=0))[:2] == (10, 20))
+check("Zielpunkt Klick",
+      _dbg.target_of(SequenceStep(x=10, y=20, point_id=1, delay_before=0))[:2] == (10, 20))
 check("Zielpunkt Farbe = Pruef-Pixel", _dbg.target_of(SequenceStep(
     x=10, y=20, delay_before=0,
     wait_condition=_WC(pixel=(77, 88), color=(1, 2, 3))))[:2] == (77, 88))
@@ -1541,7 +1542,7 @@ def _color_step(hits, else_cfg, check_only=True):
     st.config.pixel_wait_timeout = 0.05
     st.config.pixel_check_interval = 0.01
     st.config.pixel_max_consecutive_timeouts = 0
-    step = _SS(x=1, y=2, delay_before=0, name="Ziel",
+    step = _SS(x=1, y=2, point_id=1, delay_before=0, name="Ziel",
                   wait_condition=_WCx(pixel=(5, 5), color=(10, 10, 10), check_only=check_only),
                   else_config=else_cfg)
     r = _RS.execute_step(st, step, 1, 3, "T")
@@ -1743,7 +1744,8 @@ try:
 
     # Trifft NICHT zu -> keine Aktion, egal welcher Schritt-Typ
     for _name, _step_local, _field in [
-        ("Klick", _SS(x=1, y=2, delay_before=0, name="K", wait_condition=_wc3()), "klick"),
+        ("Klick", _SS(x=1, y=2, point_id=1, delay_before=0, name="K",
+                      wait_condition=_wc3()), "klick"),
         ("Taste", _SS(x=0, y=0, delay_before=0, name="T", key_press="enter",
                       wait_condition=_wc3()), "action_key"),
     ]:
@@ -1837,7 +1839,10 @@ _RS.take_screenshot = lambda region=None: _Pix2((200, 200, 200))
 def _else_fires(**kw):
     """Baut einen Schritt, haengt 'else <99,99>' an und prueft, ob es klickt."""
     _else_clicks.clear()
-    step = _SS(x=1, y=2, delay_before=0, name="s", **kw)
+    # Ein Block mit eigener Stelle braucht seinen Punkt — ohne ihn überspringt
+    # die Laufzeit ihn, bevor irgendetwas ausgewertet wird. Scans haben keinen.
+    _own_point = None if any("scan" in k or "watcher" in k for k in kw) else 1
+    step = _SS(x=1, y=2, point_id=_own_point, delay_before=0, name="s", **kw)
     step.else_config = _EC2(action="click", point_id=9, x=99, y=99, name="E")
     st = AutoClickerState(); st.config = _AC2()
     st.config.pixel_wait_timeout = 0.05
@@ -2595,7 +2600,7 @@ from autoclicker.runtime.debug import (GATE_RUN as _GR, GATE_SKIP as _GS,
 def _step_gate_with(key):
     st = AutoClickerState()
     st.step_mode = True
-    step = _SS(x=5, y=5, delay_before=0, name="s")
+    step = _SS(x=5, y=5, point_id=1, delay_before=0, name="s")
     _o_read, _o_cursor = _DBG.read_command, _DBG.set_cursor_pos
     _DBG.read_command = lambda *a, **k: key
     _DBG.set_cursor_pos = lambda x, y: None

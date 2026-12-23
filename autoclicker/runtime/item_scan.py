@@ -347,7 +347,13 @@ def _slot_order(plan: _ScanPlan, slots_override: list | None) -> list:
 def _park_once(state: AutoClickerState, session: ScanSession | None) -> None:
     """Maus parken — im Immediate-Modus nur bis zum nächsten Klick einmal."""
     if session is None or not session.parked:
-        _park_mouse_for_scan(state.config.scan_park_mouse)
+        # Unter `input_lock`: ein Klick ist „Zeiger setzen, kurz warten,
+        # drücken", und gedrückt wird, wo der Zeiger DANN steht. Ohne den Lock
+        # zog das Parken ihn zwischen Setzen und Drücken des anderen Threads weg
+        # (Worker gegen Async-Boss-Thread) — der Klick landete auf der
+        # Parkposition. Nie unter `state.lock` gerufen, die Reihenfolge stimmt.
+        with state.input_lock:
+            _park_mouse_for_scan(state.config.scan_park_mouse)
         if session is not None:
             session.parked = True
 

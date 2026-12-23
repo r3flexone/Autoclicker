@@ -144,6 +144,24 @@ try:
     _b.undo()
     _b.undo()
     check("STRG+Z holt den Punkt zurück", _b.board.lanes[1].steps[0].point_id == 1)
+
+    # --- Die Gegenrichtung: ein Block MIT Stelle braucht seinen Punkt ---
+    # Der Blanko-Block hat noch keinen; die Laufzeit überspringt ihn, und die
+    # Karte sagt es vorher (dieselbe Regel: `clicks_without_point`).
+    _snap = _b.block_append({"phase": 1})
+    _blank = _snap["phases"][1]["blocks"][-1]
+    check("der Blanko-Block sagt auf seiner Karte, dass der Punkt fehlt",
+          _blank["warning"] == "Punkt fehlt" and _blank["warning_field"] == "point")
+    check("ein Klick-Block mit Punkt trägt keine Warnung",
+          _card(_snap, 0)["warning"] is None)
+    _b.block_set_type({"type": BLOCK_KEY})
+    _snap = _b.block_set({"field": "key_press", "value": "  "})
+    _last = _b.board.lanes[1].steps[-1]
+    check("eine geleerte Taste wird abgelehnt — sonst würde daraus still ein Klick ohne Punkt",
+          _last.key_press == "enter" and _type(_last) == BLOCK_KEY
+          and _snap["status"]["kind"] == "warn")
+    _b.block_set({"field": "key_press", "value": "f5"})
+    check("eine andere Taste wird übernommen", _last.key_press == "f5")
 finally:
     _os.chdir(_cwd)
     _sh.rmtree(_sandbox, ignore_errors=True)

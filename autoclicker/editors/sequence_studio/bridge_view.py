@@ -39,6 +39,7 @@ from .bridge_contract import (
     WAIT_TIMEOUT,
     _position,
     _wait_text,
+    block_warning,
     else_applies,
     scan_name,
     trigger_name,
@@ -303,10 +304,11 @@ class BridgeViewMixin:
             "else_text": self._else_text(step),
             # Ein ELSE, das nie feuern kann, steht sonst als Zusage auf der Karte.
             "else_applies": else_applies(step),
-            # Ein Scan ohne Namen wird beim Speichern abgelehnt — die Karte sagt
-            # das schon vorher, sonst sucht man den Block hinterher in vier Phasen.
-            "warning": ("Name fehlt" if type_value in SCAN_FIELD and not scan_name(step)
-                        else None),
+            # Ein Scan ohne Namen bzw. ein Klick ohne Punkt läuft so nicht — die
+            # Karte sagt das schon vorher, sonst sucht man den Block hinterher in
+            # vier Phasen. `warning_field` ist das Feld, in das die Marke springt.
+            "warning": block_warning(step)[0],
+            "warning_field": block_warning(step)[1],
         }
         return block
 

@@ -532,6 +532,13 @@ def _else_click(state, step, ec, phase, step_num, total_steps, debug) -> bool:
 
 
 def _else_key(state, step, ec, phase, step_num, total_steps, debug) -> bool:
+    if not ec.key:
+        # Keine Taste gewählt — das Studio legt ELSE so an, bis man eine tippt.
+        # `send_key(None)` warf `AttributeError`, und der ganze Lauf endete mit
+        # einem Fehler. Dieselbe Haltung wie beim ELSE-Klick ohne Punkt: wie `skip`.
+        _step_status(debug, phase, step_num, total_steps,
+                     "ELSE: Taste entfaellt — keine Taste gewählt (wie skip)")
+        return True
     if ec.delay > 0 and not wait_with_pause_skip(state, ec.delay, phase, step_num, total_steps,
                                                  "ELSE: Taste in", label=step.name):
         return False

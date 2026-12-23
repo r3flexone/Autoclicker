@@ -1613,7 +1613,7 @@ function renderCard(phase, block) {
         title: "Klick: Block wählen und das fehlende Feld öffnen",
         onclick: (e) => { e.stopPropagation();
           goTo({view: "editor", phase: phase.index, row: block.row,
-                focus: 'select[data-key="scan"]'}); }},
+                focus: 'select[data-key="' + (block.warning_field || "scan") + '"]'}); }},
         block.warning, " →") : null,
       el("span", {class: "card-nr"}, pad2(block.row + 1))),
     body);
@@ -3046,7 +3046,7 @@ function buildPosition(target, b) {
       "oder hier eine Stelle eintragen, dann entsteht ein Punkt dafür."));
   } else {
     target.appendChild(selection("Punkt", pointList(b.point_id), b.point_id === null ? "" : b.point_id,
-      (v) => v && call("block_point", {point: Number(v)})));
+      (v) => v && call("block_point", {point: Number(v)}), null, "point"));
   }
   // Alles, was dem Punkt gehört, steht beieinander: welcher, wie er heisst,
   // welche Farbe er trägt, wo er liegt.

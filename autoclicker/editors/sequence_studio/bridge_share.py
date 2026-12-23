@@ -374,12 +374,26 @@ class BridgeShareMixin:
             return self._share_report(f"Import fehlgeschlagen: {result}", "err")
 
         # Der Import hat auf Platte geschrieben — beide Seiten müssen nachlesen.
-        self._after_import()
+        self._after_import(state.config if parts["config"] else None)
         self._plan_refresh()
         return self._share_report(str(result))
 
-    def _after_import(self) -> None:
-        """Fenster und Hauptprozess auf den neuen Stand bringen."""
+    def _after_import(self, imported_config=None) -> None:
+        """Fenster und Hauptprozess auf den neuen Stand bringen.
+
+        **Auch die Einstellungen.** Der Import schreibt `config.json` über den
+        frischen State aus `_inventory()` — also an BEIDEN laufenden
+        Config-Objekten vorbei: das Studio blieb auf seinen alten Werten, und
+        der Hauptprozess bekam nur `data_reload`. Er lief mit dem alten Stand
+        weiter und schrieb ihn beim nächsten eigenen Speichern (Debug-Stufe,
+        Boss-Editor) über die importierten Werte. `config=True` reist im
+        SELBEN Befehl mit: der Briefkasten hält genau einen, ein zweiter
+        Befehl direkt dahinter überschriebe den ersten.
+        """
+        if imported_config is not None:
+            from ...config import CONFIG, apply_config
+            apply_config(CONFIG, imported_config)
+            self._cfg_state = -1.0
         self.points = self._points_new()
         self._scan_unload()
         self._scan_dirty = False
@@ -388,7 +402,7 @@ class BridgeShareMixin:
         self._scan_load()
         try:
             from ...mailbox import send_command
-            send_command("data_reload")
+            send_command("data_reload", config=imported_config is not None)
         except (ImportError, OSError):
             pass
 

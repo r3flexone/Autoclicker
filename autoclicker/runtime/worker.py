@@ -239,6 +239,12 @@ def _ended_regularly(state: AutoClickerState) -> bool:
     Stopp von Hand, Notbremse, Zeitlimit, Programmende. Das Zeitlimit ist eine
     Obergrenze fuer die ganze Sitzung — eine Folgesequenz danach hebelte sie aus.
     Dieselbe Reihenfolge wie `_end_reason()`.
+
+    **Ein Stopp schlägt das sanfte Ende.** Hier stand `finish_event` vor
+    `stop_event`: wer nach CTRL+ALT+F doch noch stoppte (von Hand, per Fail-Safe,
+    per `!stop`), bekam die Folgesequenz trotzdem gestartet. Gelesen wird vor dem
+    internen Stopp des Workers — nach einem sanften Ende ist `stop_event` hier
+    also nicht gesetzt.
     """
     limit = state.config.pixel_max_consecutive_timeouts
     if limit > 0 and state.consecutive_timeouts >= limit:
@@ -528,16 +534,33 @@ class _Cycles:
                 return
 
     def _take_events(self) -> bool:
-        """Zyklus überspringen oder Neustart am Zyklus-Rand. True = Neustart."""
+        """Zyklus überspringen oder Neustart am Zyklus-Rand. True = dieser
+        Anlauf endet hier (Neustart — oder das sanfte Ende).
+
+        **Auch ein abgebrochener Zyklus ist zu Ende.** Zeitlimit und sanftes
+        Ende wurden nur nach einem normal durchgelaufenen Zyklus geprüft
+        (`_cycle_end`). Endete jeder Zyklus mit `skip_cycle` oder `restart` —
+        ELSE, „kein Boss", die Timeout-Aktion bei einem hängenden Spiel —, lief
+        die Sequenz trotz CTRL+ALT+F und trotz `session_max_hours` weiter.
+        """
         state = self.state
-        if state.skip_cycle_event.is_set():
-            state.skip_cycle_event.clear()
+        skipped = state.skip_cycle_event.is_set()
+        restart = state.restart_event.is_set()
+        if not skipped and not restart:
+            return False
+        state.skip_cycle_event.clear()
+        state.restart_event.clear()
+        if skipped:
             with state.lock:
                 state.skipped_cycles += 1
+        _check_session_limit(state)
+        if state.finish_event.is_set():
+            print(f"\n{ok('Sanfter Abbruch: Zyklus abgebrochen, kein weiterer.')}")
+            return True
+        if skipped:
             print(col("\n[SKIP] Zyklus übersprungen, starte nächsten...", "yellow"))
-        if not state.restart_event.is_set():
+        if not restart:
             return False
-        state.restart_event.clear()
         self.restart = True
         with state.lock:
             state.restarts += 1

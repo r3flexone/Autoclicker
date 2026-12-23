@@ -28,6 +28,14 @@ bis dahin gefundenen Items trotzdem geklickt, im Immediate-Modus (ein Aufruf je
 Slot) fiel nur EIN Slot weg. Ein Handler, der den Skip sieht, gibt `False`
 zurück; `execute_step` macht daraus „übersprungen".
 
+**Auch wer die Maus nur BEWEGT, nimmt `input_lock`.** Ein Klick ist „Zeiger
+setzen, kurz warten, drücken", und gedrückt wird, wo der Zeiger dann steht. Das
+Parken vor einem Scan (`_park_once`) und das Absetzen danach
+(`_mouse_after_scan`) riefen `set_cursor_pos` ohne den Lock und konnten den
+Zeiger mit `llm_async` zwischen Setzen und Drücken des anderen Threads
+wegziehen — der Klick landete auf der Parkposition. Das Absetzen fragt Stopp und
+Pause nach dem Warten auf den Lock noch einmal.
+
 **Der Worker räumt auch nach einem Fehler auf.** `sequence_worker()` liegt
 vollständig in `try/except/finally`: eine Ausnahme in einem Schritt beendete
 früher den Thread, ohne den Schedule-Watcher zu stoppen, das Session-Log zu
@@ -375,6 +383,29 @@ bis zum nächsten Termin (mit `waiting_for` für die Live-Ansicht, Stopp/Pause/
 sanftes Ende greifen weiter) — oder beendet den Lauf mit Ansage, wenn es gar
 keinen Zeitplan gibt. Eine Phase ohne Blöcke liefert keinen Termin und wird
 vom Timer auch zur eingetragenen Uhrzeit nicht vorgemerkt.
+
+**Auch ein abgebrochener Zyklus ist ein Zyklus-Rand** (`_Cycles._take_events`).
+Zeitlimit und sanftes Ende wurden nur nach einem normal durchgelaufenen Zyklus
+geprüft; endete jeder mit `skip_cycle` oder `restart` (ELSE, „kein Boss", die
+Timeout-Aktion bei einem hängenden Spiel), lief die Sequenz trotz CTRL+ALT+F und
+trotz `session_max_hours` weiter. Geprüft wird jetzt an jedem Rand; ein
+angeforderter Neustart entfällt dann, und die END-Phase läuft.
+
+**Ein Klick-Block ohne Punkt läuft nicht** (`clicks_without_point()` in
+`models.py`, gefragt von `step_gate()`). Der Blanko-Block des Studios hat keine
+`point_id` — keine tote Referenz, sondern gar keine —, und klickte deshalb
+(0, 0); mit Fail-Safe stoppte der Lauf danach ohne erkennbaren Grund. Er wird
+übersprungen und gemeldet, **bevor** er wartet. Drei Stellen gehören dazu:
+`target_of()` gibt ohne Punkt kein Ziel (ein Scan-Block lieferte (0, 0) als
+„Klickpunkt", und in der Detail-Stufe sprang der Zeiger in die Ecke), die Taste
+wird mit `is not None` gewählt wie in `block_type()` (eine leere fiel bis zum
+Klick durch), und ELSE „Taste" ohne Taste wirkt wie `skip` statt mit
+`AttributeError` den Lauf zu beenden. **Testdaten für einen Klick tragen deshalb
+eine `point_id`** — ohne sie wird der Schritt übersprungen.
+
+**Modus „best" läuft nie im Sofort-Klick** (`_item_scan_step`). „Das beste von
+allen" braucht den Blick auf alle Slots; mit `scan_click_immediate` sah der
+Filter je Aufruf einen Slot und klickte eines je Slot.
 
 **`else` ist ein *stattdessen*, kein *zusätzlich*.** Greift die else-Aktion, entfällt die
 eigene Aktion des Schritts — so steht es in der Editor-Hilfe (`else skip` = „nur DIESEN

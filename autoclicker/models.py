@@ -461,6 +461,27 @@ def block_type(step: "SequenceStep") -> str:
     return BLOCK_CLICK
 
 
+# **Typen, die am Ende auf ihre EIGENE Stelle klicken — und dafür einen Punkt
+# brauchen.** Das Gegenstück zu `POSITIONLESS_BLOCKS`; `BLOCK_WAIT` steht in
+# keiner der beiden Mengen: er darf einen Punkt haben (er beobachtet ihn), klickt
+# aber nicht.
+CLICK_BLOCKS = frozenset({BLOCK_CLICK, BLOCK_WAIT_CLICK})
+
+
+def clicks_without_point(step: "SequenceStep") -> bool:
+    """Würde dieser Block klicken, ohne eine Stelle zu haben?
+
+    Der Blanko-Block des Studios ist so einer (`point_id=None`, x=y=0), ebenso
+    ein Tasten-Block, dem die Taste genommen wurde. Eine TOTE Referenz
+    überspringt die Laufzeit längst (`unresolved`); ein Block ganz OHNE Referenz
+    lief dagegen durch und klickte (0, 0) — die Bildschirmecke, und mit
+    Fail-Safe stoppte der Lauf danach, ohne dass jemand die Maus bewegt hatte.
+    Studio und Laufzeit fragen beide hier: die Karte warnt, `step_gate()`
+    überspringt.
+    """
+    return step.point_id is None and block_type(step) in CLICK_BLOCKS
+
+
 def drop_position(step: "SequenceStep") -> None:
     """Nimmt einem Schritt ohne Stelle den Punkt und seine abgeleiteten Werte.
 

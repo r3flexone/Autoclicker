@@ -25,6 +25,7 @@ from ...models import (
     SequenceStep,
     WaitCondition,
     block_type,
+    clicks_without_point,
 )
 from .model import BLOCK_LABELS, SequenceBoard
 
@@ -171,6 +172,22 @@ def scan_name(step: SequenceStep) -> str:
     """Der Scan-Name eines Scan-Blocks ohne Leerraum — "" ohne Namen oder bei jedem anderen Block."""
     field = SCAN_FIELD.get(block_type(step))
     return (getattr(step, field) or "").strip() if field else ""
+
+
+def block_warning(step: SequenceStep) -> tuple:
+    """`(Warnung, Feld)` für die Karte eines Blocks — `(None, None)`, wenn nichts fehlt.
+
+    Das Feld ist der `data-key` des Bedienelements im Inspektor, in das die
+    Warnmarke den Fokus stellt. „Punkt fehlt" steht neben „Name fehlt", weil es
+    dieselbe Sorte Lücke ist: ein Block, der so nicht laufen kann. Die Laufzeit
+    überspringt ihn (`clicks_without_point` in `models.py`, dieselbe Regel) —
+    die Karte sagt es vorher.
+    """
+    if block_type(step) in SCAN_FIELD and not scan_name(step):
+        return "Name fehlt", "scan"
+    if clicks_without_point(step):
+        return "Punkt fehlt", "point"
+    return None, None
 
 
 def scan_warnings(board: SequenceBoard) -> list[str]:
