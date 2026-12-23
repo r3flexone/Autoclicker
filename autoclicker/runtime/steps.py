@@ -169,9 +169,13 @@ def _item_scan_step(state: AutoClickerState, step: SequenceStep, step_num: int,
     # damit faelschlich "bestes".
     mode_str = {SCAN_MODE_ALL: "alle", SCAN_MODE_BEST: "bestes",
                 SCAN_MODE_EVERY: "jedes"}.get(mode, mode)
-    immediate = state.config.scan_click_immediate
+    # „best" heisst EIN Item aus allen Slots — das braucht den Blick auf alle,
+    # bevor geklickt wird. Im Sofort-Klick sah der Filter je Aufruf nur einen
+    # Slot, und aus „dem besten" wurde „eines je Slot". Mit einem einzigen Klick
+    # rückt zwischen den Slots auch nichts auf, wofür der Sofort-Klick da ist.
+    immediate = state.config.scan_click_immediate and mode != SCAN_MODE_BEST
 
-    im_str = " [IMMEDIATE]" if immediate and debug else ""
+    im_str =" [IMMEDIATE]" if immediate and debug else ""
     _step_status(debug, phase, step_num, total_steps,
                  f"Scan '{step.item_scan}' ({mode_str})...",
                  f"Starte Scan '{step.item_scan}' ({mode_str}{im_str})...")
@@ -1021,7 +1025,14 @@ def _mouse_after_scan(state: AutoClickerState, mode: str, before) -> None:
         target = before
     if target is None:
         return
-    set_cursor_pos(target[0], target[1])
+    # Unter `input_lock`, wie das Parken vor dem Scan (`_park_once`): sonst
+    # zöge das Absetzen den Zeiger mitten aus dem Klick des Async-Boss-Threads.
+    # Danach noch einmal gefragt — während des Wartens kann gestoppt oder
+    # pausiert worden sein.
+    with state.input_lock:
+        if state.stop_event.is_set() or state.pause_event.is_set():
+            return
+        set_cursor_pos(target[0], target[1])
 
 
 def _block_skip(state: AutoClickerState, phase: str, step_num: int,
@@ -1165,7 +1176,11 @@ def _action_step(state: AutoClickerState, step: SequenceStep, phase: str,
                      "Warten beendet (kein Klick)")
         return True
 
-    action = _execute_key if step.key_press else _execute_click
+    # `is not None`, wie `block_type()`: eine leere Taste (`""`, aus einer von
+    # Hand geschriebenen Datei) bleibt ein Tasten-Block. Per Truthiness fiel sie
+    # bis zum Klick durch — auf (0, 0), denn eine Stelle hat ein Tasten-Block
+    # nicht. `send_key("")` meldet „Unbekannte Taste", und der Lauf geht weiter.
+    action = _execute_key if step.key_press is not None else _execute_click
     return _with_verification(state, step, step_num, total_steps, phase, action)
 
 

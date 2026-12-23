@@ -101,6 +101,26 @@ try:
         _state.llm_thread = None
     check("handle_toggle lädt vor dem Start nach", _x(_state) == 77)
     check("und startet in diesem Aufbau nicht", _state.is_running is False)
+
+    # =====================================================================
+    section("data_reload mit Einstellungen: die Config zieht sofort mit")
+
+    # Ein Import im Studio schreibt config.json; der Briefkasten hält nur
+    # einen Befehl, also reist „auch die Config" im selben mit.
+    from autoclicker.config import AppConfig as _CFG, save_config as _save
+    _new = _CFG()
+    _new.pixel_wait_tolerance = _state.config.pixel_wait_tolerance + 17
+    _quiet(lambda: _save(_new))
+    _state.is_running = True
+    _quiet(lambda: _hnd.command_data(_state, {}))
+    check("ohne das Kennzeichen bleibt die Config, wie sie ist",
+          _state.config.pixel_wait_tolerance != _new.pixel_wait_tolerance)
+    _quiet(lambda: _hnd.command_data(_state, {"config": True}))
+    check("mit Kennzeichen gilt sie sofort — auch während eines Laufs",
+          _state.config.pixel_wait_tolerance == _new.pixel_wait_tolerance)
+    check("die Scan-Daten warten dabei weiter auf das Laufende",
+          _state.data_reload_pending is True)
+    _state.is_running = False
 finally:
     _os.chdir(_cwd)
     _sh.rmtree(_sandbox, ignore_errors=True)

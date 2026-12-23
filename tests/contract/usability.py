@@ -168,8 +168,11 @@ try:
     check("die Rangzeile oeffnet den Block", 'jumpButton(target, "Block öffnen")' in _web
           and "(B.targets || {})[name]" in _web)
     check("die Warnmarke auf der Karte ist eine Sprungmarke",
-          'class: "badge-small warn jump"' in _web and "focus: 'select[data-key=\"scan\"]'" in _web
+          'class: "badge-small warn jump"' in _web
+          and "focus: 'select[data-key=\"' + (block.warning_field || \"scan\")" in _web
           and "if (key) s.dataset.key = key;" in _web)
+    check("und springt bei „Punkt fehlt“ in die Punkt-Auswahl",
+          'call("block_point", {point: Number(v)}), null, "point")' in _web)
 
     # ------------------------------------------------------------------
     section("Uebersicht: letzter Lauf, Duplizieren, Plural")

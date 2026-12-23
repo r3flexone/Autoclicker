@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Optional, TYPE_CHECKING
@@ -558,8 +559,15 @@ def read_manifest(filepath: str) -> tuple[bool, dict | str]:
             return (False, problem) if problem else (True, manifest)
     except zipfile.BadZipFile:
         return False, "Datei ist kein gültiges ZIP-Archiv"
-    except (IOError, OSError, json.JSONDecodeError) as e:
+    except OSError as e:
         return False, str(e)
+    except (ValueError, RuntimeError, zlib.error) as e:
+        # Ein Bündel ist eine fremde Datei. Gefangen war nur `JSONDecodeError`:
+        # ein Manifest in einer anderen Kodierung (`UnicodeDecodeError`), ein
+        # tief verschachteltes (`RecursionError`) oder ein verschlüsseltes
+        # Archiv (`RuntimeError`) warf aus der Vorschau heraus, statt eine
+        # Meldung zu geben.
+        return False, f"Manifest nicht lesbar ({type(e).__name__})"
 
 
 def _validate_bundle(zf: zipfile.ZipFile, names: list[str]) -> dict:
@@ -715,7 +723,10 @@ def _remap_sequence_folder(folder: Path, transform: dict,
         if is_scan and not with_scans:
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
-        if path.name == "sequence.json":
+        # Der ganze Pfad, nicht nur der Dateiname: ein Scan mit dem Namen
+        # „sequence" liegt als `item_scans/sequence.json` da und wurde für die
+        # Sequenzdatei gehalten — seine Slots blieben an der alten Stelle.
+        if rel_path == ("sequence.json",):
             for point in data.get("points") or []:
                 point["x"], point["y"] = remap_point(
                     int(point.get("x", 0)), int(point.get("y", 0)), transform)

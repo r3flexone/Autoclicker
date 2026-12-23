@@ -1290,7 +1290,20 @@ Vier Regeln:
   im Subprozess gibt es ein Config-Objekt.
 
 Nach dem Import lesen beide Seiten neu — der Reiter selbst und, über den
-Briefkasten-Befehl `data_reload`, der Hauptprozess.
+Briefkasten-Befehl `data_reload`, der Hauptprozess. **Das gilt auch für die
+Einstellungen**: der Import schreibt `config.json` über den frischen State, also
+an beiden laufenden Config-Objekten vorbei. `_after_import()` schreibt sie
+deshalb ins eigene `CONFIG` und schickt `data_reload` mit `config=True` —
+**ein** Befehl, denn der Briefkasten hält nur einen, und ein `config` direkt
+dahinter überschriebe ihn. Ohne das lief der Hauptprozess mit dem alten Stand
+weiter und schrieb ihn beim nächsten eigenen Speichern über die importierten
+Werte.
+
+**Ein Klick-Block ohne Punkt trägt „Punkt fehlt" auf der Karte**
+(`block_warning()` in `bridge_contract.py`, dieselbe Regel wie die Laufzeit:
+`clicks_without_point`), und die Marke springt in die Punkt-Auswahl
+(`warning_field`). Eine geleerte Taste lehnt `block_set` ab — sie machte aus dem
+Tasten-Block still einen Klick ohne Punkt.
 
 **Der Teilen-Ordner steht als Karte oben in der Mitte** (`shareFolderCard()`,
 `share_folder_choose`/`share_folder_set`): derselbe Aufbau wie „Datei wählen …“

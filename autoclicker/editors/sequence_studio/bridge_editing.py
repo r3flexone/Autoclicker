@@ -911,9 +911,16 @@ class BridgeEditingMixin:
         if convert is None:
             return self._report(f"Unbekanntes Feld '{field}'.", "err")
         try:
-            setattr(step, field, convert(value))
+            converted = convert(value)
         except (TypeError, ValueError):
             return self._report(f"'{value}' passt nicht zu {field}.", "warn")
+        if field == "key_press" and converted is None:
+            # Die Taste IST der Typ: ohne sie wird der Block zum Klick — und der
+            # hat keine Stelle (der Typwechsel hat den Punkt gelöst). Ein geleertes
+            # Feld machte so still aus „Taste drücken" einen Klick auf (0, 0).
+            return self._report("Eine Taste braucht einen Namen — die bisherige bleibt.",
+                               "warn")
+        setattr(step, field, converted)
         return self._changed()
 
     def block_area(self, data: dict) -> dict:

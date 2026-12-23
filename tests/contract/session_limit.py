@@ -106,6 +106,62 @@ try:
     check("und die END-Phase laeuft danach",
           _executed[-1][0].startswith("END"))
     check("gestoppt wird nicht hart", not _st3.stop_event.is_set())
+
+    # -------------------------------------------------------------------------
+    # Auch ein abgebrochener Zyklus ist ein Zyklus-Rand. Endet JEDER Zyklus mit
+    # skip_cycle (ELSE, „kein Boss", Timeout-Aktion), wurde weder das Zeitlimit
+    # noch CTRL+ALT+F je geprüft — der Lauf lief weiter.
+    def _aborting_run(event: str, *, limit: bool, finish_at: int = 0, cycles: int = 0):
+        _executed.clear()
+
+        def step(state, step, n, total, phase):
+            _executed.append((phase, n))
+            if phase.startswith(("INIT", "END")):
+                return True
+            if finish_at and len([p for p, _ in _executed if p.startswith("L1")]) == finish_at:
+                state.finish_event.set()               # CTRL+ALT+F
+            if len(_executed) > 20:
+                state.stop_event.set()                 # Notausgang der Gegenprobe
+                return False
+            getattr(state, event).set()
+            return False
+
+        _W.execute_step = step
+        seq = _SEQ("abbruch", total_cycles=cycles,
+                   init_steps=[_STEP(key_press="i")],
+                   loop_phases=[_PHASE("L1", steps=[_STEP(key_press="a")])],
+                   end_steps=[_STEP(key_press="z")])
+        _status._state.clear()
+        st = _ST()
+        st.active_sequence = seq
+        st.is_running = True
+        if limit:
+            st.config.session_max_hours = 0.5
+            st.start_time = _time.time() - 3600
+        with _cl.redirect_stdout(_io.StringIO()):
+            _W._run_main_loop(st, seq, {}, _th.Lock(), False, None)
+            _W._run_end_phase(st, seq, None)
+        phases = [p for p, _ in _executed]
+        return st, phases
+
+    _st4, _ph = _aborting_run("skip_cycle_event", limit=True)
+    check("das Zeitlimit greift auch, wenn jeder Zyklus übersprungen endet",
+          _st4.session_limit_hit and len([p for p in _ph if p.startswith("L1")]) == 1
+          and not _st4.stop_event.is_set())
+    check("und die END-Phase läuft danach", _ph[-1].startswith("END"))
+    _st4, _ph = _aborting_run("skip_cycle_event", limit=False, finish_at=2)
+    check("CTRL+ALT+F beendet nach dem übersprungenen Zyklus, in dem es kam",
+          len([p for p in _ph if p.startswith("L1")]) == 2 and _ph[-1].startswith("END"))
+    _st4, _ph = _aborting_run("restart_event", limit=False, finish_at=1)
+    check("ein Neustart nach CTRL+ALT+F fängt nicht noch einmal bei INIT an",
+          _ph.count("INIT") == 1 and _ph[-1].startswith("END")
+          and not _st4.restart_event.is_set())
+    _st4, _ph = _aborting_run("skip_cycle_event", limit=False, cycles=3)
+    check("ohne sanftes Ende geht ein übersprungener Zyklus in den nächsten",
+          len([p for p in _ph if p.startswith("L1")]) == 3 and _st4.skipped_cycles == 3)
+    _st4, _ph = _aborting_run("restart_event", limit=False)
+    check("und ein Neustart ohne sanftes Ende bleibt ein Neustart",
+          _ph.count("INIT") > 1 and _st4.restarts > 1)
 finally:
     _W.execute_step = _orig_execute
     _os.chdir(_cwd)

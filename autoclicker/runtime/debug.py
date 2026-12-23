@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import time
 
-from ..models import AutoClickerState, GATE_COMMANDS, SequenceStep
+from ..models import AutoClickerState, GATE_COMMANDS, SequenceStep, clicks_without_point
 from ..utils import col, dbg, describe_color, hint, read_command, warn
 from ..winapi import get_cursor_pos, set_cursor_pos
 
@@ -138,9 +138,12 @@ def target_of(step: SequenceStep):
         return None  # kein Ziel — sonst führe der Zeiger nach (0, 0)
     if step.wait_condition is not None:
         return step.wait_condition.pixel[0], step.wait_condition.pixel[1], "Prüf-Pixel"
-    if step.key_press or step.screenshot_only:
-        return None
-    if step.wait_only:
+    # Ohne Punkt keine Stelle: Taste, Screenshot, Scan, Blanko-Block. Abgefragt
+    # wurden hier nur Taste und Screenshot — ein Scan-Block fiel bis zum
+    # „Klickpunkt" durch, und der ist bei ihm (0, 0): in der Detail-Stufe und im
+    # manuellen Modus sprang der Zeiger in die Bildschirmecke, wo der nächste
+    # Fail-Safe-Blick den Lauf anhielt.
+    if step.point_id is None or step.wait_only:
         return None
     return step.x, step.y, "Klickpunkt"
 
@@ -200,6 +203,8 @@ def step_gate(state: AutoClickerState, step: SequenceStep, phase: str,
     Gibt GATE_RUN / GATE_SKIP / GATE_STOP zurück; ohne manuellen Modus und ohne
     Haltepunkt immer sofort GATE_RUN. Ausnahme: ein Schritt mit toter
     Punkt-Referenz läuft NIE — (0, 0) wäre ein Klick in die Bildschirmecke.
+    Dasselbe gilt für einen Klick-Block ganz ohne Punkt (`clicks_without_point`,
+    der Blanko-Block des Studios): er wird übersprungen, bevor er wartet.
 
     **Ein Haltepunkt ist dasselbe Gate an genau EINER Stelle.** Der manuelle
     Modus hält vor jedem Block; `step.breakpoint` hält vor diesem — und danach
@@ -208,11 +213,13 @@ def step_gate(state: AutoClickerState, step: SequenceStep, phase: str,
     (`GATE_COMMANDS`), und **CTRL+ALT+G gibt jedes Gate frei**: „Fortsetzen"
     ist die Taste, nach der man greift, wenn etwas steht.
     """
-    if step.unresolved:
+    if step.unresolved or clicks_without_point(step):
         print(warn(f"[{phase}] Schritt {step_num}/{total_steps} übersprungen: "
                    f"{step_label(step)}"))
         print(hint("       Punkt fehlt in sequence.json — im Punkte-Menü neu setzen "
-                   "oder den Schritt löschen."))
+                   "oder den Schritt löschen." if step.unresolved else
+                   "       Der Block hat noch keinen Punkt — im Studio eine Stelle "
+                   "wählen oder den Block löschen."))
         return GATE_SKIP
 
     breakpoint = bool(step.breakpoint) and not is_step_mode(state)
