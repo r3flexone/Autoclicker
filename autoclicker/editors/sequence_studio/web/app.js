@@ -7276,20 +7276,31 @@ function farmDetail(target) {
   target.replaceChildren();
   if (!r) return;
   const line = (key,value) => el("div", {class:"farm-pair"}, key, el("b", {}, value));
+  // Kaufen und selbst machen standen ohne Trennung unter "Herstellung"; was davon zu
+  // kaufen ist, war nur zu erraten (Rückfrage vom 25.12.2026).
+  const block = (title,sum,rows,none) => el("div", {class:"farm-part"},
+    el("h4", {class:"farm-pair"}, title, el("b", {}, sum)),
+    ...(rows.length ? rows : [el("small", {}, none)]));
+  const part = (name,note,value) => el("div", {class:"farm-pair"},
+    el("span", {}, name, el("small", {}, note)), el("b", {}, value));
+  const amount = q => q.toLocaleString("de-DE",{maximumFractionDigits:q < 100 ? 2 : 0}) + " Stück";
+  const buying = r.buy.map(([n,q,g,top]) => part(marketTitle(n), amount(q) + " · bis " + mktGold(top) + " g", mktGold(g) + " g"));
+  const fee = r.cost - r.buy.reduce((sum,z) => sum + z[2], 0);
+  if (fee >= 1) buying.push(part("Gold", "verlangt das Rezept", mktGold(fee) + " g"));
   const card = el("div", {class:"section farm-detail"},
     el("h3", {}, marketTitle(r.name)), el("b", {}, mktGold(r.total) + " g in " + farm.hours + " h"),
+    block("Das kaufst du", buying.length ? mktGold(r.cost) + " g" : "", buying, "Nichts, du machst alles selbst."),
+    block("Das machst du selbst", "", r.steps.map(([s,n,l,q],i) =>
+      part((i+1) + ". " + marketTitle(n), s + " · Level " + l, amount(q)))),
+    el("h4", {}, "Verkauf und Preise"),
     line("Produktion", repNumber(r.units) + " Stück"), line("XP/h gesamt", repNumber(r.xp)),
+    line("Nebenprodukte", mktGold(r.side) + " g"),
     line("Verkauf", r.channel), line("Stückpreis ab Start", mktGold(r.price) + " g"),
     line("NPC", r.npc ? mktGold(r.npc) + " g" : "—"), line("Höchstgebot", r.bid ? mktGold(r.bid) + " g" : "—"),
     line("Angebot", r.ask ? mktGold(r.ask) + " g" : "—"),
     line("Ø 30 Tage", r.month ? mktGold(r.month) + " g" : "—"), line("Tagesvolumen", mktGold(r.volume)),
     el("span", {class:r.estimate ? "risky" : "hint"}, r.estimate ? "Schätzung" : "Orderbuch / NPC"),
-    el("h4", {}, "Herstellung"),
-    ...r.steps.map(([s,n,l,q],i) => el("div", {}, (i+1) + ". " + marketTitle(n),
-      el("small", {}, s + " · Level " + l + " · " + q.toLocaleString("de-DE",{maximumFractionDigits:2}) + " Stück"))),
-    line("Kosten", mktGold(r.cost) + " g"),
-    ...r.buy.map(([n,q,g]) => line(marketTitle(n), repNumber(q) + " × · " + mktGold(g) + " g")),
-    line("Nebenprodukte", mktGold(r.side) + " g"), el("h4", {}, "Boni je Stunde"),
+    el("h4", {}, "Boni je Stunde"),
     line(farm.result.potion ? "Goldtrank inklusive" : "Goldtrank optional", mktGold(r.potion) + " g"),
     el("small", {}, "Vergleich aus dem ursprünglichen Analyseweg"),
     line("Ohne Ausrüstung", mktGold(r.bonuses.standard)), line("Werkzeug", mktPlus(r.bonuses.tools)),

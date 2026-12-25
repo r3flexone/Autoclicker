@@ -166,6 +166,43 @@ def _check_planner(expect, error):
         error.extend(f.error)
 
 
+def _check_buy_or_make(expect, error):
+    """Barren aus gekauftem Holz und selbst abgebautem Erz: jede Zutat steht in genau
+    dem Block, in den sie gehört."""
+    from market_analysis import planner
+    from autoclicker.editors.sequence_studio.bridge_market import MARKET_SUMMARY_FILE
+
+    b = setup()
+    path = Path(MARKET_SUMMARY_FILE)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    info = {1: dict(name="oak_log", base_value=1), 2: dict(name="iron_ore", base_value=1),
+            3: dict(name="iron_bar", base_value=900)}
+    recipes = [dict(item_id=i, item_amount=1, name=info[i]["name"], skill=skill, base_time_ms=36000,
+                    costs=[dict(Item=c, Amount=1) for c in costs], level=10, xp=50)
+               for i, skill, costs in ((2, "Mining", ()), (3, "Smithing", (1, 2)))]
+    payload["planner"] = planner.snapshot(recipes, {}, info, {},
+                                          {1: {"lowestSellPricesWithVolume": [{"key": 90, "value": 25}, {"key": 110, "value": 5000}]}}, {})
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with Window(b) as f:
+        f.tab("market")
+        f.page.wait_for_selector(".farm-item", timeout=5000)
+        buy, make = (f.page.locator(".farm-part").nth(i) for i in (0, 1))
+        text = buy.inner_text(), make.inner_text()
+        expect("Das kaufst du" in text[0] and "Oak Log" in text[0] and "50 Stück · bis 110 g" in text[0]
+               and "5.000 g" in text[0] and "Iron" not in text[0], "Einkauf falsch: " + text[0])
+        expect("Das machst du selbst" in text[1] and "Iron Ore" in text[1] and "Iron Bar" in text[1]
+               and "Oak" not in text[1], "Eigene Schritte falsch: " + text[1])
+        f.page.set_viewport_size({"width": 960, "height": 540})
+        f.image("markt_kaufen_960")
+        expect(f.page.eval_on_selector("#mkt-right", "e => e.scrollWidth <= e.clientWidth"),
+               "Details laufen seitlich über")
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        f.image("markt_kaufen")
+        f.click(".farm-entry:last-child .farm-item")
+        expect("Nichts, du machst alles selbst" in buy.inner_text(), "Leerer Einkauf nicht erklärt")
+        error.extend(f.error)
+
+
 @patch("autoclicker.editors.sequence_studio.bridge_market._repo_root", new=Path.cwd)
 def run():
     error = []
@@ -401,6 +438,7 @@ def run():
         error.extend(f.error)
 
     _check_planner(expect, error)
+    _check_buy_or_make(expect, error)
 
     # Jede Preisstufe allein reicht nicht, zusammen gibt es einen Einkauf.
     from autoclicker.editors.sequence_studio.bridge_market import MARKET_SUMMARY_FILE

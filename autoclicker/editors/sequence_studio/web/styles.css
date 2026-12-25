@@ -2147,6 +2147,9 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .farm-detail{gap:10px;font-size:14px;overflow-wrap:anywhere}
 .farm-detail h3,.farm-detail h4{margin:8px 0 0}
 .farm-pair b{text-align:right}
+.farm-part{display:grid;gap:8px;padding:12px;background:var(--sub);border:1px solid var(--line);border-radius:7px}
+.farm-detail .farm-part h4{margin:0}
+.farm-part .farm-pair b{white-space:nowrap}
 .farm-plot{margin-top:16px}
 .farm-plot svg{width:100%;fill:var(--muted);font-size:13px}
 .farm-plot circle:hover,.farm-plot circle:focus{stroke:var(--text);stroke-width:3}

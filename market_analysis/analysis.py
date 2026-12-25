@@ -917,6 +917,18 @@ def preload_orderbooks(item_ids: list, what: str = "Orderbuecher") -> None:
             print(f"  {what}: {n}/{len(remaining)}", flush=True)
 
 
+def preload_ingredient_books(recipes: list, market_map: dict, item_info_map: dict) -> None:
+    """Holt die Buecher aller kaufbaren Zutaten, damit der Farmplaner alle Angebote kennt.
+
+    Ohne Buch blieb ihm das billigste Angebot aus der Sammelabfrage. Am 25.12.2026
+    standen dort 32 Drachenfruchtsamen (unter MIN_BUY_ASK_VOLUME), dahinter 1.366 -
+    die Zutat galt als nicht kaufbar, und Drachenfrucht (405.080 Gold/h) fehlte.
+    """
+    preload_orderbooks([c["Item"] for r in recipes for c in r["costs"]
+                        if market_map.get(c["Item"], {}).get("sell", 0) > 0
+                        and is_player_shop_tradeable(item_info_map.get(c["Item"]))], "Zutaten")
+
+
 def enrich_with_longterm_averages(df: pd.DataFrame) -> pd.DataFrame:
     """Ergaenzt Rohdaten um Avg1D/Avg7D/Avg30D/Volume1D aus dem comprehensive-Endpoint -
     1 Request pro EINDEUTIGEM ItemID (dedupliziert, da dasselbe Item ueber mehrere
@@ -2797,6 +2809,7 @@ def main() -> int:
     books: list = []
     if SHOW_REASON_ANALYSIS and not df_recommendation.empty:
         df_reason, books = build_reason_df(df_recommendation, df_chain)
+    preload_ingredient_books(all_recipes_best, market_map, item_info_map)
     # Auch ohne Messung: die Spalte steht bei jeder Zeile, dann eben als Papier-Wert.
     df_recommendation, df_reason = sort_by_measurement(df_recommendation, df_reason)
 

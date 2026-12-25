@@ -27,9 +27,11 @@ Laufs aus `output/zusammenfassung.json`. Das Alter steht links unter dem Startkn
 - Suche nach dem Produkt oder grenze die Liste nach Skill des letzten Schritts,
   höchstem benötigtem Level, Herstellung, Verkaufsweg, Risiko, Datengrundlage,
   Gold/h und Zahl der Schritte ein. Ein Stern merkt das Produkt. Ein Klick auf die
-  Zeile zeigt die Schritte, XP, Kosten, Preise und die Boni des Referenzwegs.
+  Zeile zeigt getrennt, was du kaufst (mit dem höchsten Stückpreis, den die
+  Menge braucht) und was du selbst machst, dazu XP, Preise und die Boni des Referenzwegs.
 - Pro Zutat vergleicht der Planer den kompletten Zukauf mit den möglichen
-  Rezepten. Er berücksichtigt die verfügbare Menge je Preisstufe ohne Nachschub.
+  Rezepten. Er berücksichtigt die verfügbare Menge je Preisstufe ohne Nachschub;
+  dafür holt jeder Lauf auch die Orderbücher aller kaufbaren Zutaten.
   Ohne vollständiges Buch dienen die verfügbaren Spitzenpreise und Mengen als
   Schätzung. Stückzahlen sind Erwartungswerte. Gemischter Zukauf und Eigenbau
   derselben einzelnen Zutat werden nicht optimiert. Bei mehr als 4.096 Wegen pro
@@ -233,7 +235,7 @@ Standardmäßig misst die Analyse alle auf dem Papier rentablen Kandidaten
 Ketten mit einem Sofortverlust und handelbare Produkte ohne Gebot, wenn es ein
 Verkaufsangebot gibt. Ist das beste Gebot nach wenigen Stücken aufgebraucht,
 kann ein zunächst niedriger platziertes Farmziel gewinnen. Abgerufen wird
-im Takt (`ORDERBOOK_REQUEST_INTERVAL_S`, 1,5 s), ein voller Lauf dauert so gut fünf
+im Takt (`ORDERBOOK_REQUEST_INTERVAL_S`, 1,5 s), ein voller Lauf dauert so gut sechs
 Minuten und lässt vom API-Limit etwas für das Spiel übrig. Ein positiver
 Wert für `REASON_CANDIDATES` begrenzt die Anzahl. `SHOW_REASON_ANALYSIS = False`
 liefert eine ausdrücklich als Papier gekennzeichnete Rangliste.

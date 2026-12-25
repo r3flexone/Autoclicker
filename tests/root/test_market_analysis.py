@@ -103,6 +103,8 @@ class FarmPlannerTest(unittest.TestCase):
         rows = [r for r in planner.rank(data)["rows"] if r["id"] == 2]
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["cost"], 1000)
+        # 200 Stück: 100 zu 2 g, 100 zu 4 g - gekauft wird bis 4 g.
+        self.assertEqual(rows[0]["buy"], [["item_1", 200, 600, 4]])
         self.assertAlmostEqual(rows[1]["units"], 3600 / 54)
         self.assertAlmostEqual(rows[1]["steps"][0][3], 3600 / 54)
         self.assertEqual(len(rows[1]["steps"]), 2)
@@ -1867,6 +1869,45 @@ class MeasurementRankingTest(unittest.TestCase):
             for _ in range(3):
                 self.assertIsNone(_analysis.fetch_orderbook_depth(17))
             self.assertEqual(_analysis.fetch_orderbook_depth(17), good)
+
+    def test_zutat_mit_duennem_ersten_angebot_bleibt_kaufbar(self):
+        """Drachenfruchtsamen am 25.12.2026: 32 Stück im billigsten Angebot, dahinter
+        1.366 - die Zutat galt als nicht kaufbar, das Produkt fehlte im Farmplaner."""
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        game = self._wood_game()
+        game["Items"]["Items"].append({"ItemId": 300, "Name": "seed", "BaseValue": 1})
+        game["Tasks"]["Carpentry"][0]["Items"][0]["Costs"].append({"Item": 300, "Amount": 1})
+        market = MARKET.copy()
+        market[300] = {"buy": 4, "sell": 5, "buyVol": 1000, "sellVol": 32, "avg": 5}
+        seed = {"lowestSellPricesWithVolume": [{"key": 5, "value": 32}, {"key": 6, "value": 100_000}]}
+
+        def fetch(item_id):
+            _analysis._orderbook_cache[item_id] = seed if item_id == 300 else OAK_BOOK
+            return _analysis._orderbook_cache[item_id]
+
+        with (tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()),
+              patch.object(_analysis, "_orderbook_cache", {}),
+              patch.object(_analysis, "OUTPUT_DIR", folder),
+              patch.object(_analysis, "EXPORT_PATH", os.path.join(folder, "test.xlsx")),
+              patch.object(_analysis, "MARKET_VALUE_PATH", os.path.join(folder, "markt.json")),
+              patch.object(_analysis, "load_last_run_stats", return_value=None),
+              patch.object(_analysis, "save_run_stats"),
+              patch.object(_analysis, "load_market_map", return_value=market),
+              patch.object(_analysis, "load_game_data", return_value=game),
+              patch.object(_analysis, "fetch_orderbook_depth", side_effect=fetch),
+              patch.object(_analysis, "SHOW_PRICE_SENSITIVITY_CHART", False),
+              patch.object(_analysis, "SHOW_RITUAL_POWER", False),
+              patch.object(_analysis, "HISTORY_ENABLED", False),
+              patch.object(_analysis, "export_summary_json") as export):
+            self.assertEqual(_analysis.main(), 0)
+        plan = json.loads(json.dumps(export.call_args.kwargs["planner_data"]))
+        rows = [r for r in planner.rank(plan)["rows"] if r["id"] == 201]
+        self.assertTrue(rows, "Produkt fehlt im Farmplaner")
+        seeds = next(z for z in rows[0]["buy"] if z[0] == "seed")
+        self.assertGreater(seeds[1], 32)
+        self.assertEqual(seeds[3], 6)
 
     def test_jeder_lauf_beginnt_ohne_alte_buecher(self):
         with (patch.object(_analysis, "_orderbook_cache", {17: {"alt": True}}),

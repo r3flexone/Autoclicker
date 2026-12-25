@@ -190,6 +190,10 @@ CASES = {
         "market_analysis.planner", "_use_own_drops",
         ' or (data["cook"] and str(i) in data["fish"])', "",
         "test_market_analysis.FarmPlannerTest.test_fischzug_bewertet_beifang_einmal"),
+    "ingredient-books": (
+        "market_analysis.analysis", "main",
+        "    preload_ingredient_books(all_recipes_best, market_map, item_info_map)\n", "",
+        "test_market_analysis.MeasurementRankingTest.test_zutat_mit_duennem_ersten_angebot_bleibt_kaufbar"),
     "orderbook-pace": (
         "market_analysis.analysis", "_pace_request",
         "if remaining > 0:", "if False:",

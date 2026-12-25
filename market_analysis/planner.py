@@ -113,13 +113,14 @@ MAX_PATHS = 4096
 
 
 def _buy(asks, needed):
+    """Kosten und höchster Stückpreis, vom billigsten Angebot aufwärts - oder None."""
     gold = 0
     for price, available in sorted(asks):
         take = min(needed, available)
         gold += take * price
         needed -= take
         if needed <= 1e-8:
-            return gold
+            return gold, price
     return None
 
 
@@ -186,11 +187,12 @@ def _quote(item, path, prices, hours, mode, potion_on):
             continue
         other = prices[i]
         if quantity > 0:
-            gold = _buy(other["asks"], units * quantity)
-            if gold is None:
+            bought = _buy(other["asks"], units * quantity)
+            if bought is None:
                 return None
+            gold, up_to = bought
             cost += gold
-            purchases.append([other["name"] or str(i), units * quantity, gold])
+            purchases.append([other["name"] or str(i), units * quantity, gold, up_to])
             measured &= other["measured"]
         else:
             side += _sale(other, -quantity * units, hours, "npc" if mode == "npc" else "instant")[0]
