@@ -122,6 +122,21 @@ class FarmPlannerTest(unittest.TestCase):
         self.assertEqual(cooked[0]["units"], 50)
         self.assertAlmostEqual(cooked[0]["gold"], 1500 * cfg.NPC_SELL_BOOST_MULTIPLIER)
 
+    def test_fischzug_steht_nicht_roh_und_gekocht_in_der_liste(self):
+        """raw_carp stand am 25.12.2026 mit denselben 299.823 Gold/h direkt neben
+        cooked_carp - derselbe Fischzug, zweimal als Ziel."""
+        fish = dict(self.recipe(1, 36), skill="Fishing")
+        data = self.plan([fish, self.recipe(2, 36, (1, 1)), self.recipe(3, 36)],
+                         {1: 10, 2: 20, 3: 1}, asks={1: [(900, 5000)], 2: [(30, 5000)]})
+        data.update(fish={"1": 2}, cook=.5, rest=True)
+        for mode in ("instant", "npc"):
+            ids = {r["id"] for r in planner.rank(data, mode=mode)["rows"]}
+            self.assertEqual(ids, {2, 3}, mode)
+        # Mit Geduld angeboten bringt der rohe hier mehr: dann ist er ein eigenes Ziel.
+        self.assertEqual(planner.rank(data, mode="patience")["rows"][0]["id"], 1)
+        # Ohne Auto-Cook sind es zwei getrennte Taetigkeiten.
+        self.assertIn(1, {r["id"] for r in planner.rank(dict(data, cook=0))["rows"]})
+
     def test_keine_gratis_zutaten_oder_rekursion(self):
         data = self.plan([self.recipe(1, 20, (2, 1)), self.recipe(2, 20, (1, 1)),
                           self.recipe(3, 5, (99, 1))], {1: 1, 2: 1, 3: 5})
@@ -238,7 +253,7 @@ class RecipeTest(unittest.TestCase):
         recipe = _recipe("reference_ore", "Mining", 1, 10000, amount=2, xp=100)
         self.assertAlmostEqual(recipe["base_time_ms"], 3705.0)
         self.assertAlmostEqual(recipe["item_amount"], 2.1)
-        self.assertAlmostEqual(recipe["xp"], 150.0)
+        self.assertAlmostEqual(recipe["xp"], 155.0)     # neues Clanhaus: 30 statt 25 %
 
     def test_smelting_magic_best_and_worst_case(self):
         raw = {
@@ -739,10 +754,69 @@ class ChainTest(unittest.TestCase):
             r["level"] = level
             return r
         coal, iron, titan = ore("coal_ore", 31, 30), ore("iron_ore", 30, 15), ore("titanium_ore", 42, 85)
-        pricing.attach_coal_drops([coal, iron, titan], chance=0.20)
+        amethyst = ore("amethyst", 50, 105)
+        pricing.attach_coal_drops([coal, iron, titan, amethyst], chance=0.20)
         self.assertEqual(titan["bonus_drops"], ((31, 0.20),))
+        self.assertEqual(amethyst["bonus_drops"], ((31, 0.20),))
         self.assertNotIn("bonus_drops", coal)
         self.assertNotIn("bonus_drops", iron)
+
+    def test_detailfenster_vom_25_12_2026(self):
+        """Drei Fenster aus dem Spiel, abgeschrieben. Beim amethyst fehlte die Kohle der
+        Lampe (`*_ore` im Namen verlangt), und das neue Clanhaus gibt 30 % XP."""
+        coal = dict(_recipe("coal_ore", "Mining", 31, 7500, xp=24.0), level=30)
+        amethyst = dict(_recipe("amethyst", "Mining", 50, 56000, xp=330.0), level=105)
+        pricing.attach_coal_drops([coal, amethyst])
+        for recipe, actions, items, xp in (
+                (_recipe("tuna", "Fishing", 200, 45000, xp=205.0), 216, 453, 85779),
+                (amethyst, 174, 182, 90035),
+                (_recipe("titanium_bar", "Smithing", 46, 30000, xp=225.0), 267, 267, 93013)):
+            per_hour = 3_600_000 / recipe["base_time_ms"]
+            self.assertEqual(round(per_hour), actions, recipe["name"])
+            self.assertEqual(round(per_hour * recipe["item_amount"]), items, recipe["name"])
+            self.assertLess(abs(per_hour * recipe["xp"] / xp - 1), 0.001, recipe["name"])
+        self.assertAlmostEqual(3_600_000 / amethyst["base_time_ms"]
+                               * dict(amethyst["bonus_drops"])[31], 34.7, places=1)
+
+    def _bar_with_lamp(self, bar_price):
+        """Barren aus Erz und Kohle, die Lampe wirft beim Erz Kohle ab."""
+        coal = dict(_recipe("coal_ore", "Mining", 31, 7500), level=30)
+        ore = dict(_recipe("titanium_ore", "Mining", 42, 35000), level=85)
+        bar = _recipe("titanium_bar", "Smithing", 46, 30000,
+                      costs=[{"Item": 42, "Amount": 3}, {"Item": 31, "Amount": 9}])
+        recipes = [coal, ore, bar]
+        pricing.attach_coal_drops(recipes)
+        by_output = {r["item_id"]: r for r in recipes}
+        market = {i: {"buy": p, "sell": 0, "buyVol": 10 ** 7, "sellVol": 0, "avg": 0}
+                  for i, p in ((31, 139), (42, 622), (46, bar_price))}
+        info = {i: {"name": r["name"], "base_value": 1, "can_trade": True, "can_sell_to_npc": True}
+                for i, r in by_output.items()}
+        sold = pricing.resolve_chain(46, market, by_output, {}, info)
+        chosen = pricing.use_own_drops(sold, 46, market, by_output, info)
+        rate = 3_600_000 / chosen.time_ms
+        gold = rate * (pricing.effective_sell_price(46, market, info, rate).price + chosen.side_yield)
+        plan = json.loads(json.dumps(planner.snapshot(recipes, market, info, {}, {}, {})))
+        planned = max(r["gold"] for r in planner.rank(plan)["rows"] if r["id"] == 46)
+        self.assertAlmostEqual(gold, planned, places=3)     # der Farmplaner sagt dasselbe
+        return sold, chosen, coal
+
+    def test_kohle_der_lampe_geht_zuerst_in_den_barren(self):
+        """titanium_bar am 25.12.2026: 0,36 Kohle je Barren fielen beim Erz ab, wurden
+        verkauft und daneben neu abgebaut."""
+        sold, chosen, coal = self._bar_with_lamp(3400)
+        drop = sold.side_items[0][1]
+        self.assertEqual((chosen.side_items, chosen.side_yield), ((), 0.0))
+        self.assertAlmostEqual(sold.time_ms - chosen.time_ms,
+                               drop * coal["base_time_ms"] / coal["item_amount"])
+        self.assertAlmostEqual(sum(s[3] for s in chosen.steps_list), chosen.time_ms)
+        amounts = {s[0]: s[2] for s in chosen.steps_list}
+        self.assertAlmostEqual(amounts["coal_ore"] + drop,
+                               {s[0]: s[2] for s in sold.steps_list}["coal_ore"])
+
+    def test_kohle_der_lampe_wird_verkauft_wenn_das_mehr_bringt(self):
+        """Ein billiger Barren: die gesparte Abbauzeit ist weniger wert als die Kohle."""
+        sold, chosen, _ = self._bar_with_lamp(500)
+        self.assertEqual(chosen, sold)
 
     def test_unbekannter_zutatenpreis_wird_gemeldet_nicht_genullt(self):
         recipes = {300: _recipe("ring", "Crafting", 300, 5000,
@@ -826,6 +900,20 @@ class ChainTest(unittest.TestCase):
     def test_auto_cook_fischt_statt_zu_kochen(self):
         k = pricing.resolve_chain(201, MARKET, self.recipes, self.fish_to_cooked, INFO)
         self.assertEqual([s[1] for s in k.steps_list], ["Fishing"])
+
+    def test_rohen_rest_selbst_kochen(self):
+        """Ein Zug liefert je zur Haelfte gekocht und roh; der rohe Teil kostet
+        Kochzeit und kommt mit der Ausbeute des Kochrezepts dazu."""
+        k = pricing.cook_rest_chain(201, MARKET, self.recipes, self.fish_to_cooked, INFO)
+        fish, cook = self.recipes[200], self.recipes[201]
+        raw = fish["item_amount"] * (1 - cfg.AUTO_COOK_CHANCE)
+        cooked = fish["item_amount"] * cfg.AUTO_COOK_CHANCE + raw * cook["item_amount"]
+        self.assertAlmostEqual(k.time_ms, (fish["base_time_ms"] + raw * cook["base_time_ms"]) / cooked)
+        self.assertEqual([s[1] for s in k.steps_list], ["Fishing", "Cooking"])
+        self.assertAlmostEqual(sum(s[3] for s in k.steps_list), k.time_ms)
+        self.assertEqual((k.side_items, k.side_yield, k.self_sufficient), ((), 0.0, True))
+        self.assertIsNone(pricing.cook_rest_chain(100, MARKET, self.recipes,
+                                                  self.fish_to_cooked, INFO))
 
     def test_auto_cook_abschaltbar(self):
         """Ohne den Schalter steht wieder die alte, pessimistische Rechnung da."""
@@ -2154,11 +2242,48 @@ class MeasurementRankingTest(unittest.TestCase):
         _analysis._orderbook_cache.pop(4711, None)
         try:
             with mock.patch.object(_analysis.requests, "get", lambda *a, **k: answers.pop(0)), \
+                    mock.patch.object(_analysis, "ORDERBOOK_REQUEST_INTERVAL_S", 0), \
                     mock.patch.object(_analysis.time, "sleep") as sleep:
                 self.assertEqual(_analysis.fetch_orderbook_depth(4711), {"itemId": 4711})
             sleep.assert_called_once_with(20.0)         # ohne Reset-Header: 20 s
         finally:
             _analysis._orderbook_cache.pop(4711, None)
+
+    def test_abrufe_halten_den_takt_und_bleiben_unter_dem_limit(self):
+        """Am 25.12.2026 lief die Analyse mit acht parallelen Abrufen mehrmals ins
+        API-Limit, und das Spiel meldete, es erreiche die API nicht."""
+        from unittest import mock
+
+        class Answer:
+            status_code, headers = 200, {}
+
+            def __init__(self, item_id):
+                self.item_id = item_id
+
+            def json(self):
+                return {"itemId": self.item_id}
+        clock, starts = [1000.0], []
+
+        def get(url, **_):
+            starts.append(clock[0])
+            clock[0] += 0.4                             # die Antwort braucht auch Zeit
+            return Answer(int(url.rsplit("/", 1)[1]))
+
+        def sleep(seconds):
+            clock[0] += seconds
+        with mock.patch.object(_analysis.requests, "get", get), \
+                mock.patch.object(_analysis.time, "sleep", sleep), \
+                mock.patch.object(_analysis.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(_analysis, "_last_request_at", float("-inf")), \
+                mock.patch.object(_analysis, "_orderbook_cache", {}), \
+                mock.patch("builtins.print"):
+            _analysis.preload_orderbooks(range(1, 101))
+            _analysis.preload_orderbooks(range(1, 101))     # aus dem Speicher: kein Abruf
+        self.assertEqual(len(starts), 100)
+        self.assertEqual(starts[0], 1000.0)                 # der erste wartet nicht
+        busiest = max(sum(1 for t in starts if s <= t < s + 60) for s in starts)
+        self.assertLessEqual(busiest, 41)                   # Platz unter den 50
+        self.assertGreaterEqual(busiest, 25)                # und nicht unnoetig langsam
 
     def _piranha(self):
         """cooked_piranha vom 04.10.2026: Rohrest-Gebot 134 g fuer 321 Stueck,
@@ -2729,6 +2854,53 @@ class MeasurementRankingTest(unittest.TestCase):
                                 costs=[{"Item": 200, "Amount": 1}])}
         df = _analysis.build_chain_df(recipes, MARKET, INFO, {200: 201})
         self.assertEqual(sorted(df["Item"]), ["cooked_tuna", "yew_log"])
+
+    def _fish_routes(self, books, basis="instant", measure=True):
+        """Ein Fisch, zwei Wege: die gewaehlte Kette und was der Farmplaner sagt."""
+        recipes = [_recipe("tuna", "Fishing", 200, 9000),
+                   _recipe("cooked_tuna", "Cooking", 201, 3000, costs=[{"Item": 200, "Amount": 1}])]
+        by_output = {r["item_id"]: r for r in recipes}
+        variants = dict.fromkeys(("best", "worst", "plain", "no_storage", "no_tools"), by_output)
+        depths = {i: {"itemId": i, "highestBuyPricesWithVolume":
+                      [{"key": p, "value": q} for p, q in book]} for i, book in books.items()}
+        market = {i: {"buy": book[0][0], "buyVol": book[0][1], "sell": 0, "sellVol": 0, "avg": 0}
+                  for i, book in ((200, [(150, 10)]), (201, [(300, 10 ** 6)]))}
+        with (patch.object(_analysis, "fetch_orderbook_depth", depths.get),
+              patch.object(_analysis, "RANKING_BASIS", basis),
+              patch.object(_analysis, "SHOW_REASON_ANALYSIS", measure), patch("builtins.print")):
+            both = [_analysis.build_chain_variants(variants, market, INFO, {200: 201}, cook)
+                    for cook in (False, True)]
+            df = _analysis.choose_fish_routes(*both)
+            reason, _ = _analysis.build_reason_df(_analysis.build_recommendation_df(df), df)
+        plan = planner.snapshot(recipes, market, INFO, {200: 201}, depths, {})
+        rows = planner.rank(json.loads(json.dumps(plan)))["rows"]
+        planned = max(r["gold"] for r in rows if r["id"] == 201 and not r["buy"])
+        self.assertEqual(list(df["Item"]), ["cooked_tuna"])
+        return df.iloc[0], reason, planned
+
+    def test_fisch_nimmt_den_besseren_weg_wie_der_farmplaner(self):
+        """Am 25.12.2026 stand cooked_pufferfish mit 259.109 in der Rangliste und mit
+        270.222 im Farmplaner: nur der pruefte, den rohen Rest selbst zu kochen."""
+        for raw_price, cooks in ((40, True), (250, False)):
+            row, reason, planned = self._fish_routes({200: [(raw_price, 10 ** 6)],
+                                                      201: [(300, 10 ** 6)]})
+            self.assertEqual(row["_cook_rest"], cooks, raw_price)
+            self.assertAlmostEqual(reason.loc[0, "Gold/h realistisch"], planned, delta=1)
+            self.assertEqual(row["FinalSkill"], "Cooking" if cooks else "Fishing")
+            self.assertEqual(row["Farm-Schritte"], 2 if cooks else 1)
+
+    def test_fischweg_entscheidet_das_buch_nicht_der_bestpreis(self):
+        """Roh zu 250 g, aber nur fuer zehn Stueck - darunter 40 g."""
+        row, reason, planned = self._fish_routes({200: [(250, 10), (40, 10 ** 6)],
+                                                  201: [(300, 10 ** 6)]})
+        self.assertTrue(row["_cook_rest"])
+        self.assertAlmostEqual(reason.loc[0, "Gold/h realistisch"], planned, delta=1)
+
+    def test_fischweg_ohne_buch_vergleicht_papier_mit_papier(self):
+        """Fehlt das Buch des rohen Fischs, traegt nur ein Weg eine Messung."""
+        for measure in (True, False):
+            row, _, _ = self._fish_routes({201: [(1, 10 ** 6)]}, measure=measure)
+            self.assertFalse(row["_cook_rest"])      # Papier: 150 g roh schlaegt das Kochen
 
     def test_historie_traegt_schnitt_und_angebotsmenge(self):
         """`avg` und `ask_vol` standen in history_rows() fest auf leer - in den

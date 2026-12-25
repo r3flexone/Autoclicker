@@ -25,7 +25,7 @@ try:
         GUARDIAN_LAMP_COAL_CHANCE, GUARDIAN_MALLET_PLANK_CHANCE,
         GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
-        THIN_BID_HOURS, net_player_price, skill_cfg,
+        TRICKERY_GOLD_IN_GOLD_H, THIN_BID_HOURS, net_player_price, skill_cfg,
     )
 except ImportError:  # direkter Skriptstart
     from config import (  # type: ignore
@@ -33,7 +33,7 @@ except ImportError:  # direkter Skriptstart
         GUARDIAN_LAMP_COAL_CHANCE, GUARDIAN_MALLET_PLANK_CHANCE,
         GOLD_ITEM_PRICE, MAX_AVG_DEVIATION_RATIO, MAX_SPREAD_RATIO, MIN_BUY_ASK_VOLUME,
         MIN_SELL_BID_VOLUME, NPC_SELL_BOOST_MULTIPLIER, SKILL_RELIABILITY,
-        THIN_BID_HOURS, net_player_price, skill_cfg,
+        TRICKERY_GOLD_IN_GOLD_H, THIN_BID_HOURS, net_player_price, skill_cfg,
     )
 
 
@@ -388,9 +388,12 @@ COAL_RECIPE = "coal_ore"
 def attach_coal_drops(recipes: list, chance: float = GUARDIAN_LAMP_COAL_CHANCE) -> list:
     """Guardian's lamp: Erze ueber Kohle bekommen Kohle als Bonus-Drop je Aktion.
 
-    "Higher quality ore" ist hier jedes Mining-Rezept `*_ore` mit hoeherem Level als
-    `coal_ore` - Kohle selbst und die Erze darunter nicht. Kommt zu einem
-    vorhandenen Bonus-Drop dazu, statt ihn zu ersetzen.
+    "Higher quality ore" ist hier jedes Mining-Rezept mit hoeherem Level als
+    `coal_ore` - Kohle selbst und die Erze darunter nicht. Nach dem Level und nicht
+    nach dem Namen: hier stand zusaetzlich `*_ore`, und amethyst ging leer aus, obwohl
+    das Spiel +34,7 Kohle je Stunde zeigt (25.12.2026). Kommt zu einem vorhandenen
+    Bonus-Drop dazu, statt ihn zu ersetzen. Die Kohle gibt auch ihre XP: amethyst
+    zeigt dafuer +1,4 %.
     """
     if chance <= 0:
         return recipes
@@ -398,9 +401,10 @@ def attach_coal_drops(recipes: list, chance: float = GUARDIAN_LAMP_COAL_CHANCE) 
     if coal is None:
         return recipes
     for r in recipes:
-        if (r["skill"] == "Mining" and str(r["name"]).endswith("_ore") and r is not coal
+        if (r["skill"] == "Mining" and r is not coal
                 and (r.get("level") or 0) > (coal.get("level") or 0)):
             r["bonus_drops"] = tuple(r.get("bonus_drops") or ()) + ((coal["item_id"], chance),)
+            r["xp"] += chance * coal["xp"]
     return recipes
 
 
@@ -484,6 +488,48 @@ def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_coo
                         time_ms, step, side_yield, side_items, gold)
 
 
+def use_own_drops(chain: Chain, item_id, market_map: dict, recipe_by_output: dict,
+                  item_info_map: dict) -> Chain:
+    """Nebenprodukte, die die Kette selbst braucht, zuerst verbrauchen - wenn es lohnt.
+
+    titanium_bar baut Kohle ab und bekommt beim Erz welche aus der Lampe. Sie wurde
+    verkauft und daneben neu abgebaut. Verbraucht spart sie Abbauzeit, und die ist nur
+    in einer guten Kette mehr wert als der Verkauf; deshalb gewinnt der bessere Weg.
+    Gilt fuer Zutaten, die man direkt sammelt (Rezept ohne eigene Zutaten und Drops).
+    Der Farmplaner rechnet dasselbe in `planner._use_own_drops`.
+    """
+    steps, sides = list(chain.steps_list), []
+    time_ms, side_yield, gold = chain.time_ms, chain.side_yield, chain.gathering_gold
+    per_hour = 3_600_000.0 / chain.time_ms if chain.time_ms > 0 else 0.0
+    for side, qty, npc in chain.side_items:
+        recipe = recipe_by_output.get(side)
+        used = 0.0
+        if side != item_id and recipe and not recipe["costs"] and not recipe.get("bonus_drops"):
+            key = (recipe["name"], recipe["skill"])
+            farmed = sum(step[2] for step in steps if step[:2] == key)
+            used = min(qty, farmed)
+        if used > 0:
+            steps = [(*key, step[2] * (1 - used / farmed), step[3] * (1 - used / farmed))
+                     if step[:2] == key else step for step in steps]
+            time_ms -= used * recipe["base_time_ms"] / recipe["item_amount"]
+            gold -= gathering_gold(recipe["skill"], side, used, item_info_map)
+            side_yield -= used * effective_sell_price(side, market_map, item_info_map,
+                                                      qty * per_hour).price
+        if qty > used:
+            sides.append((side, qty - used, npc))
+    if time_ms >= chain.time_ms:
+        return chain
+    own = chain._replace(time_ms=time_ms, steps_list=steps, side_items=tuple(sides),
+                         side_yield=side_yield if sides else 0.0, gathering_gold=gold)
+
+    def gold_per_hour(c: Chain) -> float:
+        units = 3_600_000.0 / c.time_ms
+        price = effective_sell_price(item_id, market_map, item_info_map, units).price
+        return units * (price + c.side_yield - c.costs
+                        + (c.gathering_gold if TRICKERY_GOLD_IN_GOLD_H else 0.0))
+    return own if gold_per_hour(own) > gold_per_hour(chain) else chain
+
+
 def _bought(item_id, market_map: dict, item_info_map: dict, qty_needed: float) -> Chain:
     """Am Markt gekauft statt hergestellt - zum Ask, mit Liquiditaet und Grund."""
     entry = market_map.get(item_id)
@@ -539,6 +585,37 @@ def _fishing_with_auto_cook(item_id, fish_source_id, cooked_id, market_map, reci
     return _subchains(fish_recipe["costs"], actions_needed, market_map, recipe_by_output,
                         fish_to_cooked, item_info_map, visited | {fish_source_id, cooked_id},
                         depth, max_depth, time_ms, step, side_yield, side_items, gold)
+
+
+def cook_rest_chain(cooked_id, market_map: dict, recipe_by_output: dict, fish_to_cooked: dict,
+                    item_info_map: dict | None = None) -> Chain | None:
+    """Der andere Weg zum gekochten Fisch: den rohen Rest selbst kochen statt verkaufen.
+
+    Je Zug faellt weniger ab, was billig weggeht, dafuer kostet das Kochen Zeit. Was
+    mehr bringt, haengt am Markt - carp verkauft man roh, pufferfish kocht man
+    (25.12.2026: 270.222 statt 259.109 Gold/h). Entschieden wird deshalb nicht hier,
+    sondern nach der Messung (`choose_fish_routes`). None: kein solcher Weg.
+    """
+    item_info_map = item_info_map or {}
+    raw_id = next((raw for raw, cooked in fish_to_cooked.items() if cooked == cooked_id), None)
+    fish, cook = recipe_by_output.get(raw_id), recipe_by_output.get(cooked_id)
+    if (fish is None or cook is None or not 0 < AUTO_COOK_CHANCE < 1
+            or [c["Item"] for c in cook["costs"]] != [raw_id] or cook["costs"][0]["Amount"] <= 0):
+        return None
+    raw_per_trip = fish["item_amount"] * (1.0 - AUTO_COOK_CHANCE)
+    cooking_per_trip = raw_per_trip / cook["costs"][0]["Amount"]
+    cooked_per_trip = cooking_per_trip * cook["item_amount"]
+    trips = 1.0 / (fish["item_amount"] * AUTO_COOK_CHANCE + cooked_per_trip)
+
+    fish_ms = trips * fish["base_time_ms"]
+    cook_ms = trips * cooking_per_trip * cook["base_time_ms"]
+    step = (fish["name"] + " (mit Auto-Cook)", fish["skill"], trips * fish["item_amount"], fish_ms)
+    gold = gathering_gold(fish["skill"], raw_id, trips * fish["item_amount"], item_info_map)
+    chain = _subchains(fish["costs"], trips, market_map, recipe_by_output, fish_to_cooked,
+                       item_info_map, {raw_id, cooked_id}, 0, 15, fish_ms + cook_ms, step,
+                       0.0, (), gold)
+    return chain._replace(steps_list=[*chain.steps_list,
+                                      (cook["name"], cook["skill"], trips * cooked_per_trip, cook_ms)])
 
 
 def _subchains(costs, actions_needed, market_map, recipe_by_output, fish_to_cooked,

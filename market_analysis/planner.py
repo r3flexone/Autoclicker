@@ -143,6 +143,32 @@ def _sale(p, units, hours, mode):
     return revenue, best, "Spieler + NPC" if npc and sold < units else "Spieler", sold / units
 
 
+def _use_own_drops(item, path, data):
+    """Derselbe Weg, der sein Nebenprodukt selbst verbraucht statt es zu verkaufen
+    (Kohle der Lampe im Barren, s. `pricing.use_own_drops`) - oder None. `rank` bewertet
+    beide und behaelt den besseren."""
+    seconds, xp, potion, balance, steps = path
+    new, steps = balance.copy(), list(steps)
+    for i, quantity in balance.items():
+        # Roher Beifang kommt aus demselben Zug wie der gekochte Fisch: ihn abzuziehen
+        # sparte Angelzeit, die es nicht gibt (cooked_carp 533.727 statt 299.823).
+        if quantity >= 0 or i == item or (data["cook"] and str(i) in data["fish"]):
+            continue
+        for r in data["recipes"]:
+            key = (r["skill"], r["name"])
+            farmed = sum(s[3] for s in steps if s[:2] == key)
+            if r["item_id"] != i or r["costs"] or r.get("bonus_drops") or not farmed:
+                continue
+            used = min(-new[i], farmed)
+            steps = [(*s[:3], s[3] * (1 - used / farmed)) if s[:2] == key else s for s in steps]
+            seconds -= used * r["base_time_ms"] / r["item_amount"] / 1000
+            xp -= used * r["xp"] / r["item_amount"]
+            if r["skill"] in data["gathering"]:
+                potion -= used * data["bases"].get(str(i), 0) * data["share"]
+            new[i] += used
+    return (seconds, xp, potion, new, steps) if seconds < path[0] else None
+
+
 def _quote(item, path, prices, hours, mode, potion_on):
     seconds, xp, potion, balance, steps = path
     units = hours * 3600 / seconds
@@ -198,8 +224,11 @@ def rank(data, hours=1, mode="instant", potion=None):
             if n == MAX_PATHS:
                 limited.append(prices[item]["name"] or str(item))
                 break
-            row = _quote(item, path, prices, hours, mode, data["potion"] if potion is None else potion)
-            if row:
+            for way in (path, _use_own_drops(item, path, data)):
+                row = way and _quote(item, way, prices, hours, mode,
+                                     data["potion"] if potion is None else potion)
+                if not row:
+                    continue
                 key = (bool(row["buy"]), row["skill"], row["level"], len(row["steps"]),
                        row["channel"], row["estimate"], row["coverage"] < .999999)
                 if key not in best or row["gold"] > best[key]["gold"]:
@@ -207,6 +236,15 @@ def rank(data, hours=1, mode="instant", potion=None):
         for row in best.values():
             row["bonuses"] = data["bonuses"].get(str(item), {})
             rows.append(row)
+    # Roh und gekocht fallen im selben Fischzug an. Der rohe Fisch stand mit derselben
+    # Zahl direkt neben dem gekochten (raw_carp auf Platz 2) - er bleibt nur, wenn er
+    # als eigenes Ziel mehr bringt, etwa weil man ihn mit Geduld anbietet.
+    trip = defaultdict(lambda: float("-inf"))
+    for row in rows:
+        if not row["buy"]:
+            trip[row["id"]] = max(trip[row["id"]], row["gold"])
+    cooked = {int(k): v for k, v in data["fish"].items()} if data["cook"] else {}
+    rows = [r for r in rows if r["gold"] > trip[cooked.get(r["id"])] + 1e-6]
     return {"potion": data["potion"], "items": [[i, prices[i]["name"] or by_id[i][0][0]["name"]] for i in by_id],
             "rows": sorted(rows, key=lambda r: -r["gold"]), "limited": limited}
 

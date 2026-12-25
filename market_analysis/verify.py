@@ -28,12 +28,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from . import analysis as ma  # noqa: E402
     from . import config as conf  # noqa: E402
-    from .pricing import effective_sell_price, resolve_chain  # noqa: E402
+    from .pricing import (  # noqa: E402
+        cook_rest_chain, effective_sell_price, resolve_chain, use_own_drops,
+    )
     from .recipes import skill_cfg  # noqa: E402
 except ImportError:
     import analysis as ma  # type: ignore  # noqa: E402
     import config as conf  # type: ignore  # noqa: E402
-    from pricing import effective_sell_price, resolve_chain  # type: ignore  # noqa: E402
+    from pricing import (  # type: ignore  # noqa: E402
+        cook_rest_chain, effective_sell_price, resolve_chain, use_own_drops,
+    )
     from recipes import skill_cfg  # type: ignore  # noqa: E402
 
 DEFAULT_ITEMS = ["oak", "titanium_bar", "tuna", "cooked_tuna"]
@@ -68,7 +72,7 @@ def price_line(item_id: int, market_map: dict, item_info_map: dict) -> str:
 
 def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
              variants: dict, recipe_by_output: dict, fish_to_cooked: dict,
-             measurements: dict):
+             measurements: dict, cooking: set):
     cfg = skill_cfg(skill_name)
     name = raw.get("Name")
     item_id = raw.get("ItemReward")
@@ -193,8 +197,9 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
     # --- 5. Kette ----------------------------------------------------------
     if item_id not in recipe_by_output:
         return
-    chain = resolve_chain(item_id, market_map, recipe_by_output, fish_to_cooked,
-                             item_info_map)
+    chain = (cook_rest_chain if item_id in cooking else resolve_chain)(
+        item_id, market_map, recipe_by_output, fish_to_cooked, item_info_map)
+    chain = use_own_drops(chain, item_id, market_map, recipe_by_output, item_info_map)
     total_ms, cost, steps = chain.time_ms, chain.costs, chain.steps_list
     if total_ms <= 0:
         return
@@ -331,14 +336,20 @@ def main():
     fish_to_cooked = ma.build_fish_to_cooked_map(recipes, recipe_by_output)
     chain = ma.build_chain_df(recipe_by_output, market_map, item_info_map, fish_to_cooked)
     measurements = {}
-    if not chain.empty and conf.SHOW_REASON_ANALYSIS:
+    cooking = set()
+    if not chain.empty:
         requested = {raw.get("ItemReward") for _, raw in found}
+        cook = ma.build_chain_df(recipe_by_output, market_map, item_info_map, fish_to_cooked, True)
+        chain = ma.choose_fish_routes(
+            chain, cook[cook["ItemID"].isin(requested)] if not cook.empty else cook)
+        cooking = set(chain.loc[chain["_cook_rest"].astype(bool), "ItemID"])
+    if not chain.empty and conf.SHOW_REASON_ANALYSIS:
         selected = chain[chain["ItemID"].isin(requested)]
         reasons, _ = ma.build_reason_df(ma.build_recommendation_df(selected), selected)
         measurements = dict(zip(reasons["ItemID"], reasons["Gold/h realistisch"]))
     for skill_name, raw in found:
         describe(skill_name, raw, market_map, item_info_map, variants, recipe_by_output,
-                 fish_to_cooked, measurements)
+                 fish_to_cooked, measurements, cooking)
 
     print(f"\n{SEP}\nFertig. Abschnitt 5 = Gold/h beim echten Selbstfarmen, Abschnitt 6 = die\nIngame-Checkliste fuer jeden Schritt der Kette.\n{SEP}")
     return 0

@@ -18,7 +18,6 @@ import math
 import tempfile
 from contextlib import contextmanager
 import os
-import threading
 import time
 from textwrap import wrap
 from uuid import uuid4
@@ -39,11 +38,11 @@ try:
         DAY_TEST_HOURS, GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS,
         SUMMARY_JSON_PATH,
         SUMMARY_TOP_N,
-        LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
+        LIQUIDITY_WARNING_RATIO,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
-        MIN_PLAUSIBLE_ACTION_SEC, NPC_MARKER_COLOR, ORDERBOOK_PARALLEL,
-        ORDERBOOK_QUOTA_RETRIES, OUTLIER_PRICE_FACTOR, OUTPUT_DIR,
+        MIN_PLAUSIBLE_ACTION_SEC, NPC_MARKER_COLOR, ORDERBOOK_QUOTA_RETRIES,
+        ORDERBOOK_REQUEST_INTERVAL_S, OUTLIER_PRICE_FACTOR, OUTPUT_DIR,
         PRICE_POSITION_HINT_RATIO, PRICE_SENSITIVITY_CHART_PATH,
         PRICE_SENSITIVITY_SERIES_COLORS, PRICE_SENSITIVITY_SERIES_STYLES,
         PRICE_SENSITIVITY_TOP_N, RANKING_BASES, RANKING_BASIS, REASON_CANDIDATES,
@@ -61,6 +60,7 @@ try:
     )
     from .pricing import (
         thin_top_bid, attach_coal_drops, attach_plank_drops, bonus_drops, chain_reliability,
+        cook_rest_chain, use_own_drops,
         effective_sell_price,
         gathering_gold,
         is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
@@ -78,11 +78,11 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         DAY_TEST_HOURS, GAME_URL, HISTORY_ENABLED, HISTORY_PATH, SUMMARY_HISTORY_RUNS,
         SUMMARY_JSON_PATH,
         SUMMARY_TOP_N,
-        LIQUIDITY_WARNING_RATIO, LONGTERM_AVERAGES_REQUEST_DELAY_S,
+        LIQUIDITY_WARNING_RATIO,
         MARKET_DROP_WARNING_RATIO, MARKET_STATS, MARKET_URL, MARKET_VALUE_PATH,
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
-        MIN_PLAUSIBLE_ACTION_SEC, NPC_MARKER_COLOR, ORDERBOOK_PARALLEL,
-        ORDERBOOK_QUOTA_RETRIES, OUTLIER_PRICE_FACTOR, OUTPUT_DIR,
+        MIN_PLAUSIBLE_ACTION_SEC, NPC_MARKER_COLOR, ORDERBOOK_QUOTA_RETRIES,
+        ORDERBOOK_REQUEST_INTERVAL_S, OUTLIER_PRICE_FACTOR, OUTPUT_DIR,
         PRICE_POSITION_HINT_RATIO, PRICE_SENSITIVITY_CHART_PATH,
         PRICE_SENSITIVITY_SERIES_COLORS, PRICE_SENSITIVITY_SERIES_STYLES,
         PRICE_SENSITIVITY_TOP_N, RANKING_BASES, RANKING_BASIS, REASON_CANDIDATES,
@@ -100,6 +100,7 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
     )
     from pricing import (  # type: ignore
         thin_top_bid, attach_coal_drops, attach_plank_drops, bonus_drops, chain_reliability,
+        cook_rest_chain, use_own_drops,
         effective_sell_price,
         gathering_gold,
         is_player_shop_tradeable, cost_per_action, export_market_values, price_anomaly,
@@ -501,16 +502,20 @@ def merge_worst_case_single_step(df_best: pd.DataFrame, df_worst: pd.DataFrame) 
 # KETTEN-ANALYSE ("Ketten" / "Realistisch_Farmbar"-Tabs)
 # ============================================================
 
-def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict, fish_to_cooked: dict) -> pd.DataFrame:
+def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict,
+                   fish_to_cooked: dict, cook_rest: bool = False) -> pd.DataFrame:
+    """Eine Zeile je Produkt. `cook_rest` liefert nur die gekochten Fische, und zwar
+    auf dem Weg, der den rohen Rest selbst kocht (s. `choose_fish_routes`)."""
     chain_results = []
     for item_id, recipe in recipe_by_output.items():
         # Handelbarkeit steckt in effective_sell_price (Player-Markt vs. NPC einzeln) -
         # kein eigener Vorab-Filter mehr, sonst faellt auch raus, was man dem NPC
         # sehr wohl verkaufen kann.
-        chain = resolve_chain(item_id, market_map, recipe_by_output, fish_to_cooked,
-                              item_info_map)
-        if chain.time_ms <= 0:
+        chain = (cook_rest_chain if cook_rest else resolve_chain)(
+            item_id, market_map, recipe_by_output, fish_to_cooked, item_info_map)
+        if chain is None or chain.time_ms <= 0:
             continue
+        chain = use_own_drops(chain, item_id, market_map, recipe_by_output, item_info_map)
 
         actions_per_hour = 3_600_000.0 / chain.time_ms
         channel = effective_sell_price(item_id, market_map, item_info_map, actions_per_hour)
@@ -574,7 +579,10 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
         final_recipe, final_xp_divisor = recipe, recipe["item_amount"]
         auto_cook_source = next(
             (raw for raw, cooked in fish_to_cooked.items() if cooked == item_id), None)
-        if auto_cook_source is not None and auto_cook_source in recipe_by_output \
+        if cook_rest:
+            # Hier wird wirklich gekocht, aber nur der rohe Teil des Fangs.
+            final_xp_divisor = recipe["item_amount"] / chain.steps_list[-1][2]
+        elif auto_cook_source is not None and auto_cook_source in recipe_by_output \
                 and AUTO_COOK_CHANCE > 0:
             final_recipe = recipe_by_output[auto_cook_source]
             final_xp_divisor = final_recipe["item_amount"] * AUTO_COOK_CHANCE
@@ -593,6 +601,7 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
             "Farmaktivität": " → ".join(activities), "Farm-Schritte": len(activities),
             "ChainSkills": " -> ".join(skills_involved),
             "ChainDepth": len(chain.steps_list),
+            "_cook_rest": cook_rest,
             "FullySelfSufficient": chain.self_sufficient,
             "TimePerItem_sec": chain.time_ms / 1000.0,
             "XP_letzter_Schritt_pro_Stück": xp_per_unit_final_step,
@@ -668,6 +677,72 @@ def merge_worst_case_chain(df_chain_best: pd.DataFrame, df_chain_worst: pd.DataF
         merged["Gold/h (Eigenherstellung)"] - merged["Gold/h (Eigenherstellung)_Worst"]
     ).abs() > 1e-6
     return merged
+
+
+def build_chain_variants(recipes: dict, market_map: dict, item_info_map: dict,
+                         fish_to_cooked: dict, cook_rest: bool = False) -> pd.DataFrame:
+    """Die Ketten samt Worst Case und den Vergleichen ohne Ausruestung, Lager und
+    Werkzeuge. `recipes` traegt je Variante das Rezept je Item."""
+    def chains(variant):
+        return build_chain_df(recipes[variant], market_map, item_info_map, fish_to_cooked, cook_rest)
+    df = merge_worst_case_chain(chains("best"), chains("worst"))
+    # Der Standard ohne Zeit-Ausruestung, als Vergleichsspalte.
+    df = merge_chain_variant(df, chains("plain"))
+    # Und ohne Lager-Upgrades: die Differenz ist der Lager-Bonus.
+    df = add_storage_bonus(df, chains("no_storage"))
+    return add_tools_bonus(df, chains("no_tools"))
+
+
+def _measured_route(row: dict) -> float | None:
+    """Gold/h einer Kette durchs Orderbuch, nach der Zahl des Rangs (`RANKING_BASIS`)."""
+    item_id = int(row["ItemID"])
+    depth = fetch_orderbook_depth(item_id)
+    if depth is None:
+        return None
+    levels = buy_levels_from_depth(depth) if row["SpielerVerkaufMoeglich"] else []
+    full = _measure_production(row, item_id, depth, levels, _num(row["NPCPreis"]),
+                               bool(row["SoldToNPC"]), row.get("_tool_drops") or ())
+    if full is None:
+        return None
+    if RANKING_BASIS == "patience" and row["SpielerVerkaufMoeglich"]:
+        units = full["units"]
+        patience = patience_analysis(depth, max((p for p, _ in levels), default=0.0), units,
+                                     full["cost"] / units, full["side_now"] / units)["gold_h"]
+        if patience is not None:
+            return patience
+    return full["now"]
+
+
+def choose_fish_routes(df_chain: pd.DataFrame, df_cook: pd.DataFrame) -> pd.DataFrame:
+    """Je gekochtem Fisch der bessere Weg: rohen Rest verkaufen oder selbst kochen.
+
+    Die Rangliste kannte nur das Verkaufen. Der Farmplaner im Studio pruefte beides,
+    und derselbe Fisch stand an zwei Stellen mit zwei Zahlen (25.12.2026, acht Fische;
+    cooked_anglerfish 248.133 gegen 262.274). Entschieden wird am Orderbuch: der
+    Bestpreis fuer rohe Piranhas galt fuer 321 von 1.943 Stueck je Stunde. Fehlt ein
+    Buch, zaehlt fuer BEIDE Wege das Papier - gemessen gegen geschaetzt ist kein
+    Vergleich.
+    """
+    if df_chain.empty or df_cook.empty:
+        return df_chain
+    sell = {row["ItemID"]: row for row in df_chain.to_dict("records")}
+    pairs = [(sell[row["ItemID"]], row) for row in df_cook.to_dict("records")
+             if row["ItemID"] in sell]
+    if SHOW_REASON_ANALYSIS:
+        preload_orderbooks([i for row, _ in pairs
+                            for i in (row["ItemID"], *(s[0] for s in row["_side_items"]))],
+                           "Fische roh oder gekocht")
+    better = set()
+    for row, cook in pairs:
+        values = [_measured_route(r) for r in (row, cook)] if SHOW_REASON_ANALYSIS else [None]
+        if None in values:
+            values = [_num(r["Gold/h (Eigenherstellung)"]) for r in (row, cook)]
+        if values[1] > values[0]:
+            better.add(row["ItemID"])
+    if not better:
+        return df_chain
+    return pd.concat([df_chain[~df_chain["ItemID"].isin(better)],
+                      df_cook[df_cook["ItemID"].isin(better)]], ignore_index=True)
 
 
 PLAIN_COLUMN = "Gold/h ohne Ausrüstung"
@@ -747,10 +822,18 @@ def add_storage_bonus(df_chain: pd.DataFrame, df_without: pd.DataFrame) -> pd.Da
 _orderbook_cache: dict[int, dict] = {}
 
 
-# Wann zuletzt "API-Limit, warte" gesagt wurde: acht Threads laufen gleichzeitig
-# ins Limit, und acht gleiche Zeilen sagen nicht mehr als eine.
-_quota_lock = threading.Lock()
-_quota_notice_until = 0.0
+# Wann der letzte Orderbuch-Abruf losging (time.monotonic), fuer den Takt.
+_last_request_at = float("-inf")
+
+
+def _pace_request() -> None:
+    """Haelt ORDERBOOK_REQUEST_INTERVAL_S zwischen zwei Abrufen ein, gemessen von
+    Start zu Start - die Antwortzeit kommt also nicht noch obendrauf."""
+    global _last_request_at
+    remaining = _last_request_at + ORDERBOOK_REQUEST_INTERVAL_S - time.monotonic()
+    if remaining > 0:
+        _market_sleep(remaining)
+    _last_request_at = time.monotonic()
 
 
 def _quota_wait_seconds(response) -> float:
@@ -764,13 +847,9 @@ def _quota_wait_seconds(response) -> float:
 
 
 def _wait_for_quota(response) -> None:
-    global _quota_notice_until
     seconds = _quota_wait_seconds(response)
-    with _quota_lock:
-        if time.monotonic() >= _quota_notice_until:
-            print(f"  API-Limit erreicht (50 Abrufe je Minute) - warte {seconds:.0f} s "
-                  "auf das naechste Fenster ...")
-            _quota_notice_until = time.monotonic() + seconds
+    print(f"  API-Limit erreicht (50 Abrufe je Minute) - warte {seconds:.0f} s "
+          "auf das naechste Fenster ...")
     _market_sleep(seconds)
 
 
@@ -803,6 +882,7 @@ def fetch_orderbook_depth(item_id: int) -> dict | None:
     url = COMPREHENSIVE_URL_TEMPLATE.format(item_id=item_id)
     for attempt in range(ORDERBOOK_QUOTA_RETRIES + 1):
         _check_cancel()
+        _pace_request()
         try:
             r = requests.get(url, timeout=15)
         except Exception:
@@ -821,26 +901,20 @@ def fetch_orderbook_depth(item_id: int) -> dict | None:
 
 
 def preload_orderbooks(item_ids: list, what: str = "Orderbuecher") -> None:
-    """Holt die Buecher aller Items parallel in den Zwischenspeicher.
+    """Holt die Buecher aller Items im Takt in den Zwischenspeicher.
 
-    Ein Request dauert ~0,4 s, und 164 davon nacheinander sind eine Minute, in der
-    das Fenster stumm ist - "jetzt geht es ewig". Die Abrufe sind reine Wartezeit
-    aufs Netz, also laufen sie zu mehreren (ORDERBOOK_PARALLEL); die Rechnung
-    danach bleibt sequentiell und findet alles im Speicher. Zwischendurch steht,
-    wie weit es ist - Stille sieht aus wie ein Haenger.
+    Hier liefen einmal acht Abrufe parallel. Schneller war das nur bis zum Limit der
+    API: danach stand der Lauf, und das Kontingent war fuer alles andere auf diesem
+    Anschluss mit aufgebraucht (s. ORDERBOOK_REQUEST_INTERVAL_S). Zwischendurch
+    steht, wie weit es ist - Stille sieht aus wie ein Haenger.
     """
-    from concurrent.futures import ThreadPoolExecutor
-
     remaining = [int(i) for i in dict.fromkeys(item_ids) if int(i) not in _orderbook_cache]
-    if not remaining:
-        return
-    with ThreadPoolExecutor(max_workers=max(1, ORDERBOOK_PARALLEL)) as pool:
-        for n, _ in enumerate(pool.map(fetch_orderbook_depth, remaining), 1):
-            # Alle 10, nicht alle 25: mit dem API-Limit (50 je Minute) kam die
-            # Zeile sonst nur alle halbe Minute, und das Studio zeigt aus ihr
-            # den Stand (market_progress in bridge_market.py).
-            if n % 10 == 0 or n == len(remaining):
-                print(f"  {what}: {n}/{len(remaining)}", flush=True)
+    for n, item_id in enumerate(remaining, 1):
+        fetch_orderbook_depth(item_id)
+        # Alle 5 sind rund acht Sekunden; das Studio zeigt aus dieser Zeile den
+        # Stand (market_progress in bridge_market.py).
+        if n % 5 == 0 or n == len(remaining):
+            print(f"  {what}: {n}/{len(remaining)}", flush=True)
 
 
 def enrich_with_longterm_averages(df: pd.DataFrame) -> pd.DataFrame:
@@ -876,7 +950,6 @@ def enrich_with_longterm_averages(df: pd.DataFrame) -> pd.DataFrame:
 
         if i % 25 == 0 or i == len(unique_ids):
             print(f"  ... {i}/{len(unique_ids)}")
-        _market_sleep(LONGTERM_AVERAGES_REQUEST_DELAY_S)
 
     avg_df = pd.DataFrame(rows)
     return df.merge(avg_df, on="ItemID", how="left")
@@ -1540,7 +1613,7 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
 
     candidates_df = reason_candidates(df_rec)
     print(f"\nHole Kaufgebot-Stufen fuer {len(candidates_df)} von {len(df_rec)} Items "
-          f"({ORDERBOOK_PARALLEL} Requests parallel), sortiere danach nach 'Gold/h realistisch'...")
+          f"(alle {ORDERBOOK_REQUEST_INTERVAL_S:g} s einen Abruf), sortiere danach nach 'Gold/h realistisch'...")
     candidates = [chains[n] for n in candidates_df[key] if n in chains]
     preload_orderbooks([row["ItemID"] for row in candidates]
                        + [i for row in candidates for i, _, _ in row.get("_side_items") or ()],
@@ -1997,7 +2070,7 @@ def product_names(df_chain: pd.DataFrame, item_info_map: dict) -> dict:
 def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
                         path: str = SUMMARY_JSON_PATH, when: datetime | None = None,
                         products: dict | None = None, ritual_power: dict | None = None,
-                        planner_data: dict | None = None) -> int:
+                        planner_data: dict | None = None, activities: dict | None = None) -> int:
     """Zusammenfassung und Verlauf als JSON - fuer den Reiter "Markt" im Studio.
 
     Dieselben Zeilen wie die beiden Blaetter, also keine zweite Rechnung. Leer
@@ -2009,6 +2082,10 @@ def export_summary_json(df_summary: pd.DataFrame, df_history: pd.DataFrame,
     payload = {"created": (when or datetime.now()).strftime("%Y-%m-%d %H:%M"),
                "top": _summary_records(df_summary, products), "history": _summary_records(df_history, products),
                "ritual": ritual_power or {}}
+    # Was man dafuer tut - "Kugelfisch angeln → kochen" sieht man der Zahl nicht an.
+    for record in payload["top"]:
+        if activities and record["item_id"] in activities:
+            record["activity"] = activities[record["item_id"]]
     if planner_data is not None:
         payload["planner"] = planner_data
     folder = os.path.dirname(path) or "."
@@ -2689,9 +2766,10 @@ def main() -> int:
     all_recipes_no_tools = prepare_recipes(tasks, item_info_map, without_tools=True)
     check_action_time_plausibility(all_recipes_best)
     correct_recipe_prices(all_recipes_best, market_map, item_info_map)
-    recipe_by_output_best = build_recipe_by_output(all_recipes_best)
-    recipe_by_output_worst = build_recipe_by_output(all_recipes_worst)
-    fish_to_cooked = build_fish_to_cooked_map(all_recipes_best, recipe_by_output_best)
+    chain_recipes = {variant: build_recipe_by_output(recipes) for variant, recipes in (
+        ("best", all_recipes_best), ("worst", all_recipes_worst), ("plain", all_recipes_plain),
+        ("no_storage", all_recipes_no_storage), ("no_tools", all_recipes_no_tools))}
+    fish_to_cooked = build_fish_to_cooked_map(all_recipes_best, chain_recipes["best"])
 
     df_best = build_single_step_df(all_recipes_best, market_map, item_info_map)
     if df_best.empty:
@@ -2702,23 +2780,14 @@ def main() -> int:
     if SHOW_LONGTERM_AVERAGES:
         df = enrich_with_longterm_averages(df)
 
-    df_chain_best = build_chain_df(recipe_by_output_best, market_map, item_info_map, fish_to_cooked)
-    df_chain_worst = build_chain_df(recipe_by_output_worst, market_map, item_info_map, fish_to_cooked)
-    df_chain = merge_worst_case_chain(df_chain_best, df_chain_worst)
-    # Der Standard ohne Zeit-Ausruestung, als Vergleichsspalte.
-    df_chain = merge_chain_variant(df_chain, build_chain_df(
-        build_recipe_by_output(all_recipes_plain), market_map, item_info_map, fish_to_cooked))
-    # Und ohne Lager-Upgrades: die Differenz ist der Lager-Bonus.
-    df_chain = add_storage_bonus(df_chain, build_chain_df(
-        build_recipe_by_output(all_recipes_no_storage), market_map, item_info_map,
-        fish_to_cooked))
-    df_chain = add_tools_bonus(df_chain, build_chain_df(
-        build_recipe_by_output(all_recipes_no_tools), market_map, item_info_map,
-        fish_to_cooked))
+    df_chain = build_chain_variants(chain_recipes, market_map, item_info_map, fish_to_cooked)
 
     current_run_stats = compute_run_stats(tasks, all_recipes_best, item_info_map, market_map, df, df_chain)
     print_run_sanity_check(current_run_stats, previous_run_stats)
 
+    # Nach dem Sanity-Check: ab hier wird abgerufen, und seine Zeile steht zuerst.
+    df_chain = choose_fish_routes(df_chain, build_chain_variants(
+        chain_recipes, market_map, item_info_map, fish_to_cooked, cook_rest=True))
     df_recommendation = build_recommendation_df(df_chain)
 
     # Erst messen, dann drucken: die Begruendung rechnet eine Stunde Produktion durchs
@@ -2788,7 +2857,8 @@ def main() -> int:
         planning = planner.snapshot(all_recipes_best, market_map, item_info_map,
                                     fish_to_cooked, _orderbook_cache, bonuses)
         export_summary_json(df_summary, df_history, when=when, products=products,
-                            ritual_power=ritual_power, planner_data=planning)
+                            ritual_power=ritual_power, planner_data=planning,
+                            activities=dict(zip(df_chain["ItemID"], df_chain["Farmaktivität"])))
     except OSError as e:
         print(f"⚠ Zusammenfassung fuers Studio konnte nicht geschrieben werden: {e}")
         status = 1

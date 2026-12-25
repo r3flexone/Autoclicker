@@ -162,9 +162,9 @@ ORE_STORAGE_SAVE = 0.10
 #   Aktionen/h - die doppelte Ausbeute (Lumberjack) verdoppelt sie also nicht.
 #   Verkauft wird die Planke desselben Holzes (s. `attach_plank_drops`).
 # - Lamp: "20% chance to receive coal when mining higher quality ore". Je Aktion:
-#   titanium_ore zeigte ingame +55,5 Kohle bei 278 Aktionen/h. "Hoeherwertig" heisst
-#   hier: Mining-Level ueber dem von coal_ore (s. `attach_coal_drops`) - Titan ist
-#   belegt, die Grenze selbst nicht.
+#   titanium_ore zeigte ingame +55,5 Kohle bei 278 Aktionen/h, amethyst +34,7 bei 174.
+#   "Hoeherwertig" heisst hier: Mining-Level ueber dem von coal_ore (s.
+#   `attach_coal_drops`), vom Nutzer bestaetigt am 25.12.2026.
 # Chisel (mehr XP aus Edelsteinen) aendert kein Gold. Die Trowel ("+5 %" Farming) ist
 # noch nicht eingerechnet.
 GUARDIAN_SPOON_INGREDIENT_SAVE = 0.10
@@ -183,7 +183,8 @@ FARMING_COST_MULTIPLIER = saving_factor(
 # es ein eigener Kauf ist - besitzt du sie, extra_yield_xp=True beim Skill setzen.
 EXTRA_YIELD_XP_SHARE = 0.25
 
-XP_BOOST_TOTAL = _account_value("XP_BOOST_TOTAL", 0.25 + 0.25)         # Clan house + House
+# Clan house + House. Das neue Clanhaus gibt 30 statt 25 % (Detailfenster 25.12.2026).
+XP_BOOST_TOTAL = _account_value("XP_BOOST_TOTAL", 0.30 + 0.25)
 
 # Daily Boost ("Flamme" im Profil) - temporaer, vor dem Lauf kurz pruefen.
 # Die +4 %, die ingame auf jedem Skill stehen, sind Resin (Bonus-XP-Items, nicht
@@ -444,16 +445,16 @@ SHOW_REASON_ANALYSIS = True
 # Messungen zehn im Blatt und 184 Zellen blieben leer. Jede Messung bleibt jetzt.
 REASON_CANDIDATES = 0
 
-# So viele Orderbuch-Requests laufen gleichzeitig. Ein Request ist ~0,4 s reine
-# Wartezeit aufs Netz; nacheinander waren 164 davon eine Minute, in der nichts zu
-# sehen war. Acht parallel bringen es auf rund zehn Sekunden. Hoeher lohnt kaum,
-# und irgendwann drosselt die API - 1 heisst wieder streng nacheinander.
-ORDERBOOK_PARALLEL = 8
+# Sekunden zwischen zwei Orderbuch-Abrufen. Die API laesst 50 je Minute zu
+# (nachzulesen unter https://query.idleclans.com/api/Meta/limits); 1,5 s sind 40
+# und lassen zehn fuer anderes uebrig. Hier liefen einmal acht Abrufe parallel bis
+# ins Limit: danach stand der Lauf, und am 25.12.2026 meldete das Spiel "Failed to
+# communicate with the API" - vermutlich, weil es am selben Kontingent haengt.
+# Kommt die Meldung weiter, hier 2 einstellen (30 je Minute).
+ORDERBOOK_REQUEST_INTERVAL_S = 1.5
 
-# Die API laesst 50 Abrufe je Minute zu (Header X-Rate-Limit-*) und antwortet
-# danach mit HTTP 429. Der vollständige Vergleich braucht mehrere Minutenfenster.
-# Bei Drosselung wird bis zum naechsten Fenster
-# gewartet, so oft wie hier steht - ein fehlendes Buch hiesse sonst eine Luecke.
+# Wird trotzdem gedrosselt (HTTP 429), wartet der Abruf bis zum naechsten Fenster,
+# so oft wie hier steht - ein fehlendes Buch hiesse sonst eine Luecke.
 ORDERBOOK_QUOTA_RETRIES = 3
 
 # Preis-Position: aktueller Erloes gegen den 30-Tage-Schnitt desselben Items. Ab dieser
@@ -496,7 +497,6 @@ RITUAL_CANDIDATES = 40
 RITUAL_MIN_DAY_POWER = 100_000
 
 SHOW_LONGTERM_AVERAGES = False        # 1 Request PRO ITEM in Rohdaten -> Minuten
-LONGTERM_AVERAGES_REQUEST_DELAY_S = 0.05
 
 # Feldnamen des comprehensive-Endpoints, live verifiziert.
 COMPREHENSIVE_AVG_FIELDS = {

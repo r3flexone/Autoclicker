@@ -157,6 +157,43 @@ CASES = {
         "Rest des Blocks lief weiter.\n        return True",
         "Rest des Blocks lief weiter.\n        state.skip_step_event.clear()\n        return True",
         RUNTIME + "test_block_skip_im_immediate_scan_gilt_dem_ganzen_block"),
+    "fish-route-measured": (
+        "market_analysis.analysis", "choose_fish_routes",
+        "if values[1] > values[0]:", "if False:",
+        "test_market_analysis.MeasurementRankingTest."
+        "test_fisch_nimmt_den_besseren_weg_wie_der_farmplaner"),
+    "fish-route-same-basis": (
+        "market_analysis.analysis", "choose_fish_routes",
+        "values = [_num(r[\"Gold/h (Eigenherstellung)\"]) for r in (row, cook)]",
+        "values = [_num(v) for v in values]",
+        "test_market_analysis.MeasurementRankingTest."
+        "test_fischweg_ohne_buch_vergleicht_papier_mit_papier"),
+    "planner-fish-once": (
+        "market_analysis.planner", "rank",
+        "if r[\"gold\"] > trip[cooked.get(r[\"id\"])] + 1e-6", "",
+        "test_market_analysis.FarmPlannerTest."
+        "test_fischzug_steht_nicht_roh_und_gekocht_in_der_liste"),
+    "lamp-amethyst": (
+        "market_analysis.pricing", "attach_coal_drops",
+        'if (r["skill"] == "Mining" and r is not coal',
+        'if (r["skill"] == "Mining" and str(r["name"]).endswith("_ore") and r is not coal',
+        "test_market_analysis.ChainTest.test_detailfenster_vom_25_12_2026"),
+    "own-drops-only-if-better": (
+        "market_analysis.pricing", "use_own_drops",
+        "return own if gold_per_hour(own) > gold_per_hour(chain) else chain", "return own",
+        "test_market_analysis.ChainTest.test_kohle_der_lampe_wird_verkauft_wenn_das_mehr_bringt"),
+    "planner-own-drops": (
+        "market_analysis.planner", "rank",
+        "for way in (path, _use_own_drops(item, path, data)):", "for way in (path,):",
+        "test_market_analysis.ChainTest.test_kohle_der_lampe_geht_zuerst_in_den_barren"),
+    "planner-own-drops-no-fish": (
+        "market_analysis.planner", "_use_own_drops",
+        ' or (data["cook"] and str(i) in data["fish"])', "",
+        "test_market_analysis.FarmPlannerTest.test_fischzug_bewertet_beifang_einmal"),
+    "orderbook-pace": (
+        "market_analysis.analysis", "_pace_request",
+        "if remaining > 0:", "if False:",
+        "test_market_analysis.MeasurementRankingTest.test_abrufe_halten_den_takt_und_bleiben_unter_dem_limit"),
     "orderbook-outlier": (
         "market_analysis.orderbook", "_levels",
         'and plausible_price(entry["key"], reference)]', "]",

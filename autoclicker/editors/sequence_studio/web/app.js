@@ -7764,7 +7764,7 @@ function mktRow(z, scale) {
     : Math.max(0, Math.min(mktPart(z, "tools"), gear - plain - storage));
   return el("button", {
     class: "mkt-row" + (z.item === M.item ? " on" : "") + (value === null ? " no-value" : ""),
-    title: mktName(z.item) + mktSource(z) + "\nohne Ausrüstung: " + mktGold(z.standard)
+    title: mktName(z.item) + mktSource(z) + (z.activity ? "\n" + z.activity : "") + "\nohne Ausrüstung: " + mktGold(z.standard)
       + "\nmit Ausrüstung (" + mktBasis()[1] + "): " + mktGold(value)
       + "\ndavon Lager: " + mktPlus(storage)
       + "\ndavon Guardian-Werkzeuge: " + mktPlus(tools)

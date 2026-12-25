@@ -172,7 +172,7 @@ try:
         # letzten Zeilen; gemeldet am 12.12.2026 („nicht sichtbar, wo es gerade ist").
         (_analysis_root / _bm.MARKET_LOG_FILE).write_text(
             "Lauf-Sanity-Check: unauffaellig (letzter Lauf: 2026-12-09T22:23:59).\n"
-            "Hole Kaufgebot-Stufen fuer 165 von 196 Items (8 Requests parallel)...\n"
+            "Hole Kaufgebot-Stufen fuer 165 von 196 Items (alle 1.5 s einen Abruf)...\n"
             "  Kaufgebot-Stufen: 20/178\n" + "  Kaufgebot-Stufen: 30/178\n"
             + "  API-Limit erreicht (50 Abrufe je Minute) - warte 20 s auf das naechste Fenster ...\n"
             * (_bm.LOG_TAIL + 2), encoding="utf-8")

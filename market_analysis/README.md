@@ -109,7 +109,8 @@ python market_analysis/apicheck.py                       # nach Game-Updates
 
 Der Link oberhalb jeder Rangliste wechselt den Zeitraum. Für eine einzige
 Tätigkeit im Spielfenster wähle im Spaltenfilter **Farm-Schritte** den Wert
-**1**. Beim Angeln zählt Auto-Cook zum selben Schritt. Bei Titanbarren zeigt die
+**1**. Beim Angeln zählt Auto-Cook zum selben Schritt. Wo es mehr bringt, den rohen
+Rest selbst zu kochen, steht das Kochen als zweiter Schritt da. Bei Titanbarren zeigt die
 Spalte **Farmaktivität** Titanerz abbauen → Kohle abbauen → Titanbarren schmelzen.
 Der Marktstand steht in der Titelzeile. Die **+**-Zeichen über den Spalten öffnen
 Preisvergleiche, Bonuswerte und technische Angaben. „Absatz über 24 h“ bewertet
@@ -231,8 +232,9 @@ Standardmäßig misst die Analyse alle auf dem Papier rentablen Kandidaten
 (`REASON_CANDIDATES = 0`). Mit `RANKING_BASIS = "patience"` prüft sie auch
 Ketten mit einem Sofortverlust und handelbare Produkte ohne Gebot, wenn es ein
 Verkaufsangebot gibt. Ist das beste Gebot nach wenigen Stücken aufgebraucht,
-kann ein zunächst niedriger platziertes Farmziel gewinnen. Die parallelen Abrufe
-(`ORDERBOOK_PARALLEL`) brauchen bei gedrosselter API mehrere Minuten. Ein positiver
+kann ein zunächst niedriger platziertes Farmziel gewinnen. Abgerufen wird
+im Takt (`ORDERBOOK_REQUEST_INTERVAL_S`, 1,5 s), ein voller Lauf dauert so gut fünf
+Minuten und lässt vom API-Limit etwas für das Spiel übrig. Ein positiver
 Wert für `REASON_CANDIDATES` begrenzt die Anzahl. `SHOW_REASON_ANALYSIS = False`
 liefert eine ausdrücklich als Papier gekennzeichnete Rangliste.
 
@@ -357,9 +359,10 @@ Weiter bestätigt:
   Kaufangebote und der NPC-Vendor sind steuerfrei
 - **NPC-Verkaufsboost 1,155x** – „An offer they can't refuse" (+10 %) × Potion of
   negotiation (+5 %), laut Wiki exakt dieser Wert
-- **Gatherers +5 %** auf Gathering-Skills, **Clan house + House = 50 %** XP
-- **XP-Faktor 1,50** für Mining und Smithing (coal_ore 36, titanium_ore 270,
-  titanium_bar 337,5 – jeweils auf die Kommastelle)
+- **Gatherers +5 %** auf Gathering-Skills, **Clan house + House = 55 %** XP (neues Clanhaus:
+  30 statt 25 %, 25.12.2026)
+- **XP-Faktor 1,55** für Mining und Smithing (titanium_bar 93.013 XP/h bei 266,7 Barren;
+  vor dem neuen Clanhaus 1,50, damals auf die Kommastelle geprüft)
 - **Equipment: 55 % Grundausrüstung, +6 % durch das Werkzeug des aktiven Skills.** Die
   Loadouts wechseln automatisch mit der Tätigkeit, deshalb zählt `has_tool`
   (= Werkzeug vorhanden) und nicht der Momentanwert im Boosts-Screen – der kann immer
@@ -742,8 +745,7 @@ Differenz steht in den `_Worst`-Spalten. Bei `titanium_bar` sind das 41 % Unters
 > 210 Erz + **630** Kohle (best) gegen 210 Erz + **900** Kohle (worst).
 
 **Guardian's trowel.** Sie zeigt ein „+5 %“ bei Farming; was die 5 % sind, ist nicht
-belegt, eingerechnet ist sie nicht. **Welche Erze für die Lamp „höherwertig“ sind**, ist nur
-für Titan belegt – gerechnet wird mit allen Erzen über dem Mining-Level von Kohle.
+belegt, eingerechnet ist sie nicht.
 
 ## Geklärte Abweichungen zum Spiel
 
@@ -753,8 +755,10 @@ die Analyse rechnet 161,9 – die doppelte Ausbeute des Lumberjacks verdoppelt s
 Verkauft wird die Planke desselben Holzes als Nebenprodukt, auch durchs Orderbuch
 (`attach_plank_drops`, `GUARDIAN_MALLET_PLANK_CHANCE`). Guardian's brewing spoon spart
 10 % der Brau-Zutaten (`GUARDIAN_SPOON_INGREDIENT_SAVE`); der chisel gibt nur XP.
-Guardian's lamp gibt je Aktion 20 % Chance auf Kohle beim Erz über Kohle (titanium_ore:
-+55,5 Kohle bei 278 Aktionen, `attach_coal_drops`). Was die Werkzeuge zusammen einbringen,
+Guardian's lamp gibt je Aktion 20 % Chance auf Kohle bei allem über dem Mining-Level von Kohle (titanium_ore:
++55,5 Kohle bei 278 Aktionen, amethyst +34,7 bei 174, `attach_coal_drops`) samt deren XP.
+Braucht die Kette selbst Kohle (titanium_bar), verbraucht sie diese zuerst, sofern die
+gesparte Abbauzeit mehr einbringt als der Verkauf (`use_own_drops`). Was die Werkzeuge zusammen einbringen,
 steht als `Werkzeug-Bonus/h` (JSON `tools`) da – wie beim Lager-Bonus aus einer zweiten
 Rechnung ohne sie (`without_tools`: keine Drops, kein Spoon). Fest ausgerüstet, also im
 Rang; im Markt-Reiter ein violettes Stück im blauen Balken.
@@ -830,6 +834,15 @@ Der rohe Rest geht jetzt als `Nebenertrag/h` in die Kette ein, über denselben
 Verkaufsweg wie jedes andere Item (Gebot oder NPC, je nachdem was mehr bringt). Auf
 `AUTO_COOK_SELL_REST = False` zählt nur der gefragte Teil des Fangs.
 
+**Oder er wird selbst gekocht – je nachdem, was mehr bringt.** Die Rangliste kannte
+lange nur das Verkaufen, der Farmplaner im Studio prüfte beides: am 25.12.2026 standen
+acht Fische dort mit einer höheren Zahl (pufferfish 270.222 statt 259.109). Jetzt
+verkauft `choose_fish_routes` eine Stunde auf beiden Wegen durchs Orderbuch und behält
+den besseren; das Kochen kostet dabei Zeit, in der nicht gefischt wird. Welcher Weg es
+ist, sagt die Spalte **Farmaktivität**. Entschieden wird an der ersten Stunde, auch für
+die 24-h-Rangliste. Fisch als *Zutat* eines anderen Rezepts rechnet weiter ohne
+Selbstkochen.
+
 **Die Steuergrenze gilt für eine Stunde Fischen, nicht für ein Stück.** Gerechnet wurde
 der Rest je gekochtem Stück – ein roher Fisch –, und damit lag billiger Fisch unter der
 100-Gold-Grenze: carp, trout, piranha & Co. galten als steuerfrei, obwohl eine Stunde
@@ -869,8 +882,8 @@ Kettenanalyse den schnellsten Weg – der kann teurer und in Summe schlechter se
 Rohdaten-Tab sind alle Wege einzeln sichtbar.
 
 **Nur der letzte Schritt zählt XP.** `XP/h (letzter Schritt)` ignoriert die XP der
-Vorstufen. Bei Auto-Cook ist der letzte Schritt das *Fischen*, nicht das Kochen – der
-Kochschritt findet ja nie statt. `FinalSkill` und `Level` kommen dort deshalb ebenfalls
+Vorstufen. Wird der rohe Rest verkauft, ist der letzte Schritt das *Fischen*, nicht das
+Kochen – der Kochschritt findet ja nie statt. `FinalSkill` und `Level` kommen dort deshalb ebenfalls
 vom Fisch-Rezept, sonst stünde „FinalSkill: Cooking" neben „ChainSkills: Fishing".
 
 ## Wenn etwas nicht stimmt
