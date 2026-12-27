@@ -32,10 +32,15 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from .config import COMMAND_FILE
+from .config import COMMAND_ANSWER_FILE, COMMAND_FILE
 from .utils import atomic_write, compact_json
 
 COMMAND_PATH = Path(COMMAND_FILE)
+ANSWER_PATH = Path(COMMAND_ANSWER_FILE)
+
+# Wann dieser Prozess zuletzt einen Befehl abgelegt hat. Daran erkennt
+# `read_refusal()`, ob eine Absage zu ihm gehört oder von gestern ist.
+_sent_at: float = 0.0
 
 # Älter als das heisst: der Hauptprozess war nicht da, als der Befehl geschrieben
 # wurde. Grosszügig genug für einen Start, der auf einen langsamen Speichervorgang
@@ -50,15 +55,18 @@ def send_command(command: str, **arguments) -> bool:
     überschrieben: es gibt nichts anzustauen — wer zweimal „stopp" drückt, meint
     einmal stoppen.
     """
+    global _sent_at
+    sent_at = time.time()
     try:
         atomic_write(COMMAND_PATH, compact_json({
             "command": str(command),
             "arguments": dict(arguments),
-            "sent_at": time.time(),
+            "sent_at": sent_at,
         }))
-        return True
     except (OSError, TypeError, ValueError):
         return False
+    _sent_at = sent_at
+    return True
 
 
 def fetch_command() -> Optional[dict]:
@@ -99,6 +107,30 @@ def fetch_command() -> Optional[dict]:
     arguments = data.get("arguments")
     data["arguments"] = arguments if isinstance(arguments, dict) else {}
     return data
+
+
+def refuse_command(command: dict, text: str) -> None:
+    """Sagt dem Absender, warum sein Befehl nichts bewirkt hat.
+
+    Nur Absagen: dass etwas läuft, zeigt schon der Laufstatus. Ein Schreibfehler
+    wird geschluckt, in der Konsole steht der Grund ohnehin.
+    """
+    try:
+        atomic_write(ANSWER_PATH, compact_json({
+            "sent_at": command.get("sent_at"), "refused": str(text)}))
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def read_refusal() -> str:
+    """Die Absage auf den zuletzt gesendeten Befehl — oder ""."""
+    try:
+        data = json.loads(ANSWER_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict) or not _sent_at or data.get("sent_at") != _sent_at:
+        return ""
+    return str(data.get("refused") or "")
 
 
 def discard_command() -> None:

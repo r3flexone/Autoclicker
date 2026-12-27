@@ -160,9 +160,8 @@ label.field{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:va
 .priorities-category{display:grid;grid-template-columns:minmax(70px,.35fr) 1fr;gap:7px;
   font-size:10.5px;color:var(--muted)}
 .priorities-category b{color:var(--text);overflow:hidden;text-overflow:ellipsis}
-.scan-review-bulk{display:flex;gap:6px;margin-top:8px}
-.scan-review-bulk input{min-width:0}
-.scan-review-bulk .btn{width:auto;white-space:nowrap}
+.scan-review-bulk{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-top:8px}
+.scan-review-bulk .btn{white-space:nowrap}
 /* Eine gerechnete Zahl, kein Eingabefeld: `output` sagt das semantisch, bekommt
    aber dieselbe Hoehe wie die Eingabe daneben. **Gestrichelt und ohne
    Feldgrund** — mit derselben durchgezogenen Kachel wie „Zyklen" sah sie aus wie
@@ -207,7 +206,6 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
   color:var(--muted);align-self:baseline}
 .scan-sequence-ref > strong{min-width:0;overflow:hidden;text-overflow:ellipsis;
   white-space:nowrap;color:var(--text);font-size:12px}
-.scan-sequence-ref > small{grid-column:1/-1;color:var(--dim);font-size:10.5px}
 
 /* --------------------------------------------------------------------- Kopf */
 /* Der Kopf bricht um, statt aus dem Fenster zu laufen: bei 900 px Breite stand
@@ -383,9 +381,11 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    auf einen Blick, dass rechts noch zwei Phasen kommen, und wo man steht.
    Bricht nicht um, sondern scrollt selbst: zwanzig Phasen sind eine Leiste,
    keine zweite Kopfzeile. */
-.phase-nav{flex:none;display:flex;align-items:center;gap:6px;padding:7px 12px;
-  background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;
-  scrollbar-width:thin}
+.board-bar{flex:none;display:flex;align-items:center;gap:6px;padding-right:10px;
+  background:var(--panel);border-bottom:1px solid var(--line)}
+.board-bar > .btn{flex:none;padding:3px 8px;font-size:12px}
+.phase-nav{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:7px 4px 7px 12px;
+  overflow-x:auto;scrollbar-width:thin}
 .phase-nav::-webkit-scrollbar{height:6px}
 .phase-nav-chip{display:inline-flex;align-items:center;gap:6px;flex:none;max-width:148px;
   padding:3px 9px 3px 7px;border-radius:5px;border:1px solid var(--line);
@@ -402,7 +402,7 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .phase-nav-chip.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .phase-nav-chip.add{color:var(--muted);border-style:dashed}
 .phase-nav-sep{width:1px;height:18px;background:var(--line);flex:none;margin:0 2px}
-.phase-nav .sidebar-toggle{flex:none;padding:3px 8px;font-size:11.5px}
+.phase-nav > .btn{flex:none;padding:3px 7px}
 /* Kurz aufleuchten, wenn die Leiste hierher gescrollt hat — sonst sucht das
    Auge erst, welche der drei Spalten gemeint war. */
 .phase.flash > .phase-header{animation:phase-flash 1.2s ease-out}
@@ -473,6 +473,9 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    zweiten Zeile und rückt nach rechts, wie in der Zeile darüber. */
 .phase-count{font-family:var(--mono);font-size:10.5px;color:var(--dim);flex:none;margin-left:auto}
 .phase-count-unit{display:none}
+/* „einmal 2“ läse sich wie eine Zahl. Neben den kurzen Namen START und
+   ABSCHLUSS ist Platz für das Wort. */
+.phase-header:not(.loop) .phase-count-unit{display:inline}
 .phase-header.init .phase-name{color:var(--init)}
 .phase-header.end .phase-name{color:var(--end)}
 .phase-header.loop .phase-name{color:var(--loop)}
@@ -646,6 +649,10 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .tab-lamp.on{background:var(--ok);box-shadow:0 0 0 3px #3ED07A26}
 .tab:hover{color:var(--text)}
 .tab.on{background:var(--sub);color:var(--accent);font-weight:600}
+/* Ungespeichertes in einem Reiter. Liegt in der Ecke, damit die Leiste nicht springt. */
+.tab.pending{position:relative}
+.tab.pending::after{content:"";position:absolute;top:2px;right:1px;width:6px;height:6px;
+  border-radius:50%;background:var(--accent)}
 
 /* ------------------------------------------------------------- Sequenzliste */
 .cards{flex:1;min-height:0;display:grid;align-content:start;
@@ -902,7 +909,8 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .scan-result .metric{font-family:var(--mono);font-size:11px;padding:3px 7px;
   border-radius:10px;background:var(--bg)}
 .scan-review{display:flex;flex-direction:column;gap:8px}
-.scan-review-row{display:grid;grid-template-columns:24px 82px minmax(0,1fr);
+.scan-review-footer{position:sticky;bottom:0;z-index:3;background:var(--panel);border-top:1px solid var(--line)}
+.scan-review-row{display:grid;grid-template-columns:20px 64px minmax(0,1fr);
   grid-template-areas:". status status" "check image fields";gap:5px 7px;
   align-items:start;padding:7px;border:1px solid var(--line);border-radius:6px;
   background:var(--bg)}
@@ -911,14 +919,17 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
    das in einer fast doppelt so hohen Karte zu schweben scheint. */
 .scan-review-check{grid-area:check;align-self:center;justify-self:center}
 .scan-review-status{grid-area:status;min-width:0}
-.scan-review-image{grid-area:image;width:82px;height:82px;object-fit:contain;
+.scan-review-image{grid-area:image;width:64px;height:64px;object-fit:contain;
   border:1px solid var(--line);border-radius:4px;background:#080A0E}
 .scan-review-image.empty{border-style:dashed;background:none}
 .scan-review-row .fields{grid-area:fields;display:flex;flex-direction:column;
   gap:5px;min-width:0}
 .scan-review-row input{width:100%}
-.scan-review-order{display:grid;grid-template-columns:minmax(0,1fr) 88px;gap:6px;align-items:end}
-.scan-review-prio{display:flex;flex-direction:column;gap:2px;font-size:9.5px;color:var(--dim)}
+.scan-review-order{display:grid;grid-template-columns:minmax(0,1fr) 50px;gap:6px;align-items:center}
+.scan-review-rank{display:flex;align-items:center;gap:3px;font-size:11px;color:var(--muted)}
+.scan-review-prio{appearance:textfield}
+.scan-review-row input,.scan-review-row select{padding:5px 6px;font-size:11.5px}
+.scan-review-row input[type=checkbox]{padding:0}
 .scan-review-row.done{border-color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
 .scan-review-row.variant{border-color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
 .scan-review-row.other{opacity:1;border-color:#7C9CF5;box-shadow:inset 3px 0 0 #7C9CF5}
@@ -1188,6 +1199,7 @@ label.on input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outl
 .scan-wizard-header{width:100%;display:grid;grid-template-columns:22px minmax(0,1fr) 12px;
   gap:8px;align-items:center;padding:8px;text-align:left}
 .scan-wizard-header:hover{background:var(--sub)}
+.scan-wizard-header:disabled{opacity:.5;cursor:default;background:none}
 .scan-wizard-header .nr{width:21px;height:21px;border-radius:50%;display:grid;place-items:center;
   font:11px var(--mono);color:var(--dim);background:var(--sub)}
 .scan-wizard-step.done .nr{color:var(--ok);background:#22C55E18}
@@ -1394,7 +1406,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .dialog{background:var(--panel);border:1px solid var(--line);border-radius:8px;
   padding:20px;width:420px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:14px}
 .dialog h2{font-size:14px}
-.dialog p{font-size:12.5px;color:var(--muted);line-height:1.6}
+.dialog p{font-size:12.5px;color:var(--muted);line-height:1.6;white-space:pre-line}
 .dialog .buttons{display:flex;gap:8px;justify-content:flex-end}
 /* Die Tastenkuerzel-Tafel: breiter als eine Rueckfrage, zwei Spalten. */
 .dialog.wide{width:760px;max-width:calc(100vw - 40px)}
@@ -1407,11 +1419,10 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
   flex:none}
 .btn.help{width:30px;padding:5px 0;font-weight:700;margin-left:4px}
 /* Die Einstiegskarte auf dem leeren Board. */
-.start-card{width:460px;flex:none;background:var(--panel);border:1px solid var(--line);
+.start-card{width:min(460px,100%);flex:none;background:var(--panel);border:1px solid var(--line);
   border-radius:6px;padding:16px;display:flex;flex-direction:column;gap:14px}
 .start-head{display:flex;flex-direction:column;gap:3px;text-align:center}
 .start-head b{font-size:15px}
-.start-head span{font-size:12px;color:var(--muted)}
 .start-ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .start-way{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:14px;
   display:flex;flex-direction:column;gap:8px}
@@ -1499,6 +1510,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .tools-metric{min-height:68px;display:flex;flex-direction:column;justify-content:center;
   padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .tools-metric strong{font:700 20px/1.1 var(--mono);color:var(--text)}
+#rep-right .tools-metric strong{font-size:16px;white-space:nowrap}
 .tools-metric span{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 .tools-metric.error{border-color:#EF444466;background:#EF44440B}
 .tools-metric.error strong{color:var(--err)}
@@ -1962,6 +1974,7 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
    Schnitt (nicht gemessen) bleibt die Spalte leer, die Zeile blass. */
 .mkt-basis{display:flex;align-items:center;gap:8px;margin:4px 0 8px;max-width:420px}
 .mkt-basis .segment{flex:1}
+.mkt-basis.ritual{margin:10px 0}
 .mkt-badge{display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-size:13px;color:var(--dim);
   white-space:nowrap}
 .mkt-badge .low{color:var(--mkt-standard)}
@@ -1985,13 +1998,37 @@ button.cfg-default:hover{border-color:var(--line);color:var(--text)}
 .mkt-ritual-row > :first-child{text-align:left}
 .mkt-ritual-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .mkt-ritual-row b{color:var(--text)}
+.mkt-ritual-name small{display:block;color:var(--dim)}
+/* Zwei Wege zu RP nebeneinander, jeder mit seinen Schritten; der gewählte sortiert die Tabelle. */
+.mkt-routes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+.mkt-route{display:flex;flex-direction:column;gap:3px;padding:12px;text-align:left;font:inherit;font-size:13px;
+  color:var(--text);background:var(--sub);border:1px solid var(--line);border-radius:7px;cursor:pointer}
+.mkt-route.on{border-color:var(--accent)}
+.mkt-route strong{font-size:20px}
+.mkt-route small{display:block;font-size:12px;color:var(--muted)}
+.mkt-route-title{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;color:var(--muted)}
+.mkt-route-best{color:var(--ok);font-weight:600}
+.mkt-route ol{margin:8px 0 0;padding-left:18px;display:grid;gap:6px}
+.mkt-route li>span>span{display:block;color:var(--muted)}
+.mkt-route li b{display:block}
+.mkt-ritual.farm .chosen{color:var(--text);font-weight:600}
+/* Farmen: grün ist der Weg, der bei diesem Item mehr RP bringt. */
+.mkt-ritual.farm .better{color:var(--ok)}
+.mkt-verdict{font-size:13px;color:var(--muted);margin:10px 0}
+.mkt-verdict b{color:var(--text)}
+/* Alte Zahlen, während neu gerechnet wird: erst nach einem Moment blasser, sonst flackert es. */
+.mkt-farm-body[aria-busy=true],.farm-body[aria-busy=true]{opacity:.6;transition:opacity .15s .4s}
 .below-npc{color:var(--ok)}
 /* Im Viertelbildschirm bleiben der Tabelle 340 px: die Menge weicht dem Namen
    und steht nur noch im Tooltip der Zeile. */
 @media (max-width:1099px){
   .mkt-ritual-row{grid-template-columns:minmax(0,1fr) 44px 62px 72px;gap:8px}
-  .mkt-ritual-row > :nth-child(4){display:none}
+  .mkt-routes{gap:6px}
+  .mkt-route{padding:8px}
+  .mkt-route strong{font-size:16px}
+  .mkt-ritual:not(.farm) .mkt-ritual-row > :nth-child(4){display:none}
 }
+.mkt-ritual.farm .mkt-ritual-row{grid-template-columns:minmax(0,1fr) repeat(2,minmax(76px,.5fr))}
 .mkt-progress{display:flex;flex-direction:column;gap:4px;margin:8px 0 0}
 .mkt-progress-text{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
 .mkt-progress-text b{color:var(--text)}
@@ -2124,7 +2161,14 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .farm-controls .segment button,.mkt-topic .segment button{flex:1 0 auto;white-space:nowrap;padding:7px 10px;font-size:13px}
 .farm-fields input[type=checkbox],.farm-detail input[type=checkbox]{width:16px;flex:none;height:16px}
 .farm-list{margin-top:10px}
-.farm-controls + .mkt-tiles{margin-top:10px}
+.mkt-rite{display:flex;align-items:center;gap:8px}
+.mkt-rite button{flex:1;min-width:0;display:grid;gap:2px;text-align:left;background:none;border:0;padding:0;cursor:pointer}
+.mkt-rite input{width:62px;flex:none;font:inherit;font-size:13px;padding:5px;color:var(--text);background:var(--sub);
+  border:1px solid var(--line);border-radius:5px}
+.mkt-rite-owned{margin-top:10px;padding:8px 0;border:solid var(--line);border-width:1px 0}
+.mkt-rite-result{margin-top:12px;display:grid;gap:8px;font-size:13px}
+.mkt-rite-result[aria-busy=true]{opacity:.55}
+.farm-body .mkt-tiles{margin-top:10px}
 #mkt-middle .hint,#mkt-left .hint{font-size:13px}
 .farm-controls select{max-width:170px}
 .farm-check,.farm-fields .farm-check{display:flex;justify-content:flex-start;align-items:center;gap:8px;cursor:pointer}
@@ -2144,6 +2188,9 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .farm-value{text-align:right;min-width:134px}
 .farm-track{height:9px;background:var(--line);border-radius:5px}
 .farm-track i{display:block;height:100%;border-radius:5px;background:var(--accent)}
+.farm-middle{display:grid;gap:5px;min-width:0}
+.farm-volume>div{display:grid;gap:3px;font-size:13px}
+.farm-volume>div:not(.own) i{background:var(--muted)}
 .farm-detail{gap:10px;font-size:14px;overflow-wrap:anywhere}
 .farm-detail h3,.farm-detail h4{margin:8px 0 0}
 .farm-pair b{text-align:right}
@@ -2154,11 +2201,12 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .farm-plot svg{width:100%;fill:var(--muted);font-size:13px}
 .farm-plot circle:hover,.farm-plot circle:focus{stroke:var(--text);stroke-width:3}
 @container (max-width:540px){
- .farm-track{display:none}
- .farm-controls + .mkt-tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
- .farm-controls + .mkt-tiles .mkt-tile{padding:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
- .farm-controls + .mkt-tiles .mkt-tile-value{font-size:16px;overflow-wrap:anywhere}
- .farm-controls + .mkt-tiles .mkt-tile-sub{white-space:normal}
+ .farm-item .farm-track{display:none}
+ .farm-middle{grid-column:1/-1;order:1}
+ .farm-body .mkt-tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+ .farm-body .mkt-tiles .mkt-tile{padding:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+ .farm-body .mkt-tiles .mkt-tile-value{font-size:16px;overflow-wrap:anywhere}
+ .farm-body .mkt-tiles .mkt-tile-sub{white-space:normal}
  .farm-item{grid-template-columns:1fr auto;padding:6px;gap:4px}
  .farm-value{min-width:0}
  .farm-controls select{max-width:135px}
@@ -2181,12 +2229,14 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
  .ux-line{overflow-wrap:anywhere}
 }
 #studio-menu{flex:none;font-size:12px;padding:2px 8px}
-#studio-dialog{width:min(610px,90vw);background:var(--panel);color:var(--text);border:1px solid var(--line);
+#studio-dialog{width:min(610px,90vw);margin:8vh auto auto;background:var(--panel);color:var(--text);border:1px solid var(--line);
   padding:18px;border-radius:12px;box-shadow:0 16px 80px #0008}
 #studio-dialog::backdrop{background:#050910aa}
-.ux-results{display:grid;gap:5px;max-height:60vh;overflow:auto;padding:5px;margin:8px 0}
+.ux-results{display:grid;gap:5px;max-height:68vh;overflow:auto;padding:5px;margin:8px 0}
 .ux-results .btn{justify-content:flex-start;white-space:normal;text-align:left;overflow-wrap:anywhere}
 .ux-results b{color:var(--accent);margin-top:8px}
+#studio-dialog .ux-results{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+#studio-dialog .ux-results b{grid-column:1/-1}
 #view-home{overflow:auto;flex:1;min-height:0;width:min(100%,1220px);align-self:center;padding:18px 26px 36px}
 #view-home h2{margin:0;font-size:24px}
 #view-home .mkt-tiles{margin:18px 0}
@@ -2194,13 +2244,13 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .ux-box,.ux-stack{display:flex;flex-direction:column;gap:10px;min-width:0;overflow-wrap:anywhere}
 .ux-box{font-size:14px}
 .ux-box h3{margin:0}
-.ux-box small,.ux-progress small,#ux-board small,.ux-library small{color:var(--muted);font-size:12px}
+.ux-box small,.ux-progress small,#ux-board small,.ux-line small{color:var(--muted);font-size:12px}
 .ux-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .ux-line input:not([type=checkbox]){flex:1;min-width:90px}
 .ux-line label,.ux-options label{display:flex;align-items:center;gap:8px;min-width:0}
 .ux-options{margin:10px 0}
-.ux-options summary,#ux-board summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--text);padding:7px 0}
-.ux-options summary:hover,#ux-board summary:hover{color:var(--accent)}
+.ux-options summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--text);padding:7px 0}
+.ux-options summary:hover{color:var(--accent)}
 .ux-options label{margin:8px 0}
 .ux-options input[type=checkbox],.farm-check input[type=checkbox]{width:16px;height:16px;flex:none}
 .ux-options input:not([type=checkbox]),.ux-options select{min-width:0;width:auto;max-width:60%}
@@ -2211,12 +2261,16 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .ux-best{display:grid;gap:4px;border-left:3px solid var(--accent);padding:5px 10px;margin:0}
 .ux-best small{color:var(--muted);font-size:12px}
 .ux-library{grid-column:1/-1;font-size:13px}
+.ux-restore .ux-box{padding:12px 14px}
+.ux-versions .ux-line label{flex:1 1 300px;max-width:560px;justify-content:space-between}
+.ux-versions .ux-line select{flex:0 1 320px}
 .ux-library select{width:auto;max-width:210px}
 .ux-card-tools{border-top:1px solid var(--line);padding-top:8px}
 .ux-star[aria-pressed=true] path{fill:var(--accent);stroke:var(--accent)}
 @supports (grid-template-rows:subgrid){.seq-card{grid-row:span 7}}
-#ux-board{padding:0 14px;flex:none;background:var(--panel);border-bottom:1px solid var(--line)}
-#ux-board[open]{max-height:45%;overflow:auto}
+.cards > :is(.empty-state,.ux-restore){grid-column:1/-1}
+#ux-board{padding:4px 14px;flex:none;background:var(--panel);border-bottom:1px solid var(--line);
+  max-height:45%;overflow:auto}
 #ux-board .ux-results{max-height:none}
 #ux-board .ux-line{margin:5px 0}
 #ux-board select{width:auto}
@@ -2232,7 +2286,6 @@ details.farm-fields{padding:12px 16px;border-bottom:1px solid var(--line)}
 .run.ux-mini .run-left>:not(:first-child),.run.ux-mini .phase-strip{display:none}
 .run.ux-mini .tile{display:flex;flex-wrap:wrap;gap:12px}
 .run.ux-mini .run-controls{bottom:-14px;margin:0;padding:8px}
-#ux-scan-end{margin-top:10px;gap:6px}
 body:not(.studio-expert) .cfg-row .cfg-key{display:none}
 .ux-reset{margin-left:10px;font-weight:400;font-size:12px}
 body:not(.studio-tight) :is(.cfg-row .hint,.share-card .hint,.seq-note,.tools-checked,.cfg-help){font-size:13px;line-height:1.5}
@@ -2247,10 +2300,24 @@ body.studio-tight :is(.ux-grid,.ux-box,.cards){gap:6px}
   .ux-line .btn{padding:5px 8px}
 }
 
-/* Werkbank und verstellbare Spalten */
-#bench-bar{display:flex;gap:6px;align-items:center;background:var(--panel);padding:6px 10px;
-  overflow-x:auto;scrollbar-width:thin;flex:none;border-bottom:1px solid var(--line)}
-#bench-bar button{flex:none;padding:4px 8px}
+/* Offene Sequenzen, kleines Menü, Dialoge am Entwurf und verstellbare Spalten */
+#bench-bar{display:flex;gap:4px;background:var(--panel);padding:6px 10px 0;overflow-x:auto;
+  scrollbar-width:thin;flex:none}
+.bench-tab{display:flex;flex:none;max-width:220px;border:1px solid var(--line);border-bottom:0;
+  border-radius:6px 6px 0 0;color:var(--muted)}
+.bench-tab.on{background:var(--sub);color:var(--text)}
+.bench-tab button{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 9px;border:0;background:none;
+  color:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bench-tab button:hover{color:var(--accent)}
+.bench-tab button + button{flex:none;padding:4px 7px 4px 0}
+#menu{position:fixed;margin:0;inset:auto;min-width:190px;max-width:320px;max-height:70vh;overflow:auto;padding:5px;
+  background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 34px #000A}
+#menu > b{display:block;padding:4px 9px 6px;font-size:11px;font-weight:600;color:var(--dim);overflow-wrap:anywhere}
+#menu > input{margin:0 4px 5px;width:calc(100% - 8px)}
+#menu button{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;padding:6px 9px;
+  border:0;border-radius:5px;background:none;color:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+#menu button:hover,#menu button:focus-visible{background:var(--sub);outline:none}
+#menu kbd{font-family:var(--mono);font-size:10.5px;color:var(--dim);white-space:nowrap}
 .left-closed > .bench-grip.left{display:none}
 .bench-grip{flex:0 0 6px;cursor:col-resize;position:relative;touch-action:none;z-index:2;
   background:var(--line);opacity:.65}
@@ -2266,12 +2333,17 @@ body.studio-tight :is(.ux-grid,.ux-box,.cards){gap:6px}
 #bench .btn{color:var(--text)}
 #bench .primary{color:var(--bg)}
 #bench summary{cursor:pointer;padding:6px 0;color:var(--text)}
-#bench pre{white-space:pre-wrap;max-height:25vh;overflow:auto;padding:10px;background:var(--bg)}
+#bench .share-card{max-width:none}
+#bench h2{margin:0;font-size:17px;display:flex;align-items:baseline;gap:10px}
+#bench h2 small{font-weight:400}
+.bench-diff{max-height:34vh;overflow:auto;padding:10px;border-radius:6px;background:var(--bg);
+  font-size:12.5px;white-space:pre-wrap;color:var(--muted)}
+.bench-diff .plus{color:var(--ok)}
+.bench-diff .minus{color:#F87171}
 #bench-status{color:var(--ok);margin:8px 0;position:sticky;top:0;background:var(--panel);z-index:2}
 #bench-status:is([data-kind=err],[data-kind=warn]),.bench-warning{color:var(--accent)}
 .bench-body{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
 .bench-note{color:var(--muted);margin:4px 0}
-.bench-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:10px}
 .bench-stage{position:relative;overflow:hidden;background:var(--bg);cursor:crosshair}
 .bench-stage img{display:block;width:100%}
 .bench-overlay{position:absolute;inset:0;opacity:.5}
@@ -2284,3 +2356,9 @@ body.studio-tight :is(.ux-grid,.ux-box,.cards){gap:6px}
 .bench-list .current{background:var(--sub);box-shadow:inset 3px 0 var(--accent)}
 .bench-list small{color:var(--muted)}
 #bench progress{accent-color:var(--accent)}
+#llm-stats { padding: 14px; margin: 8px 0; border: 1px solid var(--line); border-radius: 9px; overflow-wrap: anywhere; }
+#llm-stats .row { display: flex; align-items: center; justify-content: space-between; }
+.llm-metrics { display: grid; gap: 10px; margin-top: 12px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.llm-metrics > div { display: grid; gap: 2px; font-size: 12px; }
+.llm-metrics strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.llm-metrics p { grid-column: 1 / -1; margin: 0; }

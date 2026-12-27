@@ -26,7 +26,7 @@ from ..models import (
 from ..persistence import SEQUENCE_SCREENSHOTS_DIR as SCREENSHOTS_DIR, active_templates_dir
 from ..session_log import log_event
 from ..utils import (
-    atomic_write, clear_line, status_line, col, err, hint, info, dbg, warn,
+    atomic_write, clear_line, status_line, col, err, hint, dbg, warn,
 )
 from ..config import (
     CONSEC_EXIT, CONSEC_QUIT, LAST_SCAN_IMAGE_FILE, SCAN_MOUSE_PARK,
@@ -45,7 +45,7 @@ from .debug import (
     step_gate, step_label,
 )
 from .boss_detection import (
-    execute_boss_scan, _execute_boss_action, _execute_detection_action,
+    BossScanContext, execute_boss_scan, _execute_boss_action, _execute_detection_action,
     _should_run_async, _warn_llm_config_inconsistencies, _spawn_boss_async,
 )
 from .item_scan import (
@@ -69,6 +69,7 @@ class _ScanReport:
         self.clicked: list = []     # (Item-Name, Klickstelle), in Klick-Reihenfolge
         self.frame = None           # (Bild, Region) um alle Slots, einmal je Block
         self.interrupted = False    # vor dem letzten Slot abgebrochen (Skip, Stopp)
+        self.failed = False         # fehlende Konfiguration oder Aufnahme ist kein Leertreffer
 
 
 def _report_last_scan(state: AutoClickerState, scan_name: str, report: _ScanReport) -> None:
@@ -173,7 +174,8 @@ def _item_scan_step(state: AutoClickerState, step: SequenceStep, step_num: int,
     # damit faelschlich "bestes".
     mode_str = {SCAN_MODE_ALL: "alle", SCAN_MODE_BEST: "bestes",
                 SCAN_MODE_EVERY: "jedes"}.get(mode, mode)
-    immediate = state.config.scan_click_immediate
+    # Das beste Item steht erst nach dem Vergleich aller Slots fest.
+    immediate = state.config.scan_click_immediate and mode != SCAN_MODE_BEST
 
     im_str = " [IMMEDIATE]" if immediate and debug else ""
     _step_status(debug, phase, step_num, total_steps,
@@ -187,13 +189,15 @@ def _item_scan_step(state: AutoClickerState, step: SequenceStep, step_num: int,
     scan_results, go_on = _scan_with_round(
         state, step, report,
         lambda: execute_item_scan(state, step.item_scan, mode, report=report))
-    if not go_on:
+    if not go_on or state.stop_event.is_set():
         return False
     if state.skip_step_event.is_set():
         # Block-Skip waehrend des Scans: weder die gefundenen Items noch die
         # ELSE-Aktion — `execute_step` verbraucht das Signal und macht weiter.
         return False
 
+    if not scan_results and (report.failed or report.interrupted):
+        return True
     if scan_results:
         for pos, item, priority in scan_results:
             if state.stop_event.is_set():
@@ -242,12 +246,12 @@ def _execute_item_scan_immediate(state: AutoClickerState, step: SequenceStep,
     """Immediate-Modus: Scan→Klick pro Slot statt alle scannen, dann alle klicken."""
     clicked, go_on = _scan_with_round(
         state, step, report, lambda: _immediate_pass(state, step, mode, debug, report))
-    if not go_on:
+    if not go_on or state.stop_event.is_set() or state.skip_step_event.is_set():
         return False
-    if clicked is None:
+    if clicked is None or (clicked == 0 and (report.failed or report.interrupted)):
         return True          # kann nicht laufen — schon gemeldet
-    if clicked < 0 or state.skip_step_event.is_set():
-        return False         # Skip im letzten Slot: dann auch kein ELSE
+    if clicked < 0:
+        return False
 
     if clicked > 0:
         _step_status(debug, phase, step_num, total_steps,
@@ -330,7 +334,10 @@ def _execute_boss_scan_step(state: AutoClickerState, step: SequenceStep,
         return True
 
     _step_status(debug, phase, step_num, total_steps, f"Boss-Scan '{step.boss_scan}'...")
+    context = BossScanContext(state, step.boss_scan)
     found, boss = execute_boss_scan(state, step.boss_scan)
+    if not context.current():
+        return False  # Ein abgebrochener Scan löst weder ELSE noch die Standardaktion aus.
 
     if found and boss:
         _step_status(debug, phase, step_num, total_steps,
@@ -480,12 +487,13 @@ def _execute_boss_watcher_step(state: AutoClickerState, step: SequenceStep,
         return True
 
     watch = _Watch(state, watcher_name, debug, phase, step_num, total_steps)
+    context = BossScanContext(state, watcher_name)
     _step_status(debug, phase, step_num, total_steps,
                  f"Boss-Watcher '{watcher_name}' - warte auf Boss...",
                  f"Boss-Watcher '{watcher_name}' gestartet (Intervall: {watch.interval}s"
                  f"{watch.limits_text()})")
 
-    while not state.stop_event.is_set():
+    while context.current():
         # Ein wartender Lauf ist kein toter Lauf — siehe status.heartbeat().
         status.heartbeat(state)
         interrupted = watch.interrupted()
@@ -494,6 +502,8 @@ def _execute_boss_watcher_step(state: AutoClickerState, step: SequenceStep,
 
         watch.scan_count += 1
         found, boss = execute_boss_scan(state, watcher_name)
+        if not context.current():
+            return False
         if found and boss:
             _step_status(debug, phase, step_num, total_steps,
                          f"Boss erkannt: {boss.name}!",
@@ -934,15 +944,16 @@ def _handle_color_wait_timeout(state: AutoClickerState, step: SequenceStep, phas
 def _execute_click(state: AutoClickerState, step: SequenceStep,
                    step_num: int, total_steps: int, phase: str) -> bool:
     """Führt den eigentlichen Klick aus."""
+    if step.point_id is None:
+        print(warn("Klick ohne Punkt wird übersprungen."))
+        return True
     # Die Klick-Runde prüft hier, ob die Stelle noch stimmt — und wartet,
     # wenn nicht, auf den Klick des Nutzers. Ausserhalb der Runde ist das None.
     gate = state.click_gate
     if gate is not None:
         verdict = gate(state, step)
-        if verdict == "stop":
-            return False
-        if verdict == "done":
-            return True
+        if verdict in ("stop", "done"):
+            return verdict == "done"
     debug = is_log_debug(state)
     clicks = state.config.click_per_point
     for _ in range(clicks):
@@ -957,13 +968,8 @@ def _execute_click(state: AutoClickerState, step: SequenceStep,
         if not safe_click(state, step.x, step.y, label=step.name or "step"):
             return False
 
-        # Inkrement + Max-Check atomar unter Lock (check-then-act ohne Lock wäre
-        # eine Race-Condition zwischen Worker und Async-LLM-Thread).
         with state.lock:
-            state.total_clicks += 1
             total_now = state.total_clicks
-            max_clicks = state.config.click_max_total
-            limit_reached = bool(max_clicks) and total_now >= max_clicks
 
         name = step.name or "Punkt"
         # In Detail-Stufe steht Name und Ziel schon in der Kopfzeile darüber - die
@@ -976,9 +982,7 @@ def _execute_click(state: AutoClickerState, step: SequenceStep,
                      f"Klick '{name}' ({step.x},{step.y}) | Gesamt: {total_now}",
                      result)
 
-        if limit_reached:
-            print(f"\n{info(f'Maximum von {max_clicks} Klicks erreicht.')}")
-            state.stop_event.set()
+        if state.stop_event.is_set():
             return False
 
     if state.after_click is not None:
@@ -1290,7 +1294,7 @@ def _action_step(state: AutoClickerState, step: SequenceStep, phase: str,
                      "Warten beendet (kein Klick)")
         return True
 
-    action = _execute_key if step.key_press else _execute_click
+    action = _execute_key if step.key_press is not None else _execute_click
     return _with_verification(state, step, step_num, total_steps, phase, action)
 
 

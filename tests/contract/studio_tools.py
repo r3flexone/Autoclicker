@@ -445,22 +445,20 @@ check("die Phasen-Skalierung ist am Knopf eindeutig benannt",
 _position_ui = _app[_app.index("function buildPosition"):
                   _app.index("function setPosition")]
 check("die Anleitung zum Maus-Setzen steht nur im Info-Text",
-      "Mit ‚Stelle mit der Maus setzen‘" in _position_ui
+      "‚Stelle mit der Maus setzen‘:" in _position_ui
       and 'el("p", {class: "hint"},\n    "Danach:' not in _position_ui)
 _inspector_ui = _app[_app.index("function renderInspector"):
                      _app.index("/* -------------------------------------------------------------------- Dialog")]
 # Offene Texte im Inspektor sind nur ZUSTAND, keine Bedienungsanleitung:
-# fehlender Punkt, fehlende Scan-Datei, Screenshot-Mass, fehlender Prüfpunkt,
-# ein ELSE, das wegen einer fehlenden Bedingung nicht greifen kann — und ein
-# Punkt, den andere Blöcke mitbenutzen (wer, nicht warum; das steht im ⓘ).
-check("alle Block-Typen haben nur noch sechs begründete offene Zustandsmeldungen",
+# fehlende Scan-Datei, Screenshot-Mass, ein ELSE, das wegen einer fehlenden
+# Bedingung nicht greifen kann — und ein Punkt, den andere Blöcke mitbenutzen
+# (wer, nicht warum; das steht im ⓘ). Fehlt die Stelle, sagt das der Hauptknopf.
+check("alle Block-Typen haben nur noch vier begründete offene Zustandsmeldungen",
       len(__import__("re").findall(
-          r'target\.appendChild\(el\("(?:p|div)", \{class: "hint', _inspector_ui)) == 6)
+          r'target\.appendChild\(el\("(?:p|div)", \{class: "hint', _inspector_ui)) == 4)
 check("die offenen Meldungen betreffen ausschließlich fehlende Daten oder Messwerte",
       all(text in _inspector_ui for text in (
-          "Keine Punkte vorhanden", "Keine Konfiguration vorhanden", "Grösse: ",
-          "Ohne Punkt gibt es nichts zu prüfen", "Dieser Block hat keine Bedingung",
-          "benutzen auch")))
+          "Noch kein passender Scan.", "Grösse: ", "ELSE greift hier nie", "benutzen auch")))
 check("die Erklärung der ELSE-Wirkung steckt im i statt unter den Kacheln",
       "const effect = b.else_action" in _inspector_ui
       and 'Nochmal auf die markierte Kachel klicken = kein ELSE.' not in _inspector_ui)

@@ -486,6 +486,14 @@ class StudioScanEditingTest(unittest.TestCase):
     def _geometry(self):
         return {n: (s.scan_region, s.click_pos) for n, s in self.bridge.slots.items()}
 
+    def test_unlesbare_prioritaet_laesst_das_item_auf_seinem_rang(self):
+        """Ohne lesbare Zahl fiel jedes erkannte Item beim Lernen auf P1."""
+        item = self.bridge.items["Bogen"]
+        item.category, item.priority = "Waffe", 5
+        for value in ("", None, "abc"):
+            self.assertEqual(self.bridge._priority_place("Waffe", value, exclude=item), (5, 0))
+        self.assertEqual(self.bridge._priority_place("Waffe", ""), (1, 0))
+
     def test_verschieben_nimmt_flaeche_und_klickpunkt_mit_und_ist_ein_schritt(self):
         before = self._geometry()
         self.bridge._selection = ["A", "B"]
@@ -556,11 +564,12 @@ class StudioScanEditingTest(unittest.TestCase):
                 new({"name": "Behalten"})
                 new({"name": "Weg"})
                 folder = Path(f"sequences/alt/{kind}_scans")
-                folder.mkdir(parents=True, exist_ok=True)
-                for name in ("behalten", "weg"):
-                    (folder / f"{name}.json").write_text("{}", encoding="utf-8")
+                self.assertEqual(self.bridge.scan_save()["status"]["kind"], "ok")
                 state = delete({"name": "Weg"})
                 self.assertEqual(list(scans()), ["Behalten"])
+                self.assertTrue((folder / "weg.json").is_file())
+                self.assertTrue(state["dirty"])
+                self.assertEqual(self.bridge.scan_save()["status"]["kind"], "ok")
                 self.assertFalse((folder / "weg.json").exists())
                 self.assertTrue((folder / "behalten.json").exists())
                 self.assertEqual(getattr(self.bridge, f"{kind}_open"), "Behalten")
@@ -701,6 +710,13 @@ class StudioBoardEditingTest(unittest.TestCase):
 
     def _select(self, row):
         self.bridge._selection_set(self.loop, row)
+
+    def test_fehlende_stelle_haelt_den_start_auf_und_nennt_den_block(self):
+        """„Trotzdem starten“ stand als Knopf da und wurde danach abgelehnt."""
+        self.assertEqual(self.bridge._stops_start(self.loop.steps), "")
+        self.loop.steps[1].point_id = 99
+        self.assertEqual(self.bridge._stops_start(self.loop.steps), "A · Block 2: Stelle fehlt.")
+        self.assertEqual(self.bridge._stops_start(self.loop.steps[:1]), "")
 
     def test_block_anhaengen_waehlt_ihn_und_lehnt_unbekannte_phase_ab(self):
         answer = self.bridge.block_append({"phase": "x"})

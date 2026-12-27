@@ -1,4 +1,8 @@
-"""Lokale Werkbank. Stände enthalten nur Sequenz und Punkte, keine Bildschirmbilder."""
+"""Werkzeuge am Entwurf: Versionen, Vorlagen, offene Reiter, Ersetzen, Simulation.
+
+Dazu, was der Reiter „Sequenzen“ zurückholt: Gelöschtes und die automatischen
+Ordnersicherungen (`sequence_backups`, `work_recover`).
+"""
 import copy
 import difflib
 import json
@@ -8,11 +12,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from ...models import POSITIONLESS_BLOCKS, block_type
-from ...persistence import load_sequence_file
+from ...persistence import list_available_sequences, load_sequence_file, save_sequence_file
+from ...persistence.transactions import backup_folder, list_backups, sequence_transaction
 from ...persistence.schema import stamp
 from ...persistence.serialization import _sequence_to_dict
 from ...utils import atomic_write, sanitize_filename
-from .model import board_to_sequence, palette_from_sequence, palette_to_points, sequence_to_board
+from .model import (BLOCK_LABELS, board_to_sequence, palette_from_sequence, palette_to_points,
+                    sequence_to_board)
 
 
 def _payload(editor):
@@ -21,9 +27,29 @@ def _payload(editor):
     return stamp(_sequence_to_dict(seq))
 
 
-def _lines(raw):
-    return json.dumps({k: v for k, v in raw.items() if k != "_studio"},
-                      sort_keys=True, ensure_ascii=False, indent=2).splitlines()
+def _content(raw):
+    """Ein Stand ohne seine Verwaltungsangaben."""
+    return {k: v for k, v in raw.items() if k != "_studio"}
+
+
+def _readable(board):
+    """Eine Sequenz als Zeilen, wie man sie im Editor liest.
+
+    Verglichen wurde vorher das rohe JSON: ein verschobener Punkt stand als
+    `"x": 123` zwischen Klammern da, und zu welchem Block er gehört, nirgends.
+    """
+    lines = [f"Zyklen: {board.total_cycles or 'endlos'}"]
+    if board.description:
+        lines.append(f"Notiz: {' '.join(board.description.split())}")
+    if board.next_sequence:
+        lines.append(f"Danach: {board.next_sequence} nach {board.next_delay:g} s")
+    for lane in board.lanes:
+        if lane.repeat > 1 or lane.scheduled_start:
+            lines.append(f"{lane.name}: ×{lane.repeat}"
+                         + (f" ab {lane.scheduled_start}" if lane.scheduled_start else ""))
+        # Die Phase steht in jeder Zeile: der Vergleich zeigt nur Ausschnitte.
+        lines += [f"{lane.name}: {step}" for step in lane.steps]
+    return lines
 
 
 def _trash():
@@ -49,6 +75,12 @@ class BridgeWorkbenchMixin:
         return key
 
     def _archive_before_save(self, path):
+        try:
+            self._archive_sequence(path)
+        except (OSError, ValueError, TypeError) as exc:
+            raise OSError(f"Sicherung fehlgeschlagen. {exc}") from exc
+
+    def _archive_sequence(self, path):
         if path.is_file():
             raw = json.loads(path.read_text(encoding="utf-8"))
             self._store_version(raw, self.board.name, "Vor dem Speichern")
@@ -77,7 +109,30 @@ class BridgeWorkbenchMixin:
             except (ValueError, KeyError, OSError, TypeError):
                 broken += 1
         return {"items": sorted(items, key=lambda m: m.get("date", ""), reverse=True),
-                "broken": broken, "trash": sorted(_trash())}
+                "broken": broken}
+
+    def sequence_backups(self, data=None):
+        """Was sich zurückholen lässt: gelöschte Sequenzen und automatische Sicherungen.
+
+        Steht im Reiter „Sequenzen“, denn dort wird gelöscht. Der Papierkorb lag
+        in einem Dialog des Editors, und die Rückfrage vor dem Löschen schickte
+        einen von Hand in den Ordner.
+        """
+        trash = []
+        for key, path in sorted(_trash().items()):
+            file = path / "sequence.json"
+            try:
+                name = json.loads(file.read_text(encoding="utf-8")).get("name")
+            except (OSError, ValueError, AttributeError):
+                name = None
+            trash.append({"id": key, "name": str(name or key), "changed": file.stat().st_mtime})
+        try:
+            backups = list_backups(Path(self.sequences_dir))
+        except (OSError, ValueError) as exc:
+            return {"trash": trash, "backups": [], "error": f"Sicherungen nicht lesbar: {exc}"}
+        titles = {Path(path).parent.name: name for name, path in list_available_sequences()}
+        return {"trash": trash,
+                "backups": [dict(b, title=titles.get(b["name"], b["name"])) for b in backups]}
 
     def work_checkpoint(self, data):
         title = str(data.get("title") or "").strip()
@@ -109,17 +164,27 @@ class BridgeWorkbenchMixin:
             if "good" in data:
                 raw["_studio"]["good"] = bool(data["good"])
                 atomic_write(path, json.dumps(raw, ensure_ascii=False))
-            other = self._read_version(data["other"])[1] if data.get("other") else _payload(self)
-            seq = load_sequence_file(path)
-            if not seq:
-                raise ValueError("Stand nicht lesbar.")
-            lanes = sequence_to_board(seq).lanes
-            diff = difflib.unified_diff(_lines(raw), _lines(other), n=2, lineterm="")
+            board, other, other_raw = self._load_version(path), self.board, _payload(self)
+            if data.get("other"):
+                other_path, other_raw = self._read_version(data["other"])
+                other = self._load_version(other_path)
+            diff = [line for line in difflib.unified_diff(_readable(board), _readable(other),
+                                                          n=1, lineterm="")
+                    if not line.startswith(("---", "+++", "@@"))]
+            if not diff and _content(raw) != _content(other_raw):
+                diff = [" Ablauf gleich, nur Einzelheiten wie Punktfarben sind anders."]
             return {"diff": "\n".join(diff), "lanes": [
-                {"name": lane.name, "steps": [s.name or block_type(s) for s in lane.steps]}
-                for lane in lanes]}
+                {"name": lane.name, "steps": [s.name or BLOCK_LABELS[block_type(s)] for s in lane.steps]}
+                for lane in board.lanes]}
         except (OSError, KeyError, TypeError, ValueError) as exc:
             return {"error": str(exc)}
+
+    @staticmethod
+    def _load_version(path):
+        seq = load_sequence_file(path)
+        if not seq:
+            raise ValueError("Stand nicht lesbar.")
+        return sequence_to_board(seq)
 
     def work_restore(self, data):
         try:
@@ -135,14 +200,33 @@ class BridgeWorkbenchMixin:
                 if "row" in data:
                     steps = [steps[int(data["row"])]]
             else:
+                points = palette_from_sequence(seq)
+                if raw["_studio"]["name"] != self.board.name:
+                    points = self._foreign_points(source, points)
                 source.name = self.board.name
-                self.board, self.points = source, palette_from_sequence(seq)
+                self.board, self.points = source, points
                 self._selection_clear()
                 self._points_apply()
                 return self._changed("Stand als Entwurf übernommen.", offer=True)
             return self._insert_from_version(seq, source, steps, data)
         except (OSError, KeyError, ValueError, IndexError, TypeError) as exc:
             return self._report(f"Übernahme fehlgeschlagen. {exc}", "err")
+
+    def _foreign_points(self, source, points):
+        """Die lokalen Scan-Dateien bleiben hier und brauchen weiter ihre eigenen Ziele."""
+        pool = {point.id: point for point in points}
+        steps = [step for lane in source.lanes for step in lane.steps]
+        if len(pool) != len(points) or any(self._dangling_in(s, pool) for s in steps):
+            raise ValueError("Im Stand fehlt ein Punkt oder eine Punkt-ID ist doppelt.")
+        reserved = {point.id for point in self.points}
+        reserved.update(pid for pid, _, _ in self._scan_point_references() if pid is not None)
+        mapping = {}
+        for new, point in enumerate(points, max(reserved, default=0) + 1):
+            mapping[point.id] = new
+            point.id = new
+        for step in steps:
+            self._points_copy_along(step, mapping, source=pool.get)
+        return [*self.points, *points]
 
     def _insert_from_version(self, seq, source, steps, data):
         target = self.sel_lane or next(iter(self.board.loop_lanes()), None)
@@ -169,11 +253,37 @@ class BridgeWorkbenchMixin:
             msg += " Fehlende Scans: " + ", ".join(missing)
         return self._changed(msg, "warn" if missing else "ok", offer=True)
 
+    def _copy_backup(self, key):
+        root = Path(self.sequences_dir)
+        seq = load_sequence_file(backup_folder(root, key))
+        if not seq:
+            return {"error": "Gesicherte Sequenz ist nicht lesbar."}
+        reserved = {editor.filepath.parent.resolve() for editor in [self, *self._tabs.values()]}
+        reserved.update((root / sanitize_filename(name)).resolve() for name in [self.board.name, *self._tabs])
+        name = f"{seq.name} Kopie"
+        number = 1
+        target = root / sanitize_filename(name)
+        while target.exists() or target.resolve() in reserved or self._sequence_folder(name):
+            number += 1
+            name = f"{seq.name} Kopie {number}"
+            target = root / sanitize_filename(name)
+        if seq.next_sequence == seq.name:
+            seq.next_sequence = name
+        seq.name = name
+        with sequence_transaction(target, target, copy_from=key) as staged:
+            if not save_sequence_file(seq, staged / "sequence.json"):
+                raise OSError("Kopie konnte nicht gespeichert werden.")
+        return {"name": name}
+
     def work_recover(self, data):
         try:
+            if self._running():
+                return {"error": "Lauf aktiv."}
+            if "backup" in data:
+                return self._copy_backup(data["backup"])
             path = _trash().get(data.get("id"))
-            if not path or self._running():
-                return {"error": "Sicherung fehlt oder Lauf aktiv."}
+            if not path:
+                return {"error": "Sicherung fehlt."}
             seq = load_sequence_file(path)
             if not seq or self._sequence_folder(seq.name) or seq.name in self._tabs:
                 return {"error": "Nicht lesbar oder Name bereits vergeben."}
@@ -226,15 +336,19 @@ class BridgeWorkbenchMixin:
         return self._report(f"Geöffnet: {self.board.name}")
 
     def work_close_tab(self, data):
-        editor = self._tabs.get(data.get("name"))
-        if editor:
-            if editor._dirty:
-                try:
-                    self._store_version(_payload(editor), editor.board.name, "Geschlossener Entwurf", "draft")
-                except (ValueError, OSError) as exc:
-                    return self._report(str(exc), "err")
-            del self._tabs[data["name"]]
-        return self._report("Reiter geschlossen.")
+        name = data.get("name")
+        editor = self._tabs.get(name)
+        if editor is None:
+            return self.snapshot()
+        text = f"„{name}“ geschlossen."
+        if editor._dirty:
+            try:
+                self._store_version(_payload(editor), editor.board.name, "Geschlossener Entwurf", "draft")
+            except (ValueError, OSError) as exc:
+                return self._report(str(exc), "err")
+            text += " Der Entwurf liegt unter „Versionen“."
+        del self._tabs[name]
+        return self._report(text)
 
     @staticmethod
     def _replacements(editor, old, new, *, apply=False):
@@ -292,49 +406,31 @@ class BridgeWorkbenchMixin:
                              offer=True)
 
     def _preview_markers(self, step):
-        issues, markers = [], []
+        markers = []
         refs = [("Klick", step)] if not step.wait_only and block_type(step) not in POSITIONLESS_BLOCKS else []
         refs += [("Trigger", step.wait_condition), ("Prüfung", step.verify_condition)]
         if step.else_config and step.else_config.action == "click":
             refs.append(("ELSE", step.else_config))
         for role, ref in refs:
-            if ref is None:
-                continue
-            point = self._point(ref.point_id)
-            if not point:
-                issues.append(f"{role} ohne gültigen Punkt")
-            else:
+            point = self._point(ref.point_id) if ref is not None else None
+            if point is not None:
                 markers.append({"role": role, "point": point.id})
-                if role in ("Trigger", "Prüfung") and point.color is None:
-                    issues.append(f"{role} ohne gespeicherte Farbe")
-        return issues, markers
+        return markers
 
     def _preview_step(self, step, default_timeout):
-        issues, markers = self._preview_markers(step)
-        if step.key_press is not None and not step.key_press.strip():
-            issues.append("Taste fehlt")
+        # Dieselbe Prüfung wie Karte und Start, dazu das Warten ohne Grenze: das
+        # ist erlaubt, aber beim Durchspielen will man es sehen.
+        issues = [issue["text"] for issue in self._step_issues(step)]
         wc = step.wait_condition
         timeout = None
         if wc and not wc.check_only:
             timeout = wc.timeout if wc.timeout is not None else default_timeout
             if timeout == 0:
-                issues.append("Unbegrenztes Warten. Zeitlimit oder ELSE prüfen.")
-            elif timeout is not None and timeout < 0:
-                issues.append("Ungültiges Zeitlimit")
-        for field, folder in self._SCAN_DIRS:
-            scan = getattr(step, field, None)
-            if scan is not None and (not scan or not (self.filepath.parent / folder / (sanitize_filename(scan) + ".json")).is_file()):
-                issues.append(f"Scan fehlt: {scan}")
-        return {"markers": markers, "issues": issues, "timeout": timeout,
+                issues.append("Unbegrenztes Warten")
+        return {"markers": self._preview_markers(step), "issues": issues, "timeout": timeout,
                 "region": step.screenshot_region, "maximum": step.delay_max}
 
     def work_plan(self, data=None):
         from ...config import CONFIG
         timeout = self._without_else().get("seconds", CONFIG.pixel_wait_timeout)
-        plan = [[self._preview_step(s, timeout) for s in lane.steps] for lane in self.board.lanes]
-        following = self.board.next_sequence
-        if following and following != self.board.name and not self._sequence_folder(following):
-            last = next((rows[-1] for rows in reversed(plan) if rows), None)
-            if last:
-                last["issues"].append(f"Folgesequenz fehlt: {following}")
-        return plan
+        return [[self._preview_step(s, timeout) for s in lane.steps] for lane in self.board.lanes]

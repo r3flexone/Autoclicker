@@ -39,6 +39,9 @@ PHASE_KIND_NAMES = {LANE_INIT: "START", LANE_LOOP: "Loop-Phase", LANE_END: "ABSC
 PHASE_KIND_WHEN = {LANE_INIT: "einmal vor allen Zyklen",
                    LANE_LOOP: "in jedem Zyklus",
                    LANE_END: "einmal nach dem letzten Zyklus"}
+# Wie Laufzeit, Konsole und Session-Log dieselben zwei Phasen nennen. Das bleibt
+# so (es steht in vorhandenen Logs); übersetzt wird, wo das Studio liest.
+PHASE_LOG_NAMES = {LANE_INIT: "INIT", LANE_END: "END"}
 
 
 # Anzeige-Label je Block-Typ (kurz, für die Listenzeile)
@@ -131,7 +134,7 @@ def rgb_value(hex_value) -> Optional[tuple]:
 class Lane:
     """Eine Spalte im Board: INIT, eine Loop-Phase oder END."""
     kind: str                              # LANE_INIT / LANE_LOOP / LANE_END
-    name: str                              # Anzeigename ("INIT", "Loop 1", "END")
+    name: str                              # Anzeigename ("START", "Loop 1", "ABSCHLUSS")
     steps: list[SequenceStep] = field(default_factory=list)
     repeat: int = 1                        # nur relevant für LANE_LOOP
     scheduled_start: Optional[str] = None  # nur LANE_LOOP, "HH:MM"
@@ -279,7 +282,8 @@ class SequenceBoard:
 
 def sequence_to_board(seq: Sequence) -> SequenceBoard:
     """Wandelt eine Sequence in eine Lane-Struktur (INIT, Loops…, END)."""
-    lanes: list[Lane] = [Lane(kind=LANE_INIT, name="INIT", steps=list(seq.init_steps))]
+    lanes: list[Lane] = [Lane(kind=LANE_INIT, name=PHASE_KIND_NAMES[LANE_INIT],
+                             steps=list(seq.init_steps))]
     for lp in seq.loop_phases:
         lanes.append(Lane(
             kind=LANE_LOOP,
@@ -288,7 +292,7 @@ def sequence_to_board(seq: Sequence) -> SequenceBoard:
             repeat=lp.repeat,
             scheduled_start=lp.scheduled_start,
         ))
-    lanes.append(Lane(kind=LANE_END, name="END", steps=list(seq.end_steps)))
+    lanes.append(Lane(kind=LANE_END, name=PHASE_KIND_NAMES[LANE_END], steps=list(seq.end_steps)))
     return SequenceBoard(
         name=seq.name,
         total_cycles=seq.total_cycles,

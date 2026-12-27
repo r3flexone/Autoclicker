@@ -5,12 +5,6 @@ const studio = {
   group:"", onlyFavorites:false, query:"", kind:"", folded:new Set(), mini:false,
   changes:false, period:30, first:"", second:"", metric:"gold", history:[]
 };
-const studioGroups = [
-  ["Start",["home"]],
-  ["Automatisierung",["sequences","editor","scans"]],
-  ["Ausführung",["run","report","market"]],
-  ["Verwaltung",["tools","share","remote","settings"]]
-];
 function studioSave() {
   studio.pending = studio.pending.then(async () => {
     const answer = await ask("studio_preferences",studio.prefs);
@@ -29,7 +23,7 @@ function studioAppearance() {
     updated.open=box.open;
     box.replaceWith(updated);
   }
-  $("studio-menu").textContent = prefs.collapsed ? "Menü" : "Suche · Strg+K";
+  $("studio-menu").textContent = (prefs.collapsed ? "Menü" : "Suche") + " · STRG+K";
 }
 function studioButton(label, action, attrs={}) {
   return el("button",{class:"btn quiet",onclick:action,...attrs},label);
@@ -39,39 +33,70 @@ function studioPref(key,value) {
   studioAppearance();
   studioSave();
 }
+/** Wie das Studio aussieht — gemerkt auf diesem PC, nicht in `config.json`. */
 function studioOptions() {
   const p = studio.prefs;
-  return el("details",{class:"ux-options ux-preferences"},el("summary",{},"Darstellung & Start"),
-    farmSelect("Größe",[[90,"90 %"],[100,"100 %"],[110,"110 %"],[125,"125 %"]],p.scale,
+  return el("details",{class:"ux-options ux-preferences"},el("summary",{},"Ansicht"),
+    farmSelect("Grösse",[[90,"90 %"],[100,"100 %"],[110,"110 %"],[125,"125 %"]],p.scale,
       v => studioPref("scale",Number(v))),
-    farmCheck("Kompakte Ansicht",p.compact,v => {studioPref("compact",v); setBoardCompact(v);}),
-    farmCheck("Navigation einklappen",p.collapsed,v => studioPref("collapsed",v)),
-    farmCheck("Dashboard beim Start",p.home,v => studioPref("home",v)),
-    farmCheck("Technische Feldnamen",p.expert,v => {p.mode=v?"expert":"normal";studioPref("expert",v);benchBar();}));
+    farmCheck("Kompakt",p.compact,v => {studioPref("compact",v); setBoardCompact(v);}),
+    farmCheck("Reiter ausblenden",p.collapsed,v => studioPref("collapsed",v)),
+    farmCheck("Mit der Übersicht starten",p.home,v => studioPref("home",v)),
+    farmCheck("Technische Feldnamen",p.expert,v => studioPref("expert",v)),
+    studioButton("Spaltenbreiten zurücksetzen",()=>{studioPref("layout",{});benchResize();}));
 }
 function studioNavigate(key) {
   if (key === "record") return toolsOpen("recording");
   if (key === "check") return toolsOpen("check");
   setView(key,true);
 }
+/** Was die Suche ausser Ansichten und Werkzeugen anbietet: [Text, Aktion, weitere Suchwörter]. */
+function studioActions() {
+  const draft = page => () => {setView("editor",true);benchOpen(page);};
+  const hidden = studio.prefs.collapsed;
+  return [
+    ["Neue Sequenz",()=>{setView("editor",true);switchSequence("new");},"anlegen leer"],
+    ["Simulation",draft("plan"),"durchspielen vorschau bild"],
+    ["Versionen",draft("versions"),"stand wiederherstellen vergleichen entwurf"],
+    ["Vorlagen",draft("library"),"bausteine blöcke einfügen"],
+    ["Suchen und ersetzen",draft("replace"),"umbenennen text"],
+    ["Papierkorb & Sicherungen",()=>{studio.restoreOpen=true;setView("sequences",true);},
+      "gelöscht zurückholen wiederherstellen backup"],
+    ["Exportieren & importieren",()=>setView("share",true),"bündel zip teilen einlesen"],
+    ["Tastenkürzel",()=>toggleShortcuts(true),"hotkey tasten hilfe"],
+    ["Ansicht: Grösse, Spalten, Startseite",()=>{setView("settings",true);
+      document.querySelector("#view-settings .ux-options").open=true;},"zoom schrift kompakt"],
+    [hidden?"Reiter einblenden":"Reiter ausblenden",()=>studioPref("collapsed",!hidden),"navigation menü"]
+  ].map(entry=>["Aktionen",...entry]);
+}
 function studioPalette() {
   const dialog = $("studio-dialog");
   if (dialog.open) return dialog.close();
-  const input = el("input",{type:"search",placeholder:"Ansicht, Sequenz, Block oder Einstellung …",
-    "aria-label":"Studio durchsuchen",oninput:paint});
+  const input = el("input",{type:"search",placeholder:"Was suchst du?","aria-label":"Studio durchsuchen",oninput:paint});
   const results = el("div",{class:"ux-results"});
-  const entries = [];
-  for (const [group,keys] of studioGroups) for (const key of keys) {
-    const label = key === "home" ? "Dashboard" : document.querySelector('.tab[data-view="'+key+'"]').textContent;
-    entries.push([group,label,()=>studioNavigate(key)]);
-  }
+  // [Gruppe, Text, Aktion, weitere Suchwörter]. Ohne Eingabe stehen die ersten drei da:
+  // wer nicht weiss, wie etwas heisst, sieht so, was es gibt.
+  const first = ["Ansichten","Werkzeuge","Aktionen"];
+  const entries = [["Ansichten","Übersicht",()=>setView("home",true),"dashboard start"],
+    ...[...document.querySelectorAll(".header .tab")].map(tab =>
+      ["Ansichten",tab.textContent,()=>setView(tab.dataset.view,true)]),
+    ...TOOLS.map(tool => ["Werkzeuge",tool.name,()=>toolsOpen(tool.key),tool.short+" "+(tool.words||"")]),
+    ...studioActions()];
+  for (const [kind,names] of Object.entries({item:S.scan_names.item_scan,boss:S.scan_names.boss_scan,icon:S.scan_names.icon_scan}))
+    for (const name of names||[]) entries.push(["Scans",name,()=>goTo({view:"scans",kind,name}),kind+"-scan"]);
+  for (const phase of S.phases) for (const b of phase.blocks)
+    entries.push(["Blöcke",phase.name+" · "+(b.row+1)+" · "+(b.title||b.label),()=>{
+      clearBlockFilters(); goTo({view:"editor",phase:phase.index,row:b.row});
+    },b.label]);
+  for (const p of S.points) entries.push(["Punkte","#"+p.id+" "+p.name,()=>goTo({view:"editor",point:p.id})]);
   function paint() {
-    const q = input.value.trim().toLowerCase();
+    const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     results.replaceChildren();
     let last = "", count = 0;
     for (const [group,label,action,extra] of entries) {
-      if (!q && !studioGroups.some(g => g[0] === group)) continue;
-      if (q && !(label+" "+group+" "+(extra||"")).toLowerCase().includes(q)) continue;
+      if (!words.length && !first.includes(group)) continue;
+      const text = (label+" "+group+" "+(extra||"")).toLowerCase();
+      if (!words.every(word => text.includes(word))) continue;
       if (last !== group) results.append(el("b",{},group));
       last = group;
       results.append(studioButton(label,()=>{dialog.close(); action();}));
@@ -79,10 +104,7 @@ function studioPalette() {
     }
     if (!count) results.append("Keine Treffer");
   }
-  dialog.replaceChildren(el("div",{class:"ux-line"},input,studioButton("Schließen",()=>dialog.close())),results,
-    studioButton(studio.prefs.collapsed ? "Reiter einblenden" : "Reiter einklappen",()=>{
-      studioPref("collapsed",!studio.prefs.collapsed); dialog.close();
-    }));
+  dialog.replaceChildren(el("div",{class:"ux-line"},input,studioButton("Schliessen",()=>dialog.close())),results);
   dialog.onkeydown = e => {
     e.stopPropagation();
     if (e.key === "Enter" && e.target === input) {
@@ -98,13 +120,9 @@ function studioPalette() {
   paint(); dialog.showModal(); input.focus();
   Promise.all([ask("sequence_list"),ask("config_read")]).then(([seq,cfg])=>{
     if (!input.isConnected || !dialog.open) return;
-    for (const s of seq||[]) if (!s.broken) entries.push(["Sequenz",s.name,()=>goTo({view:"editor",sequence:s.name})]);
-    for (const phase of S.phases) for (const b of phase.blocks)
-      entries.push(["Block",phase.name+" · "+(b.row+1)+" · "+(b.title||b.label),()=>{
-        clearBlockFilters(); goTo({view:"editor",phase:phase.index,row:b.row});
-      },b.label]);
+    for (const s of seq||[]) if (!s.broken) entries.push(["Sequenzen",s.name,()=>goTo({view:"editor",sequence:s.name})]);
     for (const [key,m] of Object.entries(cfg?.meta||{}))
-      entries.push(["Einstellung",m.label||key,()=>{studio.changes=false;goTo({view:"settings",key});},key]);
+      entries.push(["Einstellungen",m.label||key,()=>{studio.changes=false;goTo({view:"settings",key});},key]);
     if (input.value && document.activeElement===input) paint();
   });
 }
@@ -120,7 +138,8 @@ async function studioInit() {
     Object.assign(studio.prefs,p);
   }
   studioAppearance();
-  if (studio.prefs.compact) setBoardCompact(true);
+  boardRemembered();
+  render();
   $("studio-menu").onclick = studioPalette;
   $("studio-home").onclick = ()=>setView("home",true);
   $("ux-changes").onchange=e=>{studio.changes=e.target.checked;renderSettings();};
@@ -140,7 +159,7 @@ async function studioInit() {
 function studioBox(title,...children) {
   return el("section",{class:"share-card ux-box"},el("h3",{},title),...children.map(c=>typeof c==="string"?el("span",{},c):c));
 }
-function studioGold(n) { return Number.isFinite(n) ? repNumber(n)+" g/h" : "—"; }
+function studioGold(n) { return Number.isFinite(n) ? repNumber(n)+" Gold/h" : "—"; }
 function sessionRate(row) {
   return row?.gold != null && row.duration>0 ? row.gold*3600/row.duration : null;
 }
@@ -151,23 +170,25 @@ async function studioHome() {
   const [list,run,report,market] = await Promise.all([
     ask("sequence_list"),ask("run_status"),ask("studio_trends"),ask("studio_market")]);
   if (!marker.isConnected || view!=="home") return;
+  const nav = (text,key)=>studioButton(text,()=>studioNavigate(key));
+  const title = (...kids)=>el("div",{class:"ux-line"},el("h2",{class:"grow"},"Übersicht"),...kids);
+  // Ohne Sequenz gibt es nichts zu melden: vier Kacheln mit „—“ sagten nur das.
+  if (!list?.length) return target.replaceChildren(title(),studioBox("Deine erste Sequenz",
+    el("div",{class:"ux-line"},nav("Im Spiel aufnehmen","record"),nav("Von Hand bauen","editor"))));
   const rows = (report?.rows||[]).sort((a,b)=>a.begin.localeCompare(b.begin)), last = rows.at(-1);
-  const recent = [...(list||[])].sort((a,b)=> Number(!!studio.prefs.favorites[b.name])-Number(!!studio.prefs.favorites[a.name])
+  const recent = [...list].sort((a,b)=> Number(!!studio.prefs.favorites[b.name])-Number(!!studio.prefs.favorites[a.name])
     || (b.last_run?.begin||b.changed)-(a.last_run?.begin||a.changed)).slice(0,5);
   const latest = market?.top?.[0];
-  const warnings = (list||[]).filter(s=>s.broken || s.warnings?.length);
+  const warnings = list.filter(s=>s.broken || s.warnings?.length);
   const today = rows.filter(s=>sessionDay(s)===localDay(0) && s.gold!=null);
-  const nav = (text,key)=>studioButton(text,()=>studioNavigate(key));
-  const timedOut=last?.timeouts>0;
   const blocked=run?.orphaned || !run;
   const liveLabel=blocked?"Unbekannt":run.active?"Aktiv":run.countdown?"Geplant":"Inaktiv";
-  target.replaceChildren(el("div",{class:"ux-line"},el("h2",{class:"grow"},"Übersicht"),
-    studioButton("Aktualisieren",studioHome), nav("Aufnehmen","record")),
+  target.replaceChildren(title(studioButton("Aktualisieren",studioHome), nav("Aufnehmen","record")),
     el("div",{class:"mkt-tiles"},
-      mktTile("Live-Run",liveLabel,blocked?"Status prüfen":run.sequence||"Kein aktiver Lauf"),
-      mktTile("Letztes Protokoll",last ? repDuration(last.duration) : "—",last?.sequence||"Keine Sitzungen"),
-      mktTile("Scanwert heute",today.length ? repNumber(today.reduce((a,s)=>a+s.gold,0))+" g":"—","Erkannte Items · Obergrenze"),
-      mktTile("Letzte Timeouts",last ? String(last.timeouts) : "—",last?.begin || "Keine Sitzungen")),
+      mktTile("Live-Run",liveLabel,blocked?"Status prüfen":run.sequence||"Kein Lauf"),
+      mktTile("Letzter Lauf",last ? repDuration(last.duration) : "—",last ? last.sequence : "Noch keiner"),
+      mktTile("Scanwert heute",today.length ? repNumber(today.reduce((a,s)=>a+s.gold,0))+" g":"—","Obergrenze"),
+      mktTile("Timeouts im letzten Lauf",last ? String(last.timeouts) : "—",last ? repBegin(last.begin) : "Noch keiner")),
     ...(report?.error ? [el("p",{class:"ux-warning"},report.error)] : []),
     ...(market?.error ? [el("p",{class:"ux-warning"},market.error)] : []),
     el("div",{class:"ux-grid"},
@@ -176,19 +197,17 @@ async function studioHome() {
           studioButton("Öffnen",()=>goTo({view:"editor",sequence:s.name})),studioStartButton(s)])),
         nav("Alle Sequenzen","sequences")),
       studioBox("Nächste Schritte",
-        run?.active ? nav("Lauf überwachen","run") : nav("Zum Live-Run","run"),
-        timedOut ? studioButton("Timeouts im letzten Protokoll prüfen",()=>{
+        run?.active ? nav("Lauf überwachen","run") : null,
+        last?.timeouts ? studioButton("Timeouts im letzten Lauf prüfen",()=>{
           setView("report",true,{file:last.file});
         }) : null,
         studioBest(rows),
-        warnings.length ? el("span",{class:"warning"},countText(warnings.length,"Sequenz mit Hinweisen","Sequenzen mit Hinweisen")) : null,
-        nav("Bestand prüfen","check"),nav("Bericht auswerten","report")),
-      studioBox("Markt · letzter Stundenrang",latest ? el("b",{},marketTitle(latest.product||latest.item)+" · "+
-        studioGold(latest.rank_gold??latest.gear)) : "Aktuellen Marktstand öffnen",
-        market?.created ? farmAge(market.created) : "Kein Zeitstempel",nav("Markt öffnen","market")),
-      studioBox("Erste Sequenz",nav("1 · Aufnahme vorbereiten","record"),nav("2 · Scans einrichten","scans"),
-        nav("3 · Blöcke bearbeiten","editor"),nav("4 · Lauf kontrollieren","run"))),
-    ...linkedTips(rows,market),studioOptions());
+        warnings.length ? el("span",{class:"warning"},countText(warnings.length,"Sequenz","Sequenzen")+" mit Lücken") : null,
+        nav("Bestand prüfen","check")),
+      studioBox("Markt · bestes Item, selbst gefarmt",latest ? el("b",{},marketTitle(latest.product||latest.item)+" · "+
+        studioGold(latest.rank_gold??latest.gear)) : null,
+        market?.created ? farmAge(market.created) : "Noch keine Analyse",nav("Markt öffnen","market"))),
+    ...linkedTips(rows,market));
 }
 function studioStartButton(s) {
   if (s.broken) return null;
@@ -199,8 +218,9 @@ function studioStartButton(s) {
     button.disabled = true;
     try {
       const status = await ask("run_status");
-      if (!status || status.active || status.countdown || status.orphaned) {
-        setStatus({kind:"warn",text:"Bitte zuerst den Laufstatus prüfen."}); return;
+      if (!status || status.active || status.countdown) {
+        setStatus({kind:"warn",text:status?.countdown ? "Es ist schon ein Start geplant." : "Es läuft schon eine Sequenz."});
+        return;
       }
       if (SC?.dirty) {
         setStatus({kind:"warn",text:"Bitte zuerst die Scan-Änderungen speichern."});return;
@@ -228,13 +248,51 @@ function studioLibrary(list) {
   return el("div",{class:"ux-line ux-library"},
     farmSelect("Ordner",[["","Alle"],...groups.map(k=>[k,k])],studio.group,v=>{
       studio.group=v; renderSequenceList();
-    }),farmCheck("Nur Favoriten",studio.onlyFavorites,v=>{studio.onlyFavorites=v;renderSequenceList();}),
-    el("small",{},"Ordner gruppieren Sequenzen im Studio. Die Dateien bleiben an ihrem Platz."));
+    }),farmCheck("Nur Favoriten",studio.onlyFavorites,v=>{studio.onlyFavorites=v;renderSequenceList();}));
+}
+/** Gelöschte Sequenzen und die Kopien ganzer Ordner (beim Speichern von Scans, beim
+ * Import) — unter den Karten, denn hier wird gelöscht. */
+function studioRestore() {
+  const body = el("div",{class:"ux-stack"});
+  const box = el("details",{class:"ux-options ux-restore",open:studio.restoreOpen,ontoggle:()=>{
+    if (!box.isConnected) return;
+    studio.restoreOpen = box.open;
+    if (box.open) fill();
+  }},el("summary",{},"Papierkorb & Sicherungen"),body);
+  async function recover(data) {
+    const answer = await ask("work_recover",data);
+    if (!answer?.name) return setStatus({kind:"warn",text:answer?.error||"Zurückholen fehlgeschlagen."});
+    await call("snapshot");
+    setStatus({kind:"ok",text:"„"+answer.name+"“ ist wieder da."});
+    renderSequenceList();
+  }
+  async function fill() {
+    const answer = await ask("sequence_backups");
+    if (!answer || !body.isConnected) return;
+    const {trash,backups} = answer, names = [...new Set(backups.map(b=>b.title))];
+    let name = names.includes(S.name) ? S.name : names[0], id;
+    const pick = el("span",{class:"ux-line"});
+    const stamps = () => {
+      const own = backups.filter(b=>b.title===name);
+      id = own[0]?.id;
+      pick.replaceChildren(farmSelect("Stand",own.map(b=>[b.id,b.date]),id,v=>id=v));
+    };
+    if (names.length) stamps();
+    body.replaceChildren(
+      studioBox("Papierkorb",trash.length ? null : "Leer.",...trash.map(t=>el("div",{class:"ux-line"},
+        el("b",{class:"grow"},t.name),el("small",{title:t.id},"geändert "+sinceText(t.changed)),
+        studioButton("Zurückholen",()=>recover({id:t.id}))))),
+      studioBox("Automatische Sicherungen",answer.error||null,names.length
+        ? el("div",{class:"ux-line"},farmSelect("Sequenz",names.map(n=>[n,n]),name,v=>{name=v;stamps();}),pick,
+            studioButton("Als Kopie zurückholen",()=>recover({backup:id})))
+        : "Noch keine. Sie entstehen beim Speichern von Scans und beim Import."));
+  }
+  return box;
 }
 function studioCardTools(s) {
   const p = studio.prefs, fav=!!p.favorites[s.name];
   const field = el("input",{placeholder:"Ordner zuweisen",value:folderName(s),maxlength:60,
-    "aria-label":"Ordner für "+s.name,onchange:e=>{
+    title:"Gruppiert nur hier im Studio, die Datei bleibt, wo sie ist","aria-label":"Ordner für "+s.name,onchange:e=>{
       p.folders[s.name]=e.target.value.trim();studioSave();renderSequenceList();
     }});
   return el("div",{class:"ux-line ux-card-tools"},
@@ -244,7 +302,7 @@ function studioCardTools(s) {
 }
 function clearBlockFilters() {
   studio.query=""; studio.kind=""; studio.folded.clear();
-  $("ux-board").open=false;
+  $("ux-board").hidden=true;
   if (S) renderPhases();
 }
 function phaseTime(phase) {
@@ -255,10 +313,11 @@ function studioBoard() {
   if (studio.file!==S.file) {
     studio.file=S.file;studio.folded.clear();studio.query="";studio.kind="";
   }
-  const phases=S.phases.filter(p=>p.blocks.length);
-  const summary=el("summary",{},"Blöcke suchen & Phasenübersicht");
-  box.replaceChildren(summary);
-  if (!box.open) return;
+  const phases=S.phases.filter(p=>p.blocks.length),button=$("board-search");
+  button.setAttribute("aria-expanded",String(!box.hidden));
+  button.classList.toggle("on",!box.hidden);
+  box.replaceChildren();
+  if (box.hidden) return;
   const types=new Map(phases.flatMap(p=>p.blocks.map(b=>[b.type,b.label])));
   if (!types.has(studio.kind)) studio.kind="";
   const results=el("div",{class:"ux-results"});
@@ -277,22 +336,22 @@ function studioBoard() {
       if (!hits.length) continue;
       const closed=studio.folded.has(p.index);
       results.append(el("div",{class:"ux-line"},
-        studioButton(p.name+" · "+hits.length+" · "+repDuration(phaseTime(p)),()=>scrollToPhase(p.index),
+        studioButton(p.name+" · "+countText(hits.length,"Block","Blöcke")+" · "+repDuration(phaseTime(p)),()=>scrollToPhase(p.index),
           {class:"btn quiet grow"}),
         studioButton(closed?"Ausklappen":"Einklappen",()=>fold(p,!closed))));
       if (q || studio.kind) for (const b of hits) results.append(studioButton(
         (b.row+1)+" · "+b.label+" "+b.title,()=>{
-          studio.folded.delete(p.index);box.open=false;
+          studio.folded.delete(p.index);box.hidden=true;
           goTo({view:"editor",phase:p.index,row:b.row});
         }));
     }
     if (!results.childElementCount) results.append("Keine passenden Blöcke.");
   }
-  const base=phases.reduce((n,p)=>n+phaseTime(p)*(p.kind==="loop"?S.cycles:1),0);
+  const time=phases.reduce((n,p)=>n+(p.kind==="loop"?phaseTime(p)*(S.cycles||1):S.cycles?phaseTime(p):0),0);
   box.append(el("div",{class:"ux-line"},search,farmSelect("Typ",[["","Alle"],...types],studio.kind,
-    v=>{studio.kind=v;paint();}),studioButton("Zurücksetzen",clearBlockFilters)),
-    el("small",{},(S.cycles?"Geplante Wartezeit gesamt "+repDuration(base):"Endlos")+
-      " · Phasen je Durchlauf, ohne variable Wartezeiten und Aktionen."),results);
+    v=>{studio.kind=v;paint();}),el("small",{title:"Nur eingestellte Wartezeiten, ohne Warten auf Farben"},
+      "Wartezeit "+repDuration(time)+(S.cycles?" gesamt":" je Zyklus")),
+    studioButton("Schliessen",clearBlockFilters)),results);
   paint();
 }
 // Ein Blockzähler gilt für genau einen Durchlauf seiner Phase.
@@ -330,19 +389,6 @@ function studioRun(target,z,now,paused) {
       " · bis ca. "+new Date((now+remaining)*1000).toLocaleTimeString("de-DE") :
       z.cycles?"Noch keine Restzeitschätzung":"Endlos"),
     el("small",{},"Zuletzt beobachtet · "+studio.history.map(h=>h.title).join(" ‹ "))));
-}
-function studioScanSteps() {
-  const root=$("scan-steps");
-  $("ux-scan-end")?.remove();
-  const ready=photoPresent()&&SC.slots.length>0;
-  root.append(el("div",{id:"ux-scan-end",class:"ux-box"},
-    el("b",{},"4 · Erkennung testen"),
-    studioButton("Items erkennen",()=>callScan("scan_recognize"),{class:"btn wide",disabled:!ready}),
-    el("small",{},SC.result ? SC.result.detected+" erkannt · "+SC.result.unknown+" unbekannt" :
-      ready?"Treffer im Bild prüfen.":"Zuerst Aufnahme und Slots einrichten."),
-    el("b",{},"5 · Speichern"),
-    studioButton(SC.dirty?"Jetzt speichern":"Keine offenen Änderungen",()=>callScan("scan_save"),
-      {class:"btn wide",disabled:!SC.dirty}),el("small",{},"Änderungen werden auch automatisch gespeichert.")));
 }
 function studioReset(section) {
   const keys=section.keys.filter(k=>k in C.defaults && !cfgEqual(cfgValue(k),C.defaults[k]));
@@ -397,14 +443,14 @@ function linkedTips(rows,market) {
     const rate=studioRate(relevant);
     const gold=product?.rank_gold??product?.gear;
     const alerts=[];
-    if (!product) alerts.push("Produkt außerhalb der letzten Rangliste.");
+    if (!product) alerts.push("Produkt ausserhalb der letzten Rangliste.");
     if (link.price && product && product.bid==null) alerts.push("Kein Gebot im aktuellen Marktstand.");
     if (link.price && product?.bid!=null && product.bid<link.price) alerts.push("Gebot unter "+repNumber(link.price)+" g.");
     if (relevant.some(r=>r.missing)) alerts.push("Scanwert unvollständig. Für einzelne Items fehlt ein Preis.");
     else if (link.goal && rate!=null && rate<link.goal) alerts.push("Scanwert unter dem Ziel von "+studioGold(link.goal)+".");
     result.push(studioBox(name+" · "+marketTitle(product?.product||link.item),
       "Farmmodell "+studioGold(gold)+" · Scanwert "+studioGold(rate),
-      el("small",{},"Scanwert aller erkannten Items zu aktuellen Preisen, vor Kosten. Kein Verkaufsnachweis."),
+      el("small",{},"Obergrenze: zählt erkannte Items, nicht verkaufte."),
       ...alerts.map(a=>el("b",{class:"ux-warning"},a))));
   }
   return result;
@@ -424,8 +470,8 @@ function studioLinkEditor(name,market,refresh) {
   return studioBox("Marktziele für "+name,
     farmSelect("Produkt",[["","Keine Zuordnung"],...options],link.item,v=>change("item",v)),
     link.item ? farmNumber("Mindestgebot (g)",link.price||"",1e12,v=>change("price",v)):null,
-    link.item ? farmNumber("Scanwert-Ziel (g/h)",link.goal||"",1e12,v=>change("goal",v)):null,
-    el("small",{},"Aus der letzten Stundenrangliste. Hinweise erscheinen beim Öffnen der Übersicht oder des Vergleichs."));
+    link.item ? farmNumber("Scanwert-Ziel (Gold/h)",link.goal||"",1e12,v=>change("goal",v)):null,
+    el("small",{},"Wird ein Ziel verfehlt, steht es in der Übersicht."));
 }
 function studioProblems(rows) {
   const total = key=>rows.reduce((n,r)=>n+(r[key]||0),0);
@@ -460,14 +506,14 @@ function studioDataPoint(nodes,index) {
 function studioPlot(rows,names) {
   const val=r=>studio.metric==="gold"?sessionRate(r):r[studio.metric];
   const data=rows.filter(r=>Number.isFinite(val(r)));
-  if (!data.length) return el("p",{},"Keine Messwerte. Für Gold/h werden erkannte Items mit Marktpreisen und Laufzeit benötigt.");
+  if (!data.length) return el("p",{},studio.metric==="gold" ? "Noch kein Gold/h. Nötig: Analyse im Reiter „Markt“ und ein Lauf mit Item-Scan." : "Noch keine Messwerte.");
   const peak=Math.max(1,...data.map(val));
   const chart=svgEl("svg",{viewBox:"0 0 540 170",role:"group","aria-label":"Sitzungen nach Startzeit"});
   const tip=el("div",{role:"status"});
   const dates=data.map(r=>Date.parse(r.begin.replace(" ","T")));
   const timeScale=dates.every(Number.isFinite) && dates.at(-1)>dates[0];
   const x=i=>30+485*(timeScale?(dates[i]-dates[0])/(dates.at(-1)-dates[0]):(i+.5)/data.length);
-  const box=studioBox("Laufverlauf",chart,el("div",{class:"farm-pair"},sessionDay(data[0]),el("span",{},sessionDay(data.at(-1)))),tip);
+  const box=studioBox("Laufverlauf",chart,el("div",{class:"farm-pair"},...[data[0],data.at(-1)].map(r=>el("span",{},repDay(sessionDay(r))))),tip);
   const dots=[];
   for (const fraction of [0,.5,1]) {
     const y=145-125*fraction;
@@ -496,6 +542,31 @@ function studioPlot(rows,names) {
   dots.forEach((d,i)=>studioDataPoint(dots,i));
   dots.at(-1).onfocus();
   return box;
+}
+/** Läufe der offenen Sequenz ihren Versionen zuordnen: welche war schneller, welche hing?
+ * Die Protokolle kennen die Version nicht, also sagt es der Nutzer (`prefs.reports`). */
+async function studioVersions(target) {
+  const [logs,archive]=await Promise.all([ask("studio_trends"),ask("work_list")]);
+  if (!target.isConnected) return;
+  const rows=(logs?.rows||[]).filter(r=>r.sequence===S.name).reverse();
+  const versions=(archive?.items||[]).filter(v=>v.kind!=="template"&&v.name===S.name);
+  if (!rows.length || !versions.length) return target.append(el("p",{class:"hint"},
+    "Noch keine "+(rows.length?"gesicherten Versionen":"Läufe")+" von „"+S.name+"“."));
+  const links=studio.prefs.reports ||= {},key=r=>JSON.stringify([S.name,r.file,r.begin]);
+  const groups=el("div",{class:"ux-stack"});
+  const compare=()=>groups.replaceChildren(...versions.map(v=>{
+    const runs=rows.filter(r=>links[key(r)]===v.id);
+    const total=k=>runs.reduce((n,r)=>n+(r[k]||0),0);
+    return runs.length ? studioBox(benchVersionName(v),countText(runs.length,"Lauf","Läufe")+" · Ø "+
+      repDuration(total("duration")/runs.length)+" · "+countText(total("timeouts"),"Timeout","Timeouts")+" · "+
+      total("verify_miss")+" ohne Wirkung · "+studioGold(studioRate(runs))) : "";
+  }));
+  compare();
+  target.append(el("p",{class:"hint"},"Welche Version von „"+S.name+"“ lief wann?"),groups,
+    ...rows.map(r=>el("div",{class:"ux-line"},farmSelect(repBegin(r.begin)+" · "+repDuration(r.duration),
+      [["","—"],...versions.map(v=>[v.id,benchVersionName(v)])],links[key(r)],v=>{
+        links[key(r)]=v;studioSave();compare();
+      }),r.timeouts?el("small",{},countText(r.timeouts,"Timeout","Timeouts")):null)));
 }
 async function studioTrends(target) {
   const pending=el("p",{},"Lade Sitzungen …");

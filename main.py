@@ -48,7 +48,7 @@ from autoclicker.handlers import (
     handle_sequence_studio, handle_studio_scans, reload_if_pending,
     start_next_if_pending, COMMANDS, REMOTE_COMMANDS
 )
-from autoclicker.mailbox import fetch_command, discard_command
+from autoclicker.mailbox import fetch_command, discard_command, refuse_command
 from autoclicker.editors.reclick import (
     reclick_add, reclick_heartbeat, reclick_keep, reclick_remove, wants_escape)
 from autoclicker.remote.bot import start_bot
@@ -215,7 +215,11 @@ def _check_commands(state) -> None:
     # für Handler gedacht, die minutenlang auf Konsolen-Eingaben warten. Ein Befehl
     # blockiert nicht — er lädt höchstens eine Datei und startet einen Thread.
     # Würde hier geflusht, verschluckte ein zufällig gleichzeitiger Tastendruck.
-    run_safely(f"Befehl '{name}' aus dem Studio", fn, state, command["arguments"])
+    state.refusal = ""
+    if not run_safely(f"Befehl '{name}' aus dem Studio", fn, state, command["arguments"]):
+        state.refusal = "Fehler im Hauptprozess. Details stehen in der Konsole."
+    if state.refusal:
+        refuse_command(command, state.refusal)
 
 
 # Ob ESC gerade der Klick-Runde gehört (`_sync_escape`).
@@ -292,7 +296,7 @@ def _report_remote() -> None:
                   f"{len(settings.users)} Person(en) freigegeben", 'magenta'))
 
 
-def run_safely(what: str, fn, *arguments) -> None:
+def run_safely(what: str, fn, *arguments) -> bool:
     """Führt einen Hotkey-Handler oder Studio-Befehl aus — ein Fehler darin
     beendet NICHT den Hauptprozess.
 
@@ -302,14 +306,17 @@ def run_safely(what: str, fn, *arguments) -> None:
     Zusammenfassung, im Studio als „kein Hauptprozess". Ein Fehler in EINEM
     Editor ist kein Grund, alles andere mitzunehmen; gemeldet wird er mit
     Stack im Logger. `KeyboardInterrupt` und `SystemExit` gehen weiter durch.
+    True, wenn es ohne Fehler durchlief.
     """
     try:
         fn(*arguments)
+        return True
     except PlatformError as error:
         print(err(f"Systemaktion fehlgeschlagen: {error}"))
     except Exception as error:                                   # noqa: BLE001
         logging.getLogger("autoclicker").exception(f"{what} fehlgeschlagen")
         print(err(f"{what} fehlgeschlagen: {type(error).__name__}: {error}"))
+    return False
 
 
 def _studio_opens_on_start(state) -> bool:
@@ -403,7 +410,8 @@ def main() -> int:
         return 2
 
     # Ordner erstellen
-    ensure_sequences_dir()
+    from autoclicker.persistence.transactions import recover_pending
+    recover_pending(ensure_sequences_dir())
     init_directories()
 
     # Start-Durchgang: alle JSON-Dateien aufs aktuelle Format heben, BEVOR etwas
@@ -465,11 +473,12 @@ def _report_llm(state) -> None:
     if not state.config.llm_enabled:
         return
     try:
-        from autoclicker.llm_vision import test_connection
+        from autoclicker.llm_vision import start_warmup, test_connection
         provider = state.config.llm_provider
-        ok, msg = test_connection(provider)
+        ok, msg = test_connection(provider, state.config.llm_endpoint, state.config.llm_model)
         if ok:
             print(col(f"[LLM] {provider} verbunden: {msg}", 'green'))
+            start_warmup(state.config)
         else:
             provider_name = "LM Studio" if provider == "lmstudio" else "Ollama"
             print(warn(f"[LLM] {provider_name} nicht erreichbar! {msg}"))

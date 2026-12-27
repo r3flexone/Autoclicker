@@ -579,6 +579,37 @@ def _template_confidence(img_cv, template_cv) -> tuple:
     return max_val, max_loc
 
 
+# Ab hier zeigen zwei frische Lernbilder denselben Gegenstand. Gemessen an 69 gelernten
+# Vorlagen eines Bestands: verschiedene kamen höchstens auf 0,78, dieselben in zwei
+# Slots liegen bei 0,88 bis 0,97. Strenger als `min_confidence` beim Scan, denn hier
+# verschwände ein Item, das es noch gar nicht gibt.
+SAME_ITEM_CONFIDENCE = 0.85
+# So weit dürfen die mittleren Farben auseinanderliegen. Der Vergleich rechnet
+# Helligkeit heraus: zwei gleich geformte Teile aus Platin und Titan wären sonst eins.
+SAME_ITEM_COLOR = 25
+
+
+def same_item(first: 'Image.Image', second: 'Image.Image') -> bool:
+    """Zeigen zwei Lernbilder (mit Hintergrundmaske) dasselbe Item?
+
+    Verglichen wird in beide Richtungen: jede Maske sagt nur, wo IHR Item sitzt, und
+    ein kleines Symbol passt oft gut auf einen Ausschnitt eines grossen.
+    """
+    if not OPENCV_AVAILABLE or not NUMPY_AVAILABLE or first.size != second.size:
+        return False
+    a, b = (cv2.cvtColor(np.array(img.convert("RGBA")), cv2.COLOR_RGBA2BGRA) for img in (first, second))
+    means = []
+    for picture in (a, b):
+        shown = picture[:, :, 3] > 127
+        if not shown.any():
+            return False
+        means.append(tuple(picture[shown][:, :3].mean(axis=0)))
+    if color_distance(*means) > SAME_ITEM_COLOR:
+        return False
+    return all(_template_confidence(np.ascontiguousarray(img[:, :, :3]), template)[0] >= SAME_ITEM_CONFIDENCE
+               for img, template in ((a, b), (b, a)))
+
+
 def get_color_name(rgb: tuple) -> str:
     """Gibt einen ungefähren Farbnamen für RGB zurück."""
     r, g, b = rgb

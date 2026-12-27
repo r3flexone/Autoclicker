@@ -451,7 +451,7 @@ def run():
 
         # --- Farbfrage: die Stelle hat eine andere Farbe als der Punkt ---
         f.click_text("#tools-left button", "Kalibrieren")
-        expect("gesamte gespeicherte Bestand" in f.text("#tools-middle"),
+        expect("alle gespeicherten Sequenzen und Scans" in f.text("#tools-middle"),
                "der Bezug fehlt beim Kalibrieren")
         f.click("#tools-middle .tools-ref button")
         expect(f.count(".tools-color-question") == 1, "keine Farb-Rueckfrage")

@@ -20,8 +20,7 @@ from ...models import (
     ELSE_SKIP,
     ELSE_SKIP_CYCLE,
     SCAN_MODE_ALL,
-    SCAN_MODE_BEST,
-    SCAN_MODE_EVERY,
+    VALID_SCAN_MODES,
     SequenceStep,
     WaitCondition,
     block_type,
@@ -51,7 +50,6 @@ TRIGGER_NONE = "none"
 TRIGGER_PRESENT = "present"
 TRIGGER_GONE = "gone"
 
-SCAN_MODES = [SCAN_MODE_ALL, SCAN_MODE_BEST, SCAN_MODE_EVERY]
 ELSE_ACTIONS = [ELSE_SKIP, ELSE_SKIP_CYCLE, ELSE_RESTART, ELSE_CLICK, ELSE_KEY]
 
 # Welches Feld hält den Namen eines Scan-Blocks? Ein Scan-Block mit leerem Namen
@@ -74,7 +72,7 @@ _FIELDS = {
     "delay_max": lambda v: (float(v) if float(v or 0) > 0 else None),
     "key_press": lambda v: (str(v).strip() or None),
     "item_scan": lambda v: str(v or ""),
-    "item_scan_mode": lambda v: (str(v) if v in SCAN_MODES else SCAN_MODE_ALL),
+    "item_scan_mode": lambda v: (str(v) if v in VALID_SCAN_MODES else SCAN_MODE_ALL),
     "icon_scan": lambda v: str(v or ""),
     "boss_scan": lambda v: str(v or ""),
     "boss_watcher": lambda v: str(v or ""),
@@ -143,10 +141,11 @@ def _same_value(a, b) -> bool:
     return a == b
 
 
-def _mtime(path) -> Optional[float]:
-    """Zeitstempel einer Datei — `None`, wenn es sie (noch) nicht gibt."""
+def _mtime(path) -> Optional[tuple[int, int, int]]:
+    """Auch einen atomaren Austausch mit gleichem Zeitstempel erkennen."""
     try:
-        return Path(path).stat().st_mtime
+        stamp = Path(path).stat()
+        return stamp.st_mtime_ns, stamp.st_size, stamp.st_ino
     except OSError:
         return None
 

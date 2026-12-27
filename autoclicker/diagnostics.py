@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from .models import AutoClickerState
+from .models import AutoClickerState, BOSS_ACTION_SCAN
 from .persistence import sequence_templates_dir
 from .utils import col, err, hint, info, ok, warn
 from .winapi import get_virtual_desktop
@@ -133,10 +133,16 @@ def _check_detection(state: AutoClickerState, report: CheckReport) -> None:
                        for b in state.boss_library]
         candidates += [(f"Icon-Scan '{c.name}'", c, _scan_target("icon", c.name))
                        for c in state.icon_scans.values()]
+        existing = set(state.item_scans)
         items = [(f"Item '{i.name}' (Scan '{scan.name}')", i, _scan_target("item", scan.name))
                  for scan in state.item_scans.values() for i in scan.items]
 
     for who, profile, target in candidates:
+        action_scan = getattr(profile, "action_scan", None)
+        if action_scan and profile.action == BOSS_ACTION_SCAN and action_scan not in existing:
+            report.add_finding(LEVEL_HINT, who,
+                          f"Item-Scan '{action_scan}' für die Boss-Aktion gibt es nicht",
+                          "im Scans-Reiter einen vorhandenen Item-Scan wählen", target)
         if not profile.template and not profile.marker_colors:
             report.add_finding(LEVEL_ERROR, who,
                           "weder Template noch Farb-Marker — wird nie erkannt",
@@ -169,12 +175,8 @@ def _check_scans(state: AutoClickerState, report: CheckReport) -> None:
                           target=target)
     report.checked.append(f"{len(scans)} Item-Scan(s)")
 
-    # **`default_scan` ist die fünfte Referenz auf einen Scan-Namen** — und die
-    # einzige, die nicht in einem Schritt steht, sondern in einer Boss-Scan-Datei.
-    # `_check_sequences()` sieht deshalb nur die vier im Schritt; diese fiel
-    # durch, obwohl `runtime/steps.py` sie bei „kein Boss erkannt" wirklich
-    # ausführt: `execute_item_scan(state, config.default_scan)`. Zeigt sie ins
-    # Leere, tut der Fallback nichts und sagt es nicht.
+    # Bei „kein Boss erkannt" führt die Laufzeit den Fallback des Scans aus.
+    # Die einzelnen Boss-Aktionen prüft `_check_detection()`.
     with state.lock:
         boss_scans = list(state.boss_scans.values())
     existing = {cfg.name for cfg in scans}

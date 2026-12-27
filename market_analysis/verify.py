@@ -29,14 +29,14 @@ try:
     from . import analysis as ma  # noqa: E402
     from . import config as conf  # noqa: E402
     from .pricing import (  # noqa: E402
-        cook_rest_chain, effective_sell_price, resolve_chain, use_own_drops,
+        cook_rest_chain, effective_sell_price, resolve_chain,
     )
     from .recipes import skill_cfg  # noqa: E402
 except ImportError:
     import analysis as ma  # type: ignore  # noqa: E402
     import config as conf  # type: ignore  # noqa: E402
     from pricing import (  # type: ignore  # noqa: E402
-        cook_rest_chain, effective_sell_price, resolve_chain, use_own_drops,
+        cook_rest_chain, effective_sell_price, resolve_chain,
     )
     from recipes import skill_cfg  # type: ignore  # noqa: E402
 
@@ -199,7 +199,7 @@ def describe(skill_name: str, raw: dict, market_map: dict, item_info_map: dict,
         return
     chain = (cook_rest_chain if item_id in cooking else resolve_chain)(
         item_id, market_map, recipe_by_output, fish_to_cooked, item_info_map)
-    chain = use_own_drops(chain, item_id, market_map, recipe_by_output, item_info_map)
+    chain = ma.choose_drop_route(chain, item_id, market_map, recipe_by_output, item_info_map)
     total_ms, cost, steps = chain.time_ms, chain.costs, chain.steps_list
     if total_ms <= 0:
         return
@@ -334,11 +334,12 @@ def main():
     ma.correct_recipe_prices(recipes, market_map, item_info_map)
     recipe_by_output = ma.build_recipe_by_output(recipes)
     fish_to_cooked = ma.build_fish_to_cooked_map(recipes, recipe_by_output)
-    chain = ma.build_chain_df(recipe_by_output, market_map, item_info_map, fish_to_cooked)
+    requested = {raw.get("ItemReward") for _, raw in found}
+    chain = ma.build_chain_df(recipe_by_output, market_map, item_info_map, fish_to_cooked,
+                              measure_drops=requested)
     measurements = {}
     cooking = set()
     if not chain.empty:
-        requested = {raw.get("ItemReward") for _, raw in found}
         cook = ma.build_chain_df(recipe_by_output, market_map, item_info_map, fish_to_cooked, True)
         chain = ma.choose_fish_routes(
             chain, cook[cook["ItemID"].isin(requested)] if not cook.empty else cook)

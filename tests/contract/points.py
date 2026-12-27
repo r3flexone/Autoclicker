@@ -266,7 +266,7 @@ try:
                                        default_scan="beutel")
         _br.icon_scans["lupe"] = _ISC(name="lupe", owner_sequence="Ref")
         _br.open_scan, _br.boss_open, _br.icon_open = "beutel", "wache", "lupe"
-        _br._detection_save()
+        _br.scan_save()
         _br.scan_set({"name": "beutel", "field": "name", "value": "tasche"})
         _br.boss_scan_set({"name": "wache", "field": "name", "value": "drache"})
         _br.icon_set({"name": "lupe", "field": "name", "value": "brille"})
@@ -292,7 +292,7 @@ try:
     # durch; blieb die alte Datei liegen, stand der Scan nach dem naechsten
     # Oeffnen zweimal da - und der Block lief gegen die alte.
     with _cl_ref.redirect_stdout(_io_ref.StringIO()):
-        _br._detection_save()
+        _br.scan_save()
         _br2 = _SB(_SEQ(name="Ref"), _br.filepath, "sequences")
         _br2._scan_load()
     check("die alte Boss-Datei bleibt nicht liegen",

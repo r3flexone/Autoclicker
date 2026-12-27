@@ -43,8 +43,15 @@ def setup():
     mock_screen(image)
 
     file = Path("catalog.json").resolve()
-    file.write_text(json.dumps({"items": {
+    from autoclicker.catalog import MARKET_CATALOG
+    from tools.catalog import GAME_URL
+    file.write_text(json.dumps({"_quelle": GAME_URL, "_erzeugt": "2020-01-01T00:00:00Z", "items": {
         "Citadel Helmet": {"kategorie": "Helm", "wert": 15000},
+    }}), encoding="utf-8")
+    # Nur der Marktlauf kennt den zweiten Helm. Beide müssen im Scan ankommen.
+    market = Path(MARKET_CATALOG)
+    market.parent.mkdir(parents=True, exist_ok=True)
+    market.write_text(json.dumps({"_source": GAME_URL, "_erzeugt": "2021-01-01T00:00:00Z", "items": {
         "Centaurs Helmet": {"kategorie": "Helm", "wert": 20000},
     }}), encoding="utf-8")
     cfgmod.CONFIG.scan_catalog_file = str(file)
@@ -114,6 +121,8 @@ def run():
         expect(b.scans["Inventar"].use_catalog is True,
                "der Klick auf den Schalter kam nicht in der Bruecke an")
 
+        # Eingeordnet werden Items, also steht der Knopf über ihrer Liste.
+        f.click_text("#scan-insp .tabs button", "Items")
         expect(buttons(f) == 1,
                "der Katalog-Knopf fehlt, obwohl der Scan den Katalog benutzt")
         f.image("katalog_knopf")
@@ -165,8 +174,24 @@ def run():
         # Fehler, den die Vertragssuite nicht sehen kann: dort steht
         # `cfgAction(` im Quelltext und ist trotzdem wirkungslos.
         f.tab("settings")
+        from autoclicker import llm_stats
+        from autoclicker.config import CONFIG
+        f.page.fill("#cfg-search", "llm_")
+        f.page.wait_for_selector("#llm-stats .llm-metrics strong")
+        llm_stats.request(CONFIG.llm_provider, CONFIG.llm_model, 420, {"usage": {"total_tokens": 713}})
+        llm_stats.detection(CONFIG.llm_provider, CONFIG.llm_model, True)
+        f.click("#llm-stats button")
+        f.page.wait_for_function("document.querySelector('#llm-stats').textContent.includes('713')")
+        expect("100 %" in f.text("#llm-stats") and "0,42 s" in f.text("#llm-stats"),
+               "Statistik zeigt Erkennungsquote oder Antwortzeit falsch")
+        expect("Modell beim Start vorwärmen" in f.text("#cfg-fields") and
+               "Referenzbilder vergleichen" in f.text("#cfg-fields") and
+               "Items in zwei Schritten benennen" in f.text("#cfg-fields"),
+               "LLM-Optionen fehlen in den Einstellungen")
         f.page.fill("#cfg-search", "Item-Katalog")
         f.settle()
+        expect("2 Items · 0 Gegner · aus der Marktanalyse" in f.text("#cfg-fields"),
+               "der ergänzte Katalog und seine Quelle fehlen am Feld")
         button = f.page.locator("#cfg-fields button",
                                 has_text="Katalog aus der Spiel-API holen")
         expect(button.count() == 1,

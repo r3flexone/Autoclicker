@@ -51,6 +51,8 @@ STUDIO_LAST_SEQUENCE_FILE: str = ".studio-sequence.json"
 # denselben Gründen hier oben wie die Statusdatei — und ist wie sie kein Bestand,
 # sondern ein Briefkasten, der beim Lesen geleert wird.
 COMMAND_FILE: str = ".command.json"
+# Die Absage auf den letzten Befehl, falls es eine gab.
+COMMAND_ANSWER_FILE: str = ".command-answer.json"
 
 # Wohin die Maus nach einem Scan-Block geht (`scan_mouse_after`). Ein Scan
 # klickt, was er findet, und der Zeiger bleibt auf dem letzten Treffer stehen —
@@ -198,7 +200,7 @@ class AppConfig:
     # Leer = aus: dann entscheidet wie bisher die von Hand gesetzte Item-Prioritaet.
     scan_market_value_file: str = "market_analysis/output/marktwert.json"
     # Pfad zum Item-/Gegner-Katalog aus der Spiel-API (schreibt tools/catalog.py).
-    # Leer = aus: dann bleibt das Benennen frei und die Kategorie Handarbeit.
+    # Leer = Katalog aus der Marktanalyse, falls vorhanden. Aktivierung je Scan.
     scan_catalog_file: str = ""
     scan_slot_hsv_tolerance: int = 25               # HSV-Toleranz für Slot-Erkennung
     scan_slot_inset: int = 10                       # Pixel-Einzug vom Slot-Rand
@@ -220,6 +222,9 @@ class AppConfig:
     llm_async: bool = False                         # Boss-Scan/Watcher im Hintergrund-Thread (Sequenz läuft parallel)
     llm_boss_prompt: Optional[str] = None           # Custom-Prompt für Boss-Erkennung
     llm_reasoning: bool = False                      # Reasoning/Thinking aktivieren wenn Modell es unterstützt
+    llm_warmup: bool = False                         # Ein neutrales Testbild beim Programmstart senden
+    llm_two_stage: bool = True                       # Zuerst Gegenstandsart, dann Variante bestimmen
+    llm_references: bool = True                      # Separat benannte Vorlagen desselben Scans vergleichen
     llm_max_tokens: int = 0                          # Max. Antwort-Tokens (0 = Auto: 128 / 2048 mit Reasoning)
     llm_debug: bool = False                          # Jede LLM-Antwort roh in die Konsole schreiben (Prompt, JSON, extrahierter Text)
     llm_watcher_interval: float = 5.0               # Boss-Watcher Prüf-Intervall in Sekunden
@@ -423,7 +428,7 @@ _CONFIG_SECTIONS = [
     ("LLM (Boss-Erkennung)", [
         "llm_enabled", "llm_provider", "llm_endpoint", "llm_model",
         "llm_timeout", "llm_retry_count", "llm_async", "llm_reasoning", "llm_max_tokens", "llm_boss_prompt",
-        "llm_debug",
+        "llm_warmup", "llm_two_stage", "llm_references", "llm_debug",
         "llm_watcher_interval", "llm_watcher_max_scans", "llm_watcher_timeout",
         "boss_learn_global",
     ]),

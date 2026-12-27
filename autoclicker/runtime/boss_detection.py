@@ -44,6 +44,37 @@ logger = logging.getLogger("autoclicker")
 # BOSS-SCAN AUSFÜHRUNG
 # =============================================================================
 
+class BossScanContext:
+    """Bindet eine Antwort an genau den Lauf, die Sequenz und den Scan der Anfrage.
+
+    Eine gestoppte Anfrage kann nach dem Aufräumen des Workers zurückkehren.
+    Auch ein neu geladener Scan gleichen Namens gehört dann jemand anderem.
+    """
+
+    def __init__(self, state: AutoClickerState, name: str):
+        self.state = state
+        self.name = name
+        with state.lock:
+            self.sequence = state.active_sequence
+            self.owner = self.sequence.name if self.sequence else ""
+            self.scan = state.boss_scans.get(name)
+            self.started = state.start_time
+            self.running = state.is_running
+
+    def current(self) -> bool:
+        with self.state.lock:
+            return self.current_locked()
+
+    def current_locked(self) -> bool:
+        """Prüft unter state.lock, auch direkt vor dem Lernen im selben Lock."""
+        state = self.state
+        return (not state.stop_event.is_set() and not state.quit_event.is_set()
+                and state.active_sequence is self.sequence
+                and (self.sequence is None or self.sequence.name == self.owner)
+                and state.boss_scans.get(self.name) is self.scan
+                and state.start_time == self.started and state.is_running == self.running)
+
+
 @dataclass
 class _BossScanSnapshot:
     """Was ein Boss-Scan braucht, eingefroren unter Lock — der Editor kann
@@ -64,8 +95,9 @@ def execute_boss_scan(state: AutoClickerState, config_name: str) -> tuple[bool, 
     Returns:
         (found, boss_profile) - True + BossProfile wenn Boss erkannt, sonst (False, None).
     """
+    context = BossScanContext(state, config_name)
     snap = _boss_scan_snapshot(state, config_name)
-    if snap is None:
+    if snap is None or not context.current():
         return False, None
     debug = is_log_debug(state)
 
@@ -85,8 +117,10 @@ def execute_boss_scan(state: AutoClickerState, config_name: str) -> tuple[bool, 
                   f"{len(snap.bosses)} Bosse{tag_str}"))
 
     for detect in _boss_detectors(state, snap, img, debug, ocr_active, llm_active):
+        if not context.current():
+            return False, None
         boss = detect()
-        if boss is not None:
+        if boss is not None and context.current():
             return True, boss
     if debug:
         print(dbg("  → Kein Boss erkannt"))
@@ -151,7 +185,8 @@ def _boss_detectors(state: AutoClickerState, snap: _BossScanSnapshot, img, debug
 # =============================================================================
 
 def _handle_new_boss(state: AutoClickerState, config: BossScanConfig,
-                      name: str, source: str, debug: bool) -> BossProfile | None:
+                      name: str, source: str, debug: bool,
+                      context: BossScanContext | None = None) -> BossProfile | None:
     """Speichert einen neu entdeckten Boss und merkt ihn zur Bestätigung am Sequenz-Ende vor.
 
     Returns:
@@ -159,12 +194,17 @@ def _handle_new_boss(state: AutoClickerState, config: BossScanConfig,
     """
     from ..persistence import save_boss_scan, save_boss_library
 
-    learn_to_library = state.config.boss_learn_global
+    context = context or BossScanContext(state, config.name)
 
     # Check und Append atomar im selben Lock-Block — sonst kann zwischen Prüfung
     # und Mutation ein paralleler Pfad (Sync-Scan + Async-Watcher) denselben Boss
     # doppelt anhängen (TOCTOU).
     with state.lock:
+        if not context.current_locked() or (context.scan is not None and context.scan is not config):
+            return None
+        if config.owner_sequence and config.owner_sequence != context.owner:
+            return None
+        learn_to_library = state.config.boss_learn_global
         existing_names = ({b.name for b in config.bosses}
                           | {b.name for b in state.boss_library})
         already_pending = any(n == name for _, n, _ in state.pending_new_bosses)
@@ -181,11 +221,11 @@ def _handle_new_boss(state: AutoClickerState, config: BossScanConfig,
             target = f"Scan '{config.name}'"
         state.pending_new_bosses.append((target, name, source))
 
-    print(col(f"[{source}] Neuer Boss entdeckt: '{name}' — gespeichert in {target}", "green"))
     if learn_to_library:
-        save_boss_library(state)
+        save_boss_library(state, owner=context.owner)
     else:
         save_boss_scan(config)
+    print(col(f"[{source}] Neuer Boss entdeckt: '{name}' — gespeichert in {target}", "green"))
 
     if debug:
         print(dbg(f"  → {source}: Neuer Boss '{name}' gespeichert (Aktion: skip, Bestätigung ausstehend)"))
@@ -230,12 +270,22 @@ class _DetectionRun:
     max_attempts: int
     warm_tried: bool = False      # der Aufwärm-Versuch des LLM gilt einmal je Scan
 
+    def __post_init__(self):
+        self.context = BossScanContext(self.state, self.config.name)
+
+    def current(self) -> bool:
+        return ((self.context.scan is None or self.context.scan is self.config)
+                and (not self.config.owner_sequence or self.config.owner_sequence == self.context.owner)
+                and self.context.current())
+
     def image(self, first_img, attempt: int, what: str):
         """Das Bild für einen Versuch: beim ersten das schon aufgenommene, danach ein neues."""
+        if not self.current():
+            return None
         current = first_img if attempt == 1 else take_screenshot(self.config.scan_region)
         if current is None and self.debug:
             print(dbg(f"  → {what} Versuch {attempt}/{self.max_attempts}: Screenshot fehlgeschlagen"))
-        return current
+        return current if self.current() else None
 
     def known(self, name: str) -> Optional[BossProfile]:
         return next((boss for boss in self.bosses if boss.name == name), None)
@@ -299,6 +349,8 @@ def _ocr_attempt(run: _DetectionRun, detect, img, attempt: int) -> tuple[Optiona
         min_confidence=threshold,
         new_boss_min_confidence=_OCR_MIN_BOSS_CONFIDENCE,
     )
+    if not run.current():
+        return None, True
     if run.debug:
         print(dbg(f"  → OCR-Text: '{raw_text}' ({duration:.0f}ms)" if raw_text
                   else f"  → OCR: kein Text erkannt ({duration:.0f}ms)"))
@@ -310,7 +362,7 @@ def _ocr_attempt(run: _DetectionRun, detect, img, attempt: int) -> tuple[Optiona
         return boss, True
     if new_candidate:
         # Hohe Konfidenz aber unbekannter Name — sofort speichern, nicht weiter retry
-        return _handle_new_boss(run.state, run.config, new_candidate, "OCR", run.debug), True
+        return _handle_new_boss(run.state, run.config, new_candidate, "OCR", run.debug, run.context), True
     return None, False
 
 
@@ -339,8 +391,9 @@ def _execute_llm_boss_detection(state: AutoClickerState, config: BossScanConfig,
         if current_img is None:
             break
         success, response, duration = _llm_answer(run, current_img, attempt)
-        if not success:
-            if debug:
+        current = run.current()
+        if not current or not success:
+            if debug and current:
                 print(dbg(f"  → LLM-Fehler: {response} ({duration:.0f}ms)"))
             break
         if debug:
@@ -375,6 +428,8 @@ def _llm_answer(run: _DetectionRun, img, attempt: int) -> tuple[bool, str, float
                   f"{cfg.llm_model or 'Standard'})..."))
 
     def ask(limit):
+        if not run.current():
+            return False, "Boss-Scan abgebrochen", 0.0
         return analyze_image(
             img=img,
             provider=cfg.llm_provider,
@@ -388,7 +443,7 @@ def _llm_answer(run: _DetectionRun, img, attempt: int) -> tuple[bool, str, float
         )
 
     success, response, duration = ask(cfg.llm_timeout)
-    if success or not is_timeout(response) or run.warm_tried:
+    if success or not run.current() or not is_timeout(response) or run.warm_tried:
         return success, response, duration
     run.warm_tried = True
     if run.debug:
@@ -399,13 +454,15 @@ def _llm_answer(run: _DetectionRun, img, attempt: int) -> tuple[bool, str, float
 
 def _llm_boss(run: _DetectionRun, name: str, is_new: bool, attempt: int) -> Optional[BossProfile]:
     """Das Profil zu einem erkannten Namen — bekannt, neu angelegt oder schon vorgemerkt."""
+    if not run.current():
+        return None
     boss = None if is_new else run.known(name)
     if boss is not None:
         if run.debug:
             print(dbg(f"  → LLM: {boss.name} ERKANNT! (Versuch {attempt})"))
         return boss
     # Neuer Boss — über gemeinsamen Handler speichern und zur Bestätigung vormerken
-    new_boss = _handle_new_boss(run.state, run.config, name, "LLM", run.debug)
+    new_boss = _handle_new_boss(run.state, run.config, name, "LLM", run.debug, run.context)
     if new_boss is not None:
         return new_boss
     # Falls _handle_new_boss None zurückgab (Name schon bekannt oder vorgemerkt),
@@ -414,6 +471,8 @@ def _llm_boss(run: _DetectionRun, name: str, is_new: bool, attempt: int) -> Opti
     # die Suche allein in config.bosses ging in dem Fall ins Leere und der
     # Scan meldete "kein Boss", obwohl er den Namen gerade erkannt hatte.
     with run.state.lock:
+        if not run.context.current_locked():
+            return None
         candidates = list(run.config.bosses) + list(run.state.boss_library)
     return next((boss for boss in candidates if boss.name == name), None)
 
@@ -512,11 +571,7 @@ def _act_scan(ctx: _ActionContext) -> bool:
 
 def _act_click(ctx: _ActionContext) -> bool:
     ctx.status(f"{ctx.subject} → Klick ({ctx.x},{ctx.y})")
-    if not safe_click(ctx.state, ctx.x, ctx.y, label=ctx.label):
-        return False
-    with ctx.state.lock:
-        ctx.state.total_clicks += 1
-    return True
+    return safe_click(ctx.state, ctx.x, ctx.y, label=ctx.label)
 
 
 def _act_key(ctx: _ActionContext) -> bool:
@@ -599,18 +654,24 @@ def _boss_async_thread(state: AutoClickerState, step: SequenceStep,
     state.input_lock in safe_click/safe_key garantiert: Worker und dieser Thread
     können nie gleichzeitig SetCursorPos+SendInput senden (echte Mutual-Exclusion).
     """
+    context = BossScanContext(state, step.boss_scan or step.boss_watcher)
     debug = is_log_debug(state)
     try:
+        if not context.current():
+            return
         if step.boss_scan:
-            boss = _async_single_scan(state, step, step_num, total_steps, phase, debug)
+            boss = _async_single_scan(context, step, step_num, total_steps, phase, debug)
         else:
-            boss = _async_watch(state, step.boss_watcher, debug)
+            boss = _async_watch(context, step.boss_watcher, debug)
         if boss is None or not _async_gate(state, "Async-Boss-Aktion pausiert..."):
             return
         # Boss erkannt → Aktion ausführen
-        _execute_boss_action(state, boss, step_num, total_steps, phase, debug)
+        if context.current():
+            _execute_boss_action(state, boss, step_num, total_steps, phase, debug)
 
     except Exception as e:
+        if not context.current():
+            return
         detail = f"{type(e).__name__}: {e}"
         logger.exception("Asynchrone Boss-Erkennung fehlgeschlagen")
         log_event(state, "boss_async_error", detail=detail,
@@ -618,12 +679,15 @@ def _boss_async_thread(state: AutoClickerState, step: SequenceStep,
         print(err(f"  -> Asynchrone Boss-Erkennung fehlgeschlagen: {detail}"))
 
 
-def _async_single_scan(state: AutoClickerState, step: SequenceStep, step_num: int,
+def _async_single_scan(context: BossScanContext, step: SequenceStep, step_num: int,
                        total_steps: int, phase: str, debug: bool) -> Optional[BossProfile]:
     """Ein Boss-Scan im Hintergrund; ohne Treffer greift das ELSE (nur click/key)."""
-    if not _async_gate(state, f"Async-Scan '{step.boss_scan}' pausiert..."):
+    state = context.state
+    if not _async_gate(state, f"Async-Scan '{step.boss_scan}' pausiert...") or not context.current():
         return None
     found, boss = execute_boss_scan(state, step.boss_scan)
+    if not context.current():
+        return None
     if found and boss:
         return boss
     # Für else_config: skip/skip_cycle/restart greifen zu spät (Sequenz
@@ -632,18 +696,21 @@ def _async_single_scan(state: AutoClickerState, step: SequenceStep, step_num: in
     return None
 
 
-def _async_watch(state: AutoClickerState, watcher_name: str, debug: bool) -> Optional[BossProfile]:
+def _async_watch(context: BossScanContext, watcher_name: str, debug: bool) -> Optional[BossProfile]:
     """Watcher-Schleife bis Boss erkannt oder Limit erreicht."""
+    state = context.state
     interval = state.config.llm_watcher_interval
     max_scans = state.config.llm_watcher_max_scans
     timeout = state.config.llm_watcher_timeout
     scan_count = 0
     start_time = time.time()
-    while not state.stop_event.is_set():
-        if not _async_gate(state, f"Async-Watcher '{watcher_name}' pausiert..."):
+    while context.current():
+        if not _async_gate(state, f"Async-Watcher '{watcher_name}' pausiert...") or not context.current():
             return None
         scan_count += 1
         found, boss = execute_boss_scan(state, watcher_name)
+        if not context.current():
+            return None
         if found and boss:
             return boss
         elapsed = time.time() - start_time
@@ -670,9 +737,12 @@ def _maybe_execute_async_else(state: AutoClickerState, step: SequenceStep,
     ec = step.else_config
     if ec is None or ec.action not in (ELSE_CLICK, ELSE_KEY):
         return
+    context = BossScanContext(state, step.boss_scan)
     if not _async_gate(state, "Async-Else-Aktion pausiert..."):
         return
     if ec.delay > 0 and state.stop_event.wait(ec.delay):
+        return
+    if not context.current():
         return
     if ec.action == ELSE_CLICK:
         if not ec.has_click_target:
@@ -692,18 +762,21 @@ def _maybe_execute_async_else(state: AutoClickerState, step: SequenceStep,
 def _spawn_boss_async(state: AutoClickerState, step: SequenceStep,
                       step_num: int, total_steps: int, phase: str) -> None:
     """Startet _boss_async_thread wenn kein Thread bereits läuft."""
-    if state.llm_thread and state.llm_thread.is_alive():
-        if is_log_debug(state):
-            print(dbg("  → LLM-Async: vorheriger Thread noch aktiv, übersprungen"))
-        return
-    t = threading.Thread(
-        target=_boss_async_thread,
-        args=(state, step, step_num, total_steps, phase),
-        daemon=True,
-        name="llm-boss-async",
-    )
-    state.llm_thread = t
-    t.start()
+    with state.lock:
+        if state.stop_event.is_set() or state.quit_event.is_set():
+            return
+        if state.llm_thread and state.llm_thread.is_alive():
+            if is_log_debug(state):
+                print(dbg("  → LLM-Async: vorheriger Thread noch aktiv, übersprungen"))
+            return
+        t = threading.Thread(
+            target=_boss_async_thread,
+            args=(state, step, step_num, total_steps, phase),
+            daemon=True,
+            name="llm-boss-async",
+        )
+        state.llm_thread = t
+        t.start()
 
 
 # =============================================================================
@@ -716,7 +789,7 @@ def _should_run_async(state: AutoClickerState, config_name: Optional[str]) -> bo
     Vorher genügte globales llm_async+llm_enabled, was Template/Marker-Watcher
     unnötig in den Hintergrund-Thread schickte.
     """
-    if not state.config.llm_async or not state.config.llm_enabled:
+    if state.block_test_active or not state.config.llm_async or not state.config.llm_enabled:
         return False
     if not config_name:
         return False

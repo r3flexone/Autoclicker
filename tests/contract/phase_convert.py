@@ -54,11 +54,11 @@ try:
     _b.select({"phase": 0, "row": 1})
     _snap = _b.phase_convert({"phase": 0, "to": "loop"})
     check("aus START wird die ERSTE Loop-Phase, START bleibt leer",
-          _layout(_b) == [("init", "INIT", []),
+          _layout(_b) == [("init", "START", []),
                           ("loop", "Start", ["w", "a", "b"]),
                           ("loop", "Loop 1", ["c"]),
                           ("loop", "Loop 2", ["d"]),
-                          ("end", "END", [])])
+                          ("end", "ABSCHLUSS", [])])
     check("die neue Phase läuft einmal je Zyklus",
           _b.board.lanes[1].repeat == 1 and _b.board.lanes[1].scheduled_start is None)
     check("die Meldung sagt, wohin und wann, und bietet Zurück an",
@@ -76,15 +76,15 @@ try:
     # =========================================================================
     _snap = _b.phase_convert({"phase": _index(_b, "Start"), "to": "init"})
     check("zurück nach START: die Loop-Phase verschwindet, die Blöcke stehen in START",
-          _layout(_b) == [("init", "INIT", ["w", "a", "b"]),
+          _layout(_b) == [("init", "START", ["w", "a", "b"]),
                           ("loop", "Loop 1", ["c"]), ("loop", "Loop 2", ["d"]),
-                          ("end", "END", [])])
+                          ("end", "ABSCHLUSS", [])])
     check("…und die übrigen Loop-Phasen behalten ihre Namen (keine Neunummerierung)",
           [ln.name for ln in _b.board.loop_lanes()] == ["Loop 1", "Loop 2"])
 
     _snap = _b.phase_convert({"phase": _index(_b, "Loop 1"), "to": "end"})
     check("Loop-Phase → ABSCHLUSS: läuft einmal nach dem letzten Zyklus",
-          _layout(_b)[-1] == ("end", "END", ["c"])
+          _layout(_b)[-1] == ("end", "ABSCHLUSS", ["c"])
           and "einmal nach dem letzten Zyklus" in _snap["status"]["text"])
     check("…und sagt, was eine Sonderphase nicht kennt (Läufe, Startzeit)",
           _snap["status"]["kind"] == "warn"
@@ -95,7 +95,7 @@ try:
     _snap = _b.phase_convert({"phase": 0, "to": "end"})
     check("START → ABSCHLUSS wird abgelehnt, solange ABSCHLUSS Blöcke hat",
           _snap["status"]["kind"] == "warn" and "ABSCHLUSS hat schon" in _snap["status"]["text"]
-          and _layout(_b)[0] == ("init", "INIT", ["w", "a", "b"])
+          and _layout(_b)[0] == ("init", "START", ["w", "a", "b"])
           and len(_b._edit_undo) == _before)
     _snap = _b.phase_convert({"phase": _index(_b, "Loop 2"), "to": "init"})
     check("…ebenso Loop-Phase → START, solange START Blöcke hat",
@@ -103,11 +103,11 @@ try:
 
     _b.phase_convert({"phase": len(_b.board.lanes) - 1, "to": "loop"})
     check("ABSCHLUSS → Loop-Phase: wird die LETZTE Loop-Phase",
-          _layout(_b)[-2:] == [("loop", "Abschluss", ["c"]), ("end", "END", [])])
+          _layout(_b)[-2:] == [("loop", "Abschluss", ["c"]), ("end", "ABSCHLUSS", [])])
     _b.phase_convert({"phase": 0, "to": "end"})
     check("START → ABSCHLUSS direkt, wenn ABSCHLUSS leer ist",
-          _layout(_b)[0] == ("init", "INIT", [])
-          and _layout(_b)[-1] == ("end", "END", ["w", "a", "b"]))
+          _layout(_b)[0] == ("init", "START", [])
+          and _layout(_b)[-1] == ("end", "ABSCHLUSS", ["w", "a", "b"]))
 
     for _ in range(6):
         _b.undo()
@@ -147,7 +147,7 @@ try:
     _snap = _b.phase_duplicate({"phase": 1})
     _copy = _b.board.lanes[2]
     check("die Kopie steht direkt hinter dem Original und trägt einen eigenen Namen",
-          [ln.name for ln in _b.board.lanes] == ["INIT", "Sammeln", "Sammeln (Kopie)", "Kampf", "END"]
+          [ln.name for ln in _b.board.lanes] == ["START", "Sammeln", "Sammeln (Kopie)", "Kampf", "ABSCHLUSS"]
           and _copy.repeat == 2)
     check("…und die Seite wählt sie (phase_focus)", _snap["phase_focus"] == 2)
     check("die Kopie hat EIGENE Punkte — und Klick + Prüf-Pixel bleiben EIN Punkt",
@@ -161,7 +161,7 @@ try:
 
     _snap = _b.phase_move({"phase": 2, "delta": 1})
     check("verschieben nach rechts: die Kopie läuft jetzt nach „Kampf“",
-          [ln.name for ln in _b.board.lanes] == ["INIT", "Sammeln", "Kampf", "Sammeln (Kopie)", "END"]
+          [ln.name for ln in _b.board.lanes] == ["START", "Sammeln", "Kampf", "Sammeln (Kopie)", "ABSCHLUSS"]
           and _snap["phase_focus"] == 3)
     _before = len(_b._edit_undo)
     _snap = _b.phase_move({"phase": 3, "delta": 1})

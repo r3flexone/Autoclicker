@@ -79,6 +79,7 @@ def _ritual(raw) -> dict:
     return {"lot": raw.get("lot") or 0,
             "items": [z for z in raw.get("items") or [] if isinstance(z, dict)],
             "can_plan": bool(raw.get("offers")),
+            "can_farm": bool(raw.get("offers") and raw.get("power")),
             "rituals": [z for z in raw.get("rituals") or [] if isinstance(z, dict)]}
 
 
@@ -183,7 +184,7 @@ class BridgeMarketMixin:
 
     def market_query(self, data: dict) -> dict:
         """Wie der Lauf selbst isoliert und ohne Import der Analyse ins Studio."""
-        if not isinstance(data, dict) or data.get("action") not in ("rank", "purchase", "history"):
+        if not isinstance(data, dict) or data.get("action") not in ("rank", "purchase", "history", "ritual_farm"):
             return {"error": "Unbekannte Marktanfrage."}
         env = dict(os.environ, PYTHONIOENCODING="utf-8",
                    PYTHONPATH=str(Path(__file__).resolve().parents[3]))
@@ -348,6 +349,8 @@ class BridgeMarketMixin:
         lines = self._market_log_lines()
         tail = lines[-LOG_TAIL:]
         hint = _INSTALL_HINT if code and any(_MISSING_PACKAGE in z for z in tail) else ""
+        if code == 0:
+            hint = next((z for z in tail if z.startswith("⚠ Item-Katalog")), "")
         return {
             "running": code is None,
             "cancelling": bool(self._market_cancel and self._market_cancel.exists()),
@@ -355,6 +358,7 @@ class BridgeMarketMixin:
             "ok": None if code is None else code == 0,
             "seconds": int(end - (self._market_started or end)),
             "tail": tail,
+            "catalog": next((z for z in tail if z.startswith("Item-Katalog aktualisiert")), ""),
             "progress": market_progress(lines) if code is None else None,
             "hint": hint,
         }

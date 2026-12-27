@@ -8,8 +8,10 @@ Verzeichnis auflisten, alle laden) liegt hier zentral — die typ-spezifische
 Serialisierung (Config ↔ dict) bleibt im jeweiligen Modul.
 """
 
+import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -35,12 +37,17 @@ def ensure_dir(directory: str) -> Path:
     return path
 
 
-def write_scan(directory: str, name: str, data: dict, type_label: str) -> bool:
+def write_scan(directory: str, name: str, data: dict, type_label: str, *, source=None) -> bool:
     """Schreibt eine Scan-Konfiguration als JSON-Datei (<dir>/<name>.json)."""
     filename = f"{sanitize_filename(name)}.json"
     try:
         ensure_dir(directory)
-        atomic_write(Path(directory) / filename, compact_json(data))
+        # Genau die geschriebenen Bytes merken. Ein erneutes Einlesen könnte
+        # bereits den Stand eines anderen Schreibers als eigenen übernehmen.
+        raw = compact_json(data).replace("\n", os.linesep).encode("utf-8")
+        atomic_write(Path(directory) / filename, raw)
+        if source is not None:
+            source.source_digest = hashlib.sha256(raw).hexdigest()
         print(save_tag(f"{type_label} '{name}' gespeichert in '{directory}/'"))
         return True
     except (IOError, OSError) as e:

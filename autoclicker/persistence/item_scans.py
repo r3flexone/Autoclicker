@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Optional
 
 from ..models import ClickPoint, ItemScanConfig, AutoClickerState
+from ..utils import sanitize_filename
 from .sequences import sequence_dir
+from .transactions import sequence_write_lock
 from .serialization import _item_scan_from_dict, _item_scan_to_dict
 from ._scan_store import write_scan, list_scan_files, load_all_scans, LOAD_EXCEPTIONS
 
@@ -20,13 +22,25 @@ def _item_scans_dir(owner: str) -> Path:
     return sequence_dir(owner) / "item_scans"
 
 
-def save_item_scan(config: ItemScanConfig) -> bool:
-    """Speichert eine Item-Scan Konfiguration."""
+def _current_digest(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return ""
+
+
+def save_item_scan(config: ItemScanConfig, *, if_unchanged: bool = False, folder: Path | None = None) -> bool:
+    """Im laufenden Scan nur die geladene oder zuletzt selbst gespeicherte Fassung ersetzen."""
     if not config.owner_sequence:
         raise ValueError("Item-Scan hat keine Besitzer-Sequenz")
     try:
-        return write_scan(str(_item_scans_dir(config.owner_sequence)), config.name,
-                          _item_scan_to_dict(config), "Item-Scan")
+        folder = folder or _item_scans_dir(config.owner_sequence)
+        path = folder / f"{sanitize_filename(config.name)}.json"
+        with sequence_write_lock(folder.parent.parent):
+            if if_unchanged and _current_digest(path) != config.source_digest:
+                raise ValueError("Scan wurde zwischenzeitlich geändert oder gelöscht. Bitte neu laden.")
+            return write_scan(str(folder), config.name, _item_scan_to_dict(config),
+                              "Item-Scan", source=config)
     except OSError as e:
         logger.error(f"Item-Scan konnte nicht gespeichert werden: {e}")
         return False

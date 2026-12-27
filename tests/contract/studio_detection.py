@@ -517,7 +517,7 @@ from autoclicker.models import IconScanConfig as _ICFG
 check("ein Icon-Scan traegt keine eigene ELSE-Aktion",
       not any(f.startswith("else") for f in _ICFG("x").__dict__))
 check("und die Ansicht verweist dafuer auf den Block",
-      "Die Ersatzaktion gehört dem Block" in _web)
+      "Das steht am Block in der Sequenz (ELSE)." in _web)
 
 # Die beiden Werkzeuge stehen in derselben Leiste wie „Auswaehlen": sie
 # beantworten dieselbe Frage — was tut ein Klick jetzt.

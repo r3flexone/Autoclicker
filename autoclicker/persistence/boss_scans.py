@@ -10,6 +10,7 @@ from typing import Optional
 from ..models import BossScanConfig, AutoClickerState, BOSS_ACTION_SKIP
 from ..utils import compact_json, atomic_write, save_tag, load_tag, err, warn, sanitize_filename
 from .sequences import sequence_dir
+from .transactions import sequence_write_lock
 from .serialization import _boss_profile_to_dict, _boss_profile_from_dict, _boss_scan_to_dict
 from ._scan_store import write_scan, list_scan_files, LOAD_EXCEPTIONS
 
@@ -25,7 +26,7 @@ def boss_scan_name_allowed(name: str) -> bool:
     return sanitize_filename(name) != "bibliothek"
 
 
-def save_boss_scan(config: BossScanConfig) -> bool:
+def save_boss_scan(config: BossScanConfig, *, folder: Path | None = None) -> bool:
     """Speichert eine Boss-Scan Konfiguration."""
     if not config.owner_sequence:
         raise ValueError("Boss-Scan hat keine Besitzer-Sequenz")
@@ -33,8 +34,9 @@ def save_boss_scan(config: BossScanConfig) -> bool:
         print(err("Der Scan-Name 'bibliothek' ist für die Boss-Bibliothek reserviert."))
         return False
     try:
-        return write_scan(str(_boss_scans_dir(config.owner_sequence)), config.name,
-                          _boss_scan_to_dict(config), "Boss-Scan")
+        folder = folder or _boss_scans_dir(config.owner_sequence)
+        with sequence_write_lock(folder.parent.parent):
+            return write_scan(str(folder), config.name, _boss_scan_to_dict(config), "Boss-Scan")
     except OSError as e:
         print(err(f"Boss-Scan konnte nicht gespeichert werden: {e}"))
         return False
@@ -74,17 +76,17 @@ def _boss_library_file(owner: str) -> Path:
     return _boss_scans_dir(owner) / "bibliothek.json"
 
 
-def save_boss_library(state: AutoClickerState, owner: str = "") -> bool:
+def save_boss_library(state: AutoClickerState, owner: str = "", *, folder: Path | None = None) -> bool:
     """Speichert die Boss-Bibliothek der Sequenz (crash-sicher)."""
     with state.lock:
         data = [_boss_profile_to_dict(b) for b in state.boss_library]
     owner = owner or (state.active_sequence.name if state.active_sequence else "")
     if not owner:
         return False
-    filepath = _boss_library_file(owner)
-    filepath.parent.mkdir(parents=True, exist_ok=True)
+    filepath = folder / "bibliothek.json" if folder else _boss_library_file(owner)
     try:
-        atomic_write(filepath, compact_json(data))
+        with sequence_write_lock(filepath.parent.parent.parent):
+            atomic_write(filepath, compact_json(data))
         print(save_tag(f"Boss-Bibliothek gespeichert ({len(data)} Boss(e))"))
         return True
     except (IOError, OSError) as e:

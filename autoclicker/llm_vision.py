@@ -10,9 +10,12 @@ import logging
 import re
 import socket
 import time
+import threading
 import urllib.error
 import urllib.request
 from typing import Optional, TYPE_CHECKING
+
+from . import llm_stats
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -330,6 +333,7 @@ def analyze_image(
     reasoning: bool = False,
     max_tokens: int = 0,
     system_prompt: str = None,
+    warmup: bool = False,
 ) -> tuple[bool, str, float]:
     """Analysiert ein Bild mit einem lokalen LLM.
 
@@ -351,10 +355,8 @@ def analyze_image(
     if provider not in VALID_PROVIDERS:
         return False, f"Unbekannter Provider: {provider}. Erlaubt: {VALID_PROVIDERS}", 0.0
 
-    if endpoint is None:
-        endpoint = chat_endpoint(provider)
-    if model is None:
-        model = _DEFAULT_MODELS[provider]
+    endpoint = endpoint or chat_endpoint(provider)
+    model = model or _DEFAULT_MODELS[provider]
     if prompt is None:
         # Knappe Aufgaben-Frage; die Formatregeln stehen im System-Prompt
         # (nicht erneut wiederholen).
@@ -368,17 +370,23 @@ def analyze_image(
     if transcript:
         _debug_request(provider, model, endpoint, prompt, system_prompt, img)
 
-    start_time = time.time()
+    start_time = time.perf_counter()
     try:
         result = _post_json(endpoint, request_body, timeout)
-        duration_ms = (time.time() - start_time) * 1000
+        duration_ms = (time.perf_counter() - start_time) * 1000
         text = _extract_response_text(result, provider)
+        llm_stats.request(provider, model, duration_ms, result, warmup=warmup)
+        if not system_prompt:
+            llm_stats.detection(provider, model, match_boss_name(text, boss_names)[0])
         if transcript:
             _debug_response(result, text, duration_ms)
         return True, text.strip(), duration_ms
     except Exception as e:
-        duration_ms = (time.time() - start_time) * 1000
+        duration_ms = (time.perf_counter() - start_time) * 1000
         message = _failure_message(e, provider, timeout)
+        llm_stats.request(provider, model, duration_ms, timeout=is_timeout(message), warmup=warmup)
+        if not system_prompt:
+            llm_stats.detection(provider, model, False)
         if transcript:
             _debug_error(message, duration_ms)
         return False, message, duration_ms
@@ -388,6 +396,31 @@ _DEFAULT_MODELS = {
     PROVIDER_OLLAMA: "gemma3n:e4b",
     PROVIDER_LMSTUDIO: "google/gemma-4-12b-qat",
 }
+
+
+def start_warmup(config):
+    """Ein neutraler Bildaufruf lädt auch den Bildencoder. Der Programmstart wartet nicht."""
+    if not config.llm_enabled or not config.llm_warmup:
+        return None
+    settings = dict(provider=config.llm_provider, endpoint=config.llm_endpoint,
+                    model=config.llm_model, timeout=max(120, config.llm_timeout))
+
+    def prepare():
+        try:
+            from PIL import Image
+            ok, answer, ms = analyze_image(
+                Image.new("RGB", (64, 64), "white"), **settings, warmup=True,
+                system_prompt="Reply with OK.", prompt="Ready?", max_tokens=8)
+            if ok and answer:
+                logger.info("LLM vorgewärmt in %.1f s.", ms / 1000)
+            else:
+                logger.warning("LLM-Vorwärmen fehlgeschlagen: %s", answer or "leere Antwort")
+        except (ImportError, OSError, ValueError) as exc:
+            logger.warning("LLM-Vorwärmen fehlgeschlagen: %s", exc)
+
+    thread = threading.Thread(target=prepare, daemon=True, name="LLM-Warmup")
+    thread.start()
+    return thread
 
 
 def _post_json(endpoint: str, body: dict, timeout) -> dict:
@@ -612,10 +645,89 @@ def suggest_item_name(
     candidates: list[str] = None,
     reasoning: bool = False,
     max_tokens: int = 0,
+    *, two_stage: bool = False, catalog=None,
 ) -> Optional[str]:
     """Nur der Name — fuer Aufrufer, die den Grund nicht brauchen."""
     return suggest_item_name_with_reason(img, provider, endpoint, model, timeout,
-                                   candidates, reasoning, max_tokens)[0]
+                                         candidates, reasoning, max_tokens,
+                                         two_stage=two_stage, catalog=catalog)[0]
+
+
+_CATEGORY_NAMES = {
+    "Stiefel": "Boots", "Handschuhe": "Gloves", "Umhang": "Cape", "Helm": "Helmet",
+    "Beine": "Legs", "Ruestung": "Body armour", "Schild": "Shield", "Amulett": "Amulet",
+    "Pfeile": "Arrow", "Armband": "Bracelet", "Guertel": "Belt", "Ohrringe": "Earrings",
+}
+
+
+def _item_groups(candidates, catalog):
+    groups = {}
+    for name in candidates or ():
+        category = catalog.category(name) if catalog else None
+        category = category or name.split()[-1]
+        groups.setdefault(_CATEGORY_NAMES.get(category, category), []).append(name)
+    return groups
+
+
+def _item_type(img, options, groups):
+    if groups:
+        system = ("Identify the type of this Idle Clans inventory icon from its shape and colour. "
+                  "Ignore equipment tier and material. Copy one category exactly, or UNKNOWN. "
+                  "No explanation.\nCATEGORIES:\n" + "\n".join(sorted(groups)))
+    else:
+        system = ("Benenne nur die Art des Gegenstands auf dem Inventarbild, z. B. Stiefel, "
+                  "Edelstein oder Umhang. Keine Farbe, kein Material, keine Erklärung. "
+                  "Bei Unsicherheit antworte UNKNOWN.")
+    ok, text, _ = analyze_image(img=img, prompt="Item type?", system_prompt=system, **options)
+    if not ok:
+        return None, TIMEOUT if is_timeout(text) else text
+    kind = clean_boss_name(text)
+    if not kind or kind.casefold() in ("unknown", "unbekannt", "none"):
+        return None, ""
+    if groups:
+        choices = {k.casefold(): k for k in groups}
+        kind = choices.get(_CATEGORY_NAMES.get(kind, kind).casefold())
+    return kind, ""
+
+
+def _item_proposal(img, options, candidates, catalog, two_stage, reference):
+    kind = None
+    if two_stage:
+        groups = _item_groups(candidates, catalog)
+        kind, error = _item_type(img, options, groups)
+        if not kind:
+            return None, error
+        candidates = groups.get(kind)
+        if reference and reference["variant"] in (candidates or ()):
+            # Form und Farbe zweier unabhängiger Vorlagen müssen zur
+            # erkannten Art passen. Kein Farbraten über Kategorien hinweg.
+            return reference["variant"], ""
+    if candidates:
+        prompt, system = "Which item is this?", _build_item_candidate_prompt(candidates)
+        if kind:
+            prompt = (f"Identify the exact {kind} variant from the visible colours and markings. "
+                      "Do not invent skill or tier numbers when no such marking is visible.")
+    else:
+        prompt, system = "Wie heisst dieser Gegenstand?", _ITEM_NAME_SYSTEM_PROMPT
+        if kind:
+            prompt += f" Die erkannte Art ist {kind[:48]}. Benenne die sichtbare Variante."
+    ok, response, _ = analyze_image(img=img, prompt=prompt, system_prompt=system, **options)
+    if not ok:
+        return None, TIMEOUT if is_timeout(response) else str(response)
+    return _item_result(response, candidates, catalog), ""
+
+
+def _item_result(response, candidates, catalog):
+    name = clean_boss_name(_strip_reasoning_tags(response))
+    if not name or name.lower() in ("unbekannt", "unknown", "none", "n/a"):
+        return None
+    if not candidates:
+        return name[:40].strip()
+    canonical = catalog.match(name) if catalog else None
+    if canonical:
+        return canonical if canonical in candidates else None
+    exact = {k.casefold(): k for k in candidates}.get(name.casefold())
+    return exact or _closest_candidate(name, candidates)
 
 
 def suggest_item_name_with_reason(
@@ -627,6 +739,7 @@ def suggest_item_name_with_reason(
     candidates: list[str] = None,
     reasoning: bool = False,
     max_tokens: int = 0,
+    *, two_stage: bool = False, catalog=None, reference=None,
 ) -> tuple:
     """Fragt das LLM nach einem Namen für den Gegenstand auf dem Bild.
 
@@ -650,34 +763,12 @@ def suggest_item_name_with_reason(
         ersten Items stumm durch und standen als "ohne Vorschlag" da — als
         haette das Modell sie angesehen und nichts erkannt.
     """
-    if candidates:
-        prompt, system_prompt = "Which item is this?", _build_item_candidate_prompt(candidates)
-    else:
-        prompt, system_prompt = "Wie heisst dieser Gegenstand?", _ITEM_NAME_SYSTEM_PROMPT
-
-    success, response, _duration = analyze_image(
-        img=img,
-        provider=provider,
-        endpoint=endpoint,
-        model=model,
-        prompt=prompt,
-        timeout=timeout,
-        system_prompt=system_prompt,
-        reasoning=reasoning,
-        max_tokens=_name_tokens(max_tokens, reasoning, bool(candidates)),
-    )
-    if not success:
-        reason = TIMEOUT if is_timeout(response) else str(response)
-        return None, reason
-    name = clean_boss_name(_strip_reasoning_tags(response))
-    if not name or name.lower() in ("unbekannt", "unknown", "none", "n/a"):
-        return None, ""
-    if candidates:
-        # Woertlich aus der Liste? Sonst einmal heranziehen, sonst nichts.
-        exact = {k.casefold(): k for k in candidates}.get(name.casefold())
-        return (exact or _closest_candidate(name, candidates)), ""
-    # Auf eine sinnvolle Länge kürzen (Modelle plappern manchmal doch)
-    return name[:40].strip(), ""
+    options = dict(provider=provider, endpoint=endpoint, model=model, timeout=timeout,
+                   reasoning=reasoning, max_tokens=_name_tokens(max_tokens, reasoning, bool(candidates)))
+    name, reason = _item_proposal(img, options, candidates, catalog, two_stage, reference)
+    assisted = bool(two_stage and name and reference and reference["variant"] == name)
+    llm_stats.detection(provider, model or _DEFAULT_MODELS.get(provider), name, reference=assisted)
+    return name, reason
 
 
 def _model_known(model: str, models: list) -> bool:

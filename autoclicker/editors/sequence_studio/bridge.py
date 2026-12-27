@@ -50,7 +50,7 @@ class StudioBridge(
         # Stand der Dateien beim Laden. Der Hauptprozess schreibt dieselben
         # Dateien (Aufnahme legt Punkte an, `save_points` schreibt die Sequenz) —
         # ohne diesen Vergleich überschreibt das Studio das kommentarlos.
-        self._state_file: Optional[float] = _mtime(self.filepath)
+        self._state_file: Optional[tuple[int, int, int]] = _mtime(self.filepath)
         # Die Auswahl darf über mehrere Phasen reichen (STRG+Klick in eine
         # andere Phase). `sel_lane`/`sel_rows` ist die Phase, in der zuletzt
         # geklickt wurde — dort gilt Umschalt+Klick —, `sel_other` die übrigen.

@@ -6,6 +6,7 @@ import re as _re
 from typing import Optional
 
 from ...models import ItemProfile, ItemScanConfig, ItemSlot
+from ...utils import sanitize_filename
 from .model import hex_color
 from .scan_contract import (
     SCAN_KINDS,
@@ -15,6 +16,7 @@ from .scan_contract import (
     MODE_FIND,
     MODE_CHOICE,
     UNDO_DEPTH,
+    rename_references,
 )
 from .scan_model import existing_categories
 
@@ -83,6 +85,8 @@ class ScanStateMixin:
         # zuletzt. Siehe `_remember()` — hier gab es bis dahin gar nichts, und ein
         # Rechteck über dreissig Slots plus Entf war endgültig.
         self._undo: list = []
+        self._scan_renames: list = []
+        self._retired_scans: set = set()
         self._scan_dirty = False
         self._scan_status = ("", "info")
         self._preview: dict = {}              # Template-Datei -> (mtime, data-URL)
@@ -150,6 +154,8 @@ class ScanStateMixin:
         """Beim nächsten Zugriff neu von Platte lesen — Konfigurationen UND Bild."""
         self._scan_loaded = False
         self._scan_configs_loaded = False
+        self._scan_renames.clear()
+        self._retired_scans.clear()
 
     def _all_items(self):
         """`(Scan-Name, Item)` über ALLE Item-Scans dieser Sequenz.
@@ -205,14 +211,6 @@ class ScanStateMixin:
             return None
         return stamp.st_mtime_ns, stamp.st_size, stamp.st_ino
 
-    def _disk_track(self, path) -> None:
-        """Merkt nur die Datei, die das Studio gerade geschrieben oder gelöscht hat."""
-        stamp = self._disk_stamp(path)
-        if stamp is None:
-            self._disk.pop(str(path), None)
-        else:
-            self._disk[str(path)] = stamp
-
     def _disk_changed_externally(self) -> bool:
         """Hat jemand anders die Dateien angefasst, seit wir sie gelesen haben?
 
@@ -235,6 +233,8 @@ class ScanStateMixin:
                 "Es gibt ungespeicherte Änderungen. Nochmal „Neu laden“ verwirft sie "
                 "— „Speichern“ behält sie.", "warn")
         remaining = self.open_scan
+        for kind, old, new in reversed(self._scan_renames):
+            rename_references(self.board, kind, new, old)
         self._scan_unload()
         self._corner = self._search_area = None
         self._selection, self._matches = [], {}
@@ -370,7 +370,6 @@ class ScanStateMixin:
             "name": self.scan_name,
             "selection": list(self._selection),
             "open": self.open_scan,
-            "dirty": self._scan_dirty,
             "area": copy.deepcopy(self.scan_area),
             "window_id": self.scan_window_id,
             # Der Abzug ist vollständig oder er ist keiner: ein Rückgängig, das
@@ -379,7 +378,7 @@ class ScanStateMixin:
             "detection": self._detection_state(),
         }
 
-    def _remember(self, what: str) -> None:
+    def _remember(self, what: str, *, rename=None) -> None:
         """Legt den Stand VOR einer Änderung auf den Rückgängig-Stapel.
 
         Ein vollständiger Abzug statt einzelner Rückwärts-Schritte: eine Aktion rührt
@@ -387,29 +386,47 @@ class ScanStateMixin:
         jedem Scan), und ein vergessener Rückwärts-Schritt drehte die Daten halb
         zurück. Aufgerufen von der Methode, die ändert — nicht von der Oberfläche.
         """
-        self._undo.append((what, self._state()))
+        stamp = self._state()
+        stamp["rename"] = rename
+        self._undo.append((what, stamp))
         del self._undo[:-UNDO_DEPTH]
+
+    def _scan_rename(self, kind: str, old: str, new: str) -> int:
+        """Erst nach erfolgreichem Speichern darf die bisherige Datei verschwinden."""
+        self._scan_renames.append((kind, old, new))
+        self._retired_scans.add((kind, sanitize_filename(old)))
+        return rename_references(self.board, kind, old, new)
+
+    def _scan_files(self) -> set:
+        inventories = {"item": self.scans, "boss": self.boss_scans, "icon": self.icon_scans}
+        return {(kind, sanitize_filename(name)) for kind, scans in inventories.items()
+                for name in scans}
 
     def scan_undo(self, data: Optional[dict] = None) -> dict:
         """Nimmt den letzten Schritt zurück (STRG+Z).
 
-        Was auf Platte passiert ist, holt das nicht zurück: ein gelöschter Scan kommt
-        als Konfiguration wieder, sein gemerkter Screenshot ist weg. Das steht in der
-        Meldung, statt ein vollständiges Zurück zu versprechen.
+        Bis zum Speichern bleiben Dateien und Fotos erhalten. Danach liegt
+        der alte Stand in der automatischen Sicherung.
         """
         if not self._undo:
             return self._scan_report("Nichts zum Rückgängigmachen.", "info")
         what, stamp = self._undo.pop()
+        previous = self._scan_files()
         self.slots = stamp["slots"]
         self.items = stamp["items"]
         self.scans = stamp["scans"]
         self.scan_kind, self.scan_name = stamp["kind"], stamp["name"]
         self._selection = [n for n in stamp["selection"] if n in self.slots]
         self.open_scan = stamp["open"]
-        self._scan_dirty = stamp["dirty"]
+        # Die Änderung kann zwischenzeitlich automatisch gespeichert worden sein.
+        self._scan_dirty = True
         self.scan_area = stamp.get("area")
         self.scan_window_id = stamp.get("window_id", 0)
         self._detection_undo(stamp.get("detection") or {})
+        self._retired_scans.update(previous - self._scan_files())
+        if stamp["rename"]:
+            kind, old, new = stamp["rename"]
+            self._scan_rename(kind, new, old)
         # Die Scan-Konfigurationen tragen abgeleitete Objektlisten; nach dem
         # Abzug zeigen sie auf Kopien statt auf die Slots in `self.slots`.
         self._sync_objects()
@@ -422,7 +439,7 @@ class ScanStateMixin:
             if self._undo else f"Rückgängig: {what}.", "warn")
 
     def _steps(self) -> list:
-        """Die drei Schritte zu einem neuen Scan, mit ihrem Stand.
+        """Die vier Schritte zu einem neuen Scan, mit ihrem Stand.
 
         Zwischen Schritt 2 und 3 liegt das Spiel: Slots nimmt man oft am leeren
         Inventar auf, „Items lernen" auf dem alten Bild lernt leere Slots.
@@ -443,6 +460,8 @@ class ScanStateMixin:
              "modus:" + MODE_FIND, "Slots finden"),
             (3, "Items", "Inventar im Spiel füllen, NEU aufnehmen, dann lernen.",
              has_items, "scan_learn_preview", "Items prüfen & lernen"),
+            (4, "Test", "Items erkennen und die Treffer im Bild ansehen.",
+             bool(self._matches), "scan_recognize", "Items erkennen"),
         ]
         remaining = [nr for nr, _, _, done, _, _ in raw if not done]
         current = remaining[0] if remaining else 0
@@ -495,6 +514,7 @@ class ScanStateMixin:
         cfg = self.scans.get(self.open_scan)
         member_slots = set(cfg.slot_names) if cfg else set()
         member_items = set(cfg.item_names) if cfg else set()
+        catalog = self._catalog()
         # Einmal gerechnet: die Arbeitsfläche steht in der Aufnahme UND
         # entscheidet, welche fremden Slots gerade zu sehen sind.
         surface = self._canvas_area()
@@ -527,14 +547,14 @@ class ScanStateMixin:
                                       numbers.get(s.name), len(active_slots),
                                       bool(cfg.reverse) if cfg else False)
                       for s in self.slots.values()],
-            "items": [self._item_json(i, i.name in member_items, detected.get(i.name))
+            "items": [self._item_json(i, i.name in member_items, detected.get(i.name), catalog)
                       for i in self.items.values()],
             "scans": [self._scan_json(c) for c in self.scans.values()],
             "categories": existing_categories(self.items),
             # Ob der OFFENE Scan den Katalog benutzt UND eine Datei da ist. Die
             # Ansicht rechnet das nicht selbst nach: sie sieht `config.json`
             # nicht, und zwei Antworten auf dieselbe Frage liefen auseinander.
-            "catalog_on": bool(self._catalog()),
+            "catalog_on": bool(catalog),
             # Ob die Sammel-Benennung ueberhaupt etwas tun kann. Die Ansicht
             # sieht `config.json` nicht — ein Knopf, der jedes Mal nur „ist
             # nicht aktiviert" meldet, ist schlechter als keiner.
@@ -670,7 +690,7 @@ class ScanStateMixin:
         return found
 
     def _item_json(self, item: ItemProfile, included: bool = False,
-                   detected_in=None) -> dict:
+                   detected_in=None, catalog=None) -> dict:
         from ...imaging import fits_template, template_size
         templates_list = item.template_names()
         sizes = []
@@ -693,6 +713,8 @@ class ScanStateMixin:
                           if not any(fits_template(size, g) for size in sizes)]
                              if templates_list else [])
         return {
+            "catalog_name": catalog.match(item.name) if catalog else None,
+            "german_name": catalog.german_name(item.name) if catalog else None,
             "included": included,
             "active": bool(item.enabled),
             # Gehört (noch) nicht dazu, wird aber gerade gesehen. Die Ansicht

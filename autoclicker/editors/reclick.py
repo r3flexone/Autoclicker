@@ -47,7 +47,7 @@ from ..models import (
 )
 from ..config import RECLICK_STATUS_FILE
 from ..imaging import color_distance
-from ..utils import (col, err, hint, info, ok, describe_color, warn,
+from ..utils import (col, err, hint, info, ok, refuse, describe_color, warn,
                      atomic_write, compact_json)
 from ..winapi import (
     get_client_rect_by_title,
@@ -330,23 +330,23 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
     """
     with state.lock:
         if state.is_running:
-            print(f"\n{err('Stoppe zuerst den Klicker')} {hint('(CTRL+ALT+S)')}")
+            refuse(state, "Es läuft bereits eine Sequenz", "CTRL+ALT+S stoppt sie")
             return None
         if state.recording_active:
-            print(f"\n{err('Aufnahme läuft')} {hint('(CTRL+ALT+J beendet sie)')}")
+            refuse(state, "Aufnahme läuft", "CTRL+ALT+J beendet sie")
             return None
         # Ein gestellter Countdown ist ein Start mit Verzögerung — mitten in der
         # Runde wäre er ein zweiter Lauf. Er wird abgelehnt statt still
         # abgeräumt: wer ihn gestellt hat, soll es entscheiden.
         if state.countdown_active:
-            print(f"\n{err('Ein Countdown läuft — er würde mitten in die Runde starten')} "
-                  f"{hint('(CTRL+ALT+S bricht ihn ab)')}")
+            refuse(state, "Ein Countdown läuft und würde mitten in die Runde starten",
+                   "CTRL+ALT+S bricht ihn ab")
             return None
         if state.reclick_active:
             return None
         if state.reclick_review is not None and state.reclick_review.pending:
-            print(f"\n{err('Die Liste der letzten Klick-Runde ist noch offen')} "
-                  f"{hint('(CTRL+ALT+J übernimmt sie, das Studio kann sie verwerfen)')}")
+            refuse(state, "Die Liste der letzten Klick-Runde ist noch offen",
+                   "erst übernehmen oder verwerfen")
             return None
         if seq is None:
             seq = state.active_sequence
@@ -363,7 +363,7 @@ def prepare_reclick(state: AutoClickerState, seq: Sequence = None) -> tuple:
     # Leere und wird beim Lauf ohnehin übersprungen.
     ids = [i for i in ids if i in points]
     if not ids:
-        print(f"\n{info('Diese Sequenz hat keinen einzigen Klick-Schritt mit Punkt.')}")
+        refuse(state, "Diese Sequenz hat keinen Klick mit Stelle", tag=info)
         return None
 
     target = _target_window(state)
@@ -469,8 +469,8 @@ def start_reclick(state: AutoClickerState, seq: Sequence = None) -> bool:
     if not install_mouse_hook(_on_click_factory(state),
                               on_lbutton_up=_on_release_factory(state)):
         _abandon(state)
-        print(f"\n{err('Maus-Hook konnte nicht installiert werden!')}")
-        print("  Mögliche Ursache: Administratorrechte erforderlich.")
+        refuse(state, "Der Maus-Hook liess sich nicht einrichten",
+               "vielleicht fehlen Administratorrechte")
         return False
 
     with state.lock:

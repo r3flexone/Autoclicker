@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Optional
 
-from ..models import AutoClickerState
+from ..models import AutoClickerState, SequenceStep
 from ..session_log import log_event
 from ..utils import (
     clear_line, col, ok, err, hint, dbg, warn,
@@ -117,6 +117,45 @@ def print_status(state: AutoClickerState) -> None:
 # WORKER-HAUPTFUNKTION
 # =============================================================================
 
+def run_step_test(state: AutoClickerState, probe: SequenceStep, block: int, total: int) -> None:
+    """Ein Block ohne Haltepunkt, Folge, weitere Phasen oder nachlaufende Aktionen."""
+    from . import steps
+
+    stop_heartbeat = None
+    reason = "Blocktest abgeschlossen"
+    try:
+        with state.lock:
+            state.block_test_active = True
+            _reset_counters(state)
+            name, started = state.active_sequence.name, state.start_time
+        print(f"\n{col('[TEST]', 'cyan')} {probe.name or 'Block'} — echter Systembefehl")
+        status.write_status(state, {"active": True, "sequence": name, "start": started,
+                                    "phase": "TEST", "cycle": 1, "cycles": 1}, immediately=True)
+        stop_heartbeat = status.start_heartbeat(state)
+        if not state.stop_event.is_set():
+            steps.execute_step(state, probe, block, total, "TEST")
+        if state.stop_event.is_set():
+            reason = "Blocktest gestoppt"
+    except Exception as exc:
+        reason = f"Blocktest fehlgeschlagen: {exc}"
+        print(err(reason))
+    finally:
+        try:
+            if stop_heartbeat is not None:
+                stop_heartbeat()
+            status.finish_run(state, reason, duration=time.time() - state.start_time)
+        finally:
+            with state.lock:
+                state.block_test_active = False
+                state.stop_event.clear()
+                state.skip_event.clear()
+                state.skip_step_event.clear()
+                state.skip_cycle_event.clear()
+                state.restart_event.clear()
+                state.pause_event.clear()
+                state.is_running = False
+
+
 def sequence_worker(state: AutoClickerState) -> None:
     """Führt einen Lauf aus und räumt auch nach einem Schrittfehler vollständig auf."""
     from ..session_log import start_session_log
@@ -153,6 +192,9 @@ def sequence_worker(state: AutoClickerState) -> None:
         cycle_count = _run_main_loop(state, sequence, scheduled_pending, schedule_lock, debug,
                                      start_from)
         _run_end_phase(state, sequence, start_from)
+        # Auch END kann das Zeitlimit überschreiten. Danach darf keine
+        # Folgesequenz mit einer frisch gestarteten Uhr weiterlaufen.
+        _check_session_limit(state)
     except Exception as exc:
         error = f"Fehler: {type(exc).__name__}: {exc}"
         logging.getLogger("autoclicker").exception("Sequenzlauf fehlgeschlagen")
@@ -330,6 +372,25 @@ def _start_from_label(sequence, start_from: Optional[tuple]) -> str:
     return f"{where} · Block {int(block) + 1}"
 
 
+def _reset_counters(state: AutoClickerState) -> None:
+    """Neuer Lauf oder Blocktest. Der Aufrufer hält state.lock."""
+    state.total_clicks = 0
+    state.items_found = 0
+    state.key_presses = 0
+    state.skipped_cycles = 0
+    state.restarts = 0
+    state.timeouts = 0
+    state.consecutive_timeouts = 0
+    state.start_time = time.time()
+    state.session_screenshots_dir = None
+    state.humanize_last_break = time.monotonic()
+    state.session_limit_hit = False
+    state.restart_event.clear()
+    state.skip_cycle_event.clear()
+    state.pending_new_bosses.clear()
+    state.clicked_categories.clear()
+
+
 def _prepare_worker_state(state: AutoClickerState, show_preview: bool):
     """Validiert die Sequenz, resettet Zähler/Events. Gibt die Sequence oder None bei Fehler zurück.
 
@@ -354,23 +415,7 @@ def _prepare_worker_state(state: AutoClickerState, show_preview: bool):
             state.is_running = False
             return None
 
-        state.total_clicks = 0
-        state.items_found = 0
-        state.key_presses = 0
-        state.skipped_cycles = 0
-        state.restarts = 0
-        state.timeouts = 0
-        state.consecutive_timeouts = 0
-        state.start_time = time.time()
-        state.session_screenshots_dir = None  # Wird beim ersten Screenshot-Schritt angelegt
-        state.humanize_last_break = time.monotonic()
-        state.finish_event.clear()
-        state.session_limit_hit = False
-        # Stale Events aus der Vorsession löschen — sonst Phantom-Skip/Restart
-        state.restart_event.clear()
-        state.skip_cycle_event.clear()
-        state.skip_step_event.clear()
-        state.pending_new_bosses.clear()
+        _reset_counters(state)
 
         # Punkt-Referenzen aufloesen: Schritte mit point_id folgen dem Punkte-Pool.
         # Hier statt beim Laden, damit ein zwischenzeitlich korrigierter Punkt garantiert
@@ -465,6 +510,9 @@ def _run_main_loop(state: AutoClickerState, sequence, scheduled_pending: dict,
             break               # nur die END-Phase — die uebernimmt _run_end_phase
         if entry_kind in (None, "init"):
             _run_init_phase(state, sequence, int(entry[2]) if entry_kind == "init" else 0)
+            # INIT kann selbst Neustarts auslösen, ohne je in LOOP zu gelangen.
+            if sequence.init_steps and (_check_session_limit(state) or state.finish_event.is_set()):
+                break
         cycles = _Cycles(state, sequence, scheduled_pending, schedule_lock, debug,
                          entry if entry_kind == "loop" else None)
         cycles.run()
@@ -520,11 +568,7 @@ class _Cycles:
             self.count += 1
             cycle_str = self._begin_cycle()
             phases = self._phases(cycle_str)
-            if phases is False:
-                return
-            if phases is True:
-                continue
-            if self._cycle_end():
+            if phases is False or self._cycle_end(phases is True):
                 return
 
     def _take_events(self) -> bool:
@@ -584,17 +628,16 @@ class _Cycles:
         return _wait_for_schedule(state, self.sequence, self.scheduled_pending,
                                   self.schedule_lock)
 
-    def _cycle_end(self) -> bool:
-        """Nach einem Zyklus: einmal durch, Zeitlimit, sanftes Ende? True = Schluss."""
+    def _cycle_end(self, repeat: bool) -> bool:
+        """Auch übersprungene und neu gestartete Zyklen haben eine Grenze."""
         state = self.state
-        if state.skip_cycle_event.is_set() or state.restart_event.is_set():
+        if _check_session_limit(state) or state.finish_event.is_set():
+            print(f"\n{ok('Sanfter Abbruch: Zyklus abgeschlossen.')}")
+            return True
+        if repeat or state.skip_cycle_event.is_set() or state.restart_event.is_set():
             return False                      # der Zyklus-Rand oben kümmert sich darum
         if not self.has_loops or self.total == 1:
             print(f"\n{ok('Sequenz einmal durchgelaufen.')}")
-            return True
-        _check_session_limit(state)
-        if state.finish_event.is_set():
-            print(f"\n{ok('Sanfter Abbruch: Zyklus abgeschlossen.')}")
             return True
         return False
 
@@ -609,6 +652,8 @@ def _check_session_limit(state: AutoClickerState, now: Optional[float] = None) -
     Laenge ueberziehen. Gemeldet wird einmal.
     """
     limit = state.config.session_max_hours
+    if state.stop_event.is_set() or state.quit_event.is_set():
+        return False
     if state.session_limit_hit:
         return True
     if not limit or limit <= 0 or not state.start_time:

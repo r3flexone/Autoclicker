@@ -327,6 +327,44 @@ class ItemscanEditorUxTest(unittest.TestCase):
         self.assertEqual(
             [row["priority"] for row in state["review"]["rows"]], [1, 1])
 
+    def test_gleiche_items_eines_durchgangs_stehen_einmal_in_der_vorschau(self):
+        """Verglichen wurde nur mit dem Bestand, und der ist beim ersten Lernen leer."""
+        import random
+        from autoclicker.imaging import OPENCV_AVAILABLE
+        if not OPENCV_AVAILABLE:
+            self.skipTest("Vergleich braucht OpenCV")
+        photo = Image.new("RGB", (330, 80), (40, 44, 52))
+        self.bridge._photo = photo
+        self.bridge._photo_info.update(width=330)
+        self.bridge.slots = {}
+
+        def draw(number, seed, shift=0, darker=0):
+            left = 10 + 60 * number
+            rng = random.Random(seed)
+            for x in range(12, 38):
+                for y in range(12, 38):
+                    color = tuple(max(0, rng.randrange(90, 250) - darker) for _ in range(3))
+                    photo.putpixel((left + x + shift, 10 + y), color)
+            slot = ItemSlot(name=f"Slot {number + 1}", scan_region=(left, 10, left + 50, 60),
+                            click_pos=(left + 25, 35), slot_color=(40, 44, 52))
+            self.bridge.slots[slot.name] = slot
+
+        draw(0, seed=1)
+        draw(1, seed=2)
+        draw(2, seed=1, shift=1)            # dasselbe Item, ein Pixel daneben
+        draw(3, seed=1, darker=60)          # gleiche Form, deutlich dunkler: ein anderes
+        self.bridge.scans["Inventar"].slots = list(self.bridge.slots.values())
+
+        state = self.bridge.scan_learn_preview({"scope": "all"})
+
+        rows = state["review"]["rows"]
+        self.assertEqual([(r["slot"], r["also"], r["name"]) for r in rows],
+                         [("Slot 1", ["Slot 3"], "Item 1"), ("Slot 2", [], "Item 2"),
+                          ("Slot 4", [], "Item 3")])
+        self.assertIn("1 weitere Slot(s)", state["status"]["text"])
+        self.bridge.scan_learn_preview_apply({})
+        self.assertEqual(sorted(self.bridge.items), ["Item 1", "Item 2", "Item 3"])
+
     def test_completely_empty_slot_is_not_offered_or_learned(self):
         self.bridge._photo = Image.new("RGB", (120, 80), (40, 44, 52))
 
@@ -443,9 +481,9 @@ class ItemscanEditorUxTest(unittest.TestCase):
         self.assertIn('n.querySelector(".scan-review-category").value()', js)
         self.assertNotIn("inputs[3].value", js)
         self.assertIn("function scanReviewRefreshCategories", js)
-        self.assertIn("Auf ausgewählte anwenden", js)
+        self.assertIn("Für alle angehakten", js)
         self.assertIn("neue Vorlage für", js)
-        self.assertIn("Gelernte Slot-Größen", js)
+        self.assertIn("Gelernte Slot-Grössen", js)
 
     def test_guided_mode_keeps_screenshot_source_controls_visible(self):
         html = (REPO /

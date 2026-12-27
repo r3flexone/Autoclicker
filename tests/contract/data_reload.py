@@ -12,6 +12,7 @@ import os as _os
 import shutil as _sh
 import tempfile as _tmp
 import threading as _th
+from unittest.mock import patch as _patch
 
 from ._harness import check, section
 from autoclicker.models import (
@@ -83,9 +84,8 @@ try:
     section("ein Hotkey-Start holt die Vormerkung vor dem Start nach")
 
     # Zwischen Laufende und nächstem Briefkasten-Blick liegen bis zu 250 ms;
-    # ein CTRL+ALT+S dort darf nicht mit dem alten Stand loslaufen. Der
-    # lebende LLM-Thread hält `handle_toggle` VOR dem eigentlichen Start
-    # an — hinter der Stelle, um die es geht.
+    # ein CTRL+ALT+S dort darf nicht mit dem alten Stand loslaufen. Ein alter
+    # LLM-Thread sperrt aber schon das Nachladen bis zum Ende der Antwort.
     _state.is_running = True
     _write(77)
     _quiet(lambda: _hnd.command_data(_state, {}))
@@ -95,11 +95,16 @@ try:
     _state.llm_thread.start()
     try:
         _quiet(lambda: _hnd.handle_toggle(_state))
+        check("während der alten Boss-Antwort bleibt der Stand unangetastet",
+              _x(_state) == 99 and _state.data_reload_pending and not _state.is_running)
     finally:
         _hold.set()
         _state.llm_thread.join(1)
         _state.llm_thread = None
-    check("handle_toggle lädt vor dem Start nach", _x(_state) == 77)
+    _seen = []
+    with _patch.object(_hnd, "launch_worker", lambda state, *a: _seen.append(_x(state))):
+        _quiet(lambda: _hnd.handle_toggle(_state))
+    check("handle_toggle lädt vor dem Start nach", _seen == [77])
     check("und startet in diesem Aufbau nicht", _state.is_running is False)
 finally:
     _os.chdir(_cwd)

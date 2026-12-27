@@ -44,6 +44,10 @@ python tests/all_tests.py      # ALLE Tests, ein Aufruf — das vor einem Commit
 python tests/all_tests.py --only contract    # nur die Vertragssuite (schnell)
 python tests/all_tests.py --only smoke --smoke-test tools   # eine Ansicht
 python tests/all_tests.py --mutations      # dazu die Gegenproben
+python tests/all_tests.py --jobs 4         # höchstens vier Testprozesse über alle Schichten
+python tests/all_tests.py --jobs 1         # seriell zur Fehlersuche
+python tests/all_tests.py --timings        # Laufzeiten aller Module statt der fünf längsten
+python -m tests.stability                  # separater Dauertest mit 500 Runden
 python tests/all_tests.py --only contract --only root --mutations
                                 # so ruft der Test-Job der CI es auf (Rauchtests: eigener Job)
 python tests/all_tests.py --only smoke --smoke-required  # fehlender Browser = rot
@@ -270,6 +274,7 @@ logs/<timestamp>_<seq>.csv               Session-Log (wenn aktiviert)
 .reclick.json                          Stand der Klick-Runde (transient)
 .reclick-shots/                        ihre Vorher/Nachher-Bilder (transient, je Runde neu)
 .command.json                             Briefkasten Studio → Hauptprozess (transient)
+.command-answer.json                      warum der Hauptprozess den letzten Befehl abgelehnt hat (transient)
 remote.json                              Fernstart: Freigaben + Bot-Token — nur dieser PC,
                                          nie im Export, nie im Git (autoclicker/remote/)
 .remote-status.json                      was der Discord-Bot gerade tut, fürs Studio (transient)
@@ -309,9 +314,9 @@ Die Regeln dazu (Begründungen in `autoclicker/persistence/CLAUDE.md`):
 - **Ein Template vergleicht nur das Item, nicht den Slot**: beim Lernen entsteht
   eine Hintergrundmaske im Alpha-Kanal des Template-PNG, verglichen wird nur über
   die deckenden Pixel. Templates ohne Alpha bleiben, wie sie sind.
-- **Namen und Kategorien kommen aus dem Item-Katalog** (`tools/catalog.py` holt
-  ihn aus der Spiel-API, `autoclicker/catalog.py` liest die Datei — kein Import
-  zwischen beiden). Ob ein Scan ihn benutzt, entscheidet
+- **Namen und Kategorien kommen aus dem Item-Katalog**. Die Marktanalyse liefert
+  ihn automatisch, `tools/catalog.py` ermöglicht einen Einzelabruf.
+  `autoclicker/catalog.py` liest die Dateien. Ob ein Scan ihn benutzt, entscheidet
   `ItemScanConfig.use_catalog`; die Kategorie wird ENG gebildet, und der Katalog
   trägt keine Priorität, nur den Wert.
 - **Ein LLM-Aufruf kann lange dauern** (Kaltstart): ein Timeout ist nicht „nicht
@@ -330,13 +335,13 @@ Details: `autoclicker/CLAUDE.md`.
 - `autoclicker/ocr.py` — Texterkennung über EasyOCR oder Tesseract (`ocr_backend`, `None` = automatisch). Wie OpenCV/Pillow **optional**: `is_available()` prüfen, sauber degradieren. Liefert `detect_boss_name()` für `runtime/boss_detection.py`.
 - `autoclicker/diagnostics.py` — Selbstdiagnose: fehlende Templates, Profile ohne jede Erkennungsmethode, tote Slot-/Item-/Scan-Verweise, Punkte ausserhalb aller Monitore. Beim Start ohne Sequenzdateien und still wenn sauber (`check_on_start`), auf Zuruf vollständig (Punkte-Menü → `check`).
 - `autoclicker/session_log.py` — CSV-Logger, thread-safe. Ausgewertet mit `tools/log_report.py`, auf der Kommandozeile und im Reiter „Bericht“ über dieselbe `evaluate()`; wer eine neue Ereignisart einführt, trägt sie dort ein.
-- `autoclicker/catalog.py` — liest den Item-Katalog, den `tools/catalog.py` aus der Spiel-API holt (Verbindung über eine Datei, kein Import).
+- `autoclicker/catalog.py` — liest den Item-Katalog aus Marktanalyse und Einzelabruf.
 - `autoclicker/import_export.py` — ZIP-Bundle Export/Import + Koordinaten-Remapping (2-Punkt-Affine: scale + offset). Referenzpunkte automatisch aus der Spielfenster-Client-Grösse (`winapi.get_client_rect_by_title`, Manifest-Feld `source_window`), Fallback = manuelle 2 Punkte.
-- `autoclicker/utils/` — Hilfsfunktionen: `console.py` (ANSI, Tags), `io.py` (safe_input, interactive_select), `parsing.py` (Zeit, Dateinamen).
+- `autoclicker/utils/` — Hilfsfunktionen: `console.py` (ANSI, Tags, `refuse()` für jede Absage, die auch das Studio erfahren soll), `io.py` (safe_input, interactive_select), `parsing.py` (Zeit, Dateinamen).
 - `autoclicker/persistence/` — JSON-Persistenz: `schema.py` (Schema-Version: Stempel und Erkennung einer neueren Fassung, s. `persistence/CLAUDE.md`), `paths.py` (Pfade), `serialization.py` (Dataclass↔Dict; `_*_to_dict`/`_*_from_dict` sind die EINE Quelle der Wahrheit fürs Dateiformat — von den Savern und vom Start-Durchgang `sweep.py` genutzt, damit beide dasselbe schreiben), `_scan_store.py` (geteiltes Skelett für item/boss/icon-Scans: ensure_dir/write/list/load_all + `LOAD_EXCEPTIONS`), `sequences.py`, `item_scans.py`, `boss_scans.py`, `icon_scans.py`, `scan_views.py`, `presets.py`.
 - `autoclicker/runtime/` — Sequenz-Ausführung: `actions.py` (safe_click/safe_key, Humanize, `execute_else_action`), `item_scan.py` (inkl. `execute_icon_scan`), `boss_detection.py` (inkl. `_execute_detection_action` — geteilte Aktions-Ausführung für Boss + Icon), `steps.py` (Step-Dispatcher), `worker.py` (sequence_worker), `debug.py` (Debug-Stufen, manueller Modus und Gates — `GATE_RUN`/`GATE_SKIP`/`GATE_STOP`), `status.py` (Laufstatus für
   Beobachter ausserhalb des Prozesses).
-- `autoclicker/mailbox.py` — der Briefkasten Studio → Hauptprozess (`.command.json`); `runtime/status.py` ist der Rückweg (`.run.json`). Liegt bewusst nicht unter `runtime/`, damit das Fenster den Worker nicht nachzieht.
+- `autoclicker/mailbox.py` — der Briefkasten Studio → Hauptprozess (`.command.json`); `runtime/status.py` ist der Rückweg (`.run.json`), eine Absage kommt über `.command-answer.json` zurück. Liegt bewusst nicht unter `runtime/`, damit das Fenster den Worker nicht nachzieht.
 - `autoclicker/sequence_studio.py` — der Einstieg des Studio-Subprozesses (`python -m autoclicker.sequence_studio`): öffnet das Fenster und lädt die zuletzt bearbeitete Sequenz.
 - `autoclicker/remote/` — Fernstart über Discord: `settings.py` (`remote.json`, geschrieben nur vom Studio), `discord.py` (HTTPS mit `urllib`), `bot.py` (der Thread). **Über Discord lässt sich nichts auf dem PC verändern** — aus einer Nachricht wird nie ein Pfad, eine Koordinate oder eine Einstellung, der Bot erreicht keine Speicherfunktion, und der Hauptprozess prüft jeden Auftrag selbst noch einmal. Begründungen: `autoclicker/CLAUDE.md`.
 - `autoclicker/editors/sequence_studio/` — das Studio-Fenster (pywebview, eigener Prozess); seine Module stehen in seiner `CLAUDE.md`.
@@ -345,8 +350,9 @@ Details: `autoclicker/CLAUDE.md`.
 - `autoclicker/editors/` — Interaktive Console-Editoren. `sequence_editor/` und `item_editor/` sind Subpackages. Zwei Ausnahmen laufen aus den Hook-Callbacks statt aus Konsolen-Eingaben: `sequence_recorder.py` (die Aufnahme) und `reclick.py` (die Klick-Runde, die Punkte durch Nachklicken kalibriert) — beide in `editors/CLAUDE.md`.
 - `market_analysis/` — **eigenständiges Subsystem, nicht Teil des Autoclickers.** Zieht Marktpreise und Rezepte aus der Idle-Clans-API und rechnet Gold/h pro Item (`analysis.py`, `verify.py`, `apicheck.py`, `config.py`). Importiert **nichts** aus `autoclicker/`, braucht kein Windows, hat eigene Abhängigkeiten (pandas/requests/openpyxl) und ein eigenes `market_analysis/README.md` — das ist dort die Wahrheit, nicht diese Datei. Generiertes landet in `market_analysis/output/` (gitignored). Wer am Autoclicker arbeitet, fasst den Ordner nicht an; wer an der Analyse arbeitet, umgekehrt.
 
-  **Die Verbindung ist eine Datei, kein Import** — genauer zwei: `marktwert.json` für den
-  Item-Scan und `zusammenfassung.json` für den Reiter „Markt" des Studios, der die Analyse
+  **Die Verbindung läuft über Dateien.** `catalog.json` enthält den Item-Katalog.
+  `marktwert.json` versorgt den Item-Scan und `zusammenfassung.json` den Reiter
+  „Markt" des Studios, der die Analyse
   zudem als eigenen Prozess startet (s. `editors/sequence_studio/CLAUDE.md`).
   `export_market_values()` schreibt
   `output/marktwert.json` (Item-Name → Verkaufswert je Stück, `sale_values()`; beide in
@@ -376,7 +382,10 @@ Details: `autoclicker/CLAUDE.md`.
   Leerzeichen. Bis zum 04.10.2026 stand in der Datei die Marge der Rohdaten unter dem
   Rezeptnamen (`oak`, `titanium_platebody: -2430`) und wurde exakt verglichen — sie
   traf kein Item, und hätte sie getroffen, wären die wertvollsten zuletzt geklickt
-  worden.
+  worden. **Mit Katalog zählt auch der deutsche Name** (`market_value(values, name,
+  catalog)`, seit 27.12.2026): Lauf und Bericht geben den Katalog mit, sonst trifft ein
+  deutsch benannter Bestand die englische Tabelle nie und die getippte Priorität
+  entscheidet still weiter.
 
   Zwei Eigenschaften, die man kennen muss: die gespeicherte `item.priority` wird
   **nicht** überschrieben — die Sortierung gilt nur für den Lauf, die Item-Scan-Datei
@@ -489,6 +498,7 @@ erfindet, gilt dieses Glossar; wer ein neues Wort braucht, trägt es hier ein:
 | Reagierphase | reaction (Phase `react`) | | platzieren | place |
 | Vorher/Nachher-Bild | shot (before/after) | | Liste vor dem Speichern | review |
 | neu ausrichten (Slots) | realign | | Grund (Scan findet nichts) | problem |
+| Lücke (fehlt am Block) | issue | | Absage (Hauptprozess → Studio) | refusal |
 
 ### Altlasten werden entfernt, nicht mitgeschleppt
 

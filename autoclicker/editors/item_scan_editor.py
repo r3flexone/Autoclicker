@@ -460,13 +460,15 @@ def _step_catalog(use_catalog: bool, state: AutoClickerState) -> bool:
     Ueberlegung wie bei der Laufrichtung.
     """
     print(header("SCHRITT 6: ITEM-KATALOG (optional)"))
-    path = state.config.scan_catalog_file
+    from ..catalog import catalog_path
+    path = catalog_path(state.config.scan_catalog_file)
     print("\n  Mit Katalog kennt der Editor die echten Item-Namen des Spiels:")
     print("  Kategorie und Priorität lassen sich daraus setzen, und die")
     print("  LLM-Benennung wählt aus den echten Namen statt frei zu raten.")
     if not path:
         print("  " + warn("Noch keine Katalog-Datei eingetragen."))
-        print("  " + hint("Anlegen mit: python tools/catalog.py"))
+        print("  " + hint("Die Marktanalyse erstellt den Katalog automatisch."))
+        print("  " + hint("Alternativ mit python tools/catalog.py anlegen."))
         print("  " + hint("Eintragen unter scan_catalog_file (Studio: Einstellungen)."))
     else:
         print(f"  Katalog: {path}")

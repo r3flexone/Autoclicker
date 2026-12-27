@@ -109,18 +109,24 @@ try:
     section("Studio: ein gescheitertes Speichern der Erkennungs-Scans wird gemeldet")
     # =========================================================================
     _cfgs = {"Drache": _NS(name="Drache", owner_sequence=None)}
+    _destination = _P("arbeitskopie/boss_scans")
     check("ein Saver, der False sagt, steht in der Fehlerliste",
-          _b._save_scan_files(_cfgs, lambda cfg: False, "boss_scans")
+          _b._save_scan_files(_cfgs, lambda cfg, folder: False, _destination)
           == ["boss_scans/Drache.json"])
 
-    def _refuse(cfg):
+    def _refuse(cfg, *, folder):
         raise OSError("Platte voll")
 
     check("ebenso einer, der wirft",
-          _b._save_scan_files(_cfgs, _refuse, "boss_scans") == ["boss_scans/Drache.json"])
+          _b._save_scan_files(_cfgs, _refuse, _destination) == ["boss_scans/Drache.json"])
+
+    def _accept(cfg, *, folder):
+        return cfg.owner_sequence == "S" and folder == _destination
+
     check("und wer speichert, fehlt dort",
-          _b._save_scan_files(_cfgs, lambda cfg: True, "boss_scans") == []
-          and _cfgs["Drache"].owner_sequence == "S")
+          _b._save_scan_files(_cfgs, _accept, _destination) == [])
+    check("die Arbeitskopie ändert vor dem Ordnerwechsel keinen Besitzer",
+          _cfgs["Drache"].owner_sequence is None)
 
     # =========================================================================
     section("Studio: Farben eines Bereichs — zu klein ist kein Bereich")

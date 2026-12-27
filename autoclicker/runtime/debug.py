@@ -219,6 +219,9 @@ def step_gate(state: AutoClickerState, step: SequenceStep, phase: str,
                    "oder den Schritt löschen."))
         return GATE_SKIP
 
+    if state.block_test_active:
+        return GATE_RUN
+
     breakpoint = bool(step.breakpoint) and not is_step_mode(state)
     if not is_step_mode(state) and not breakpoint:
         return GATE_RUN

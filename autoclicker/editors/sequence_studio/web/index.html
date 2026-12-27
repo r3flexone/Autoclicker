@@ -24,7 +24,7 @@
     <div class="row">
       <!-- Dieselbe SVG-Datei ist auch die Quelle fuer Browser-, Fenster- und
            Taskleisten-Symbol. So kann das Motiv nicht an drei Stellen auseinanderlaufen. -->
-      <button class="badge" id="studio-home" data-view="home" aria-label="Dashboard" title="Dashboard">
+      <button class="badge" id="studio-home" data-view="home" aria-label="Übersicht" title="Übersicht">
         <img src="sequenz-studio-logo.svg" alt="" aria-hidden="true" draggable="false">
       </button>
       <span class="title">SEQUENZ-STUDIO</span>
@@ -174,9 +174,20 @@
          liegen. Ganz links schaltet sie die Seitenleiste weg, wenn das Board
          mehr Platz braucht. -->
     <main class="board-wrap">
-      <nav id="bench-bar" aria-label="Werkbank und offene Sequenzen"></nav>
-      <details id="ux-board"><summary>Blöcke suchen &amp; Phasenübersicht</summary></details>
-      <nav class="phase-nav" id="phase-nav" aria-label="Phasen"></nav>
+      <!-- **Eine Leiste, nicht drei.** Hier lagen „Werkbank · Simulation · Reiter +“,
+           darunter „Blöcke suchen & Phasenübersicht“ und erst dann die Phasen: 120 px,
+           bei 960×510 ein Viertel der Fläche. Die Suche klappt auf Knopfdruck auf,
+           Seltenes steht hinter „Mehr“, und offene Sequenzen bekommen erst dann
+           Reiter, wenn es mehr als eine ist. -->
+      <nav id="bench-bar" aria-label="Offene Sequenzen" hidden></nav>
+      <div class="board-bar">
+        <nav class="phase-nav" id="phase-nav" aria-label="Phasen"></nav>
+        <button class="btn quiet icon-only" id="board-search" title="Blöcke suchen, Phasen einklappen"
+                aria-label="Blöcke suchen" aria-expanded="false" aria-controls="ux-board"></button>
+        <button class="btn quiet" id="board-more" title="Simulation, Versionen, Vorlagen, Ersetzen"
+                aria-haspopup="menu">Mehr</button>
+      </div>
+      <div id="ux-board" hidden></div>
       <div class="board-frame">
         <div class="board" id="board">
           <div class="phases" id="phases"></div>
@@ -242,9 +253,8 @@
         <!-- Kein Info-i: Das Speicherziel ist vor jeder Aufnahme notwendiger
              Kontext und muss deshalb ohne weiteren Klick sichtbar sein. -->
         <div class="scan-sequence-ref">
-          <span>Zielsequenz</span>
+          <span>Speichert in</span>
           <strong id="scan-sequence">—</strong>
-          <small>Neue und geänderte Scans werden in dieser Sequenz gespeichert.</small>
         </div>
       </div>
       <!-- Was die Erkennungs-Arten brauchen, baut `app.js`: Auswahl und Name
@@ -272,7 +282,7 @@
              untereinander lesen sich wie drei Rangstufen. -->
         <div class="button-pair">
           <button class="btn quiet" id="scan-new">+ neuer Scan</button>
-          <button class="btn quiet" id="scan-free">Freier Modus</button>
+          <button class="btn quiet" id="scan-free">Alle Werkzeuge</button>
         </div>
         <span class="small mono scan-scope" id="scan-scope"></span>
       </div>
@@ -317,9 +327,8 @@
               <span class="arrow">›</span>
             </button>
             <div class="scan-wizard-body" id="scan-step-2-body" hidden>
-              <p class="hint">Am einfachsten mit einem leeren Inventar: Bereich markieren und
-                danach auf den Hintergrund eines leeren Slots klicken. Die Ecken dürfen in der
-                mittleren Arbeitsfläche über das Bild hinausgehen; sie rasten am Bildrand ein.</p>
+              <p class="hint">Am besten mit leerem Inventar: zwei Ecken um alle Slots
+                anklicken, dann in einen leeren Slot.</p>
               <button class="btn primary scan-wizard-main" id="scan-slots-find">Slots automatisch finden</button>
               <button class="btn quiet scan-wizard-main" id="scan-slot-new">Einzelnen Slot zeichnen</button>
               <button class="btn quiet scan-wizard-main" id="scan-slots-regrid"
@@ -333,14 +342,23 @@
               <span class="arrow">›</span>
             </button>
             <div class="scan-wizard-body" id="scan-step-3-body" hidden>
-              <p class="hint">Inventar füllen, Schritt 1 öffnen und einen neuen Screenshot
-                aufnehmen. Gelernt wird anschließend genau aus diesem Bild.</p>
-              <!-- Derselbe Befehl wie der Knopf rechts oben, also derselbe Name.
-                   Er hiess hier „Erkennung testen" und dort „Items erkennen" —
-                   zwei Namen fuer einen Knopf, und man probiert beide aus. -->
-              <button class="btn" id="scan-test"
-                      title="Hält jeden Slot gegen die Item-Profile und schreibt das Ergebnis an Bild und Item-Liste">Items erkennen</button>
+              <p class="hint">Inventar füllen, in Schritt 1 neu aufnehmen, dann lernen.</p>
               <button class="btn primary scan-wizard-main" id="scan-learn">Items prüfen &amp; lernen</button>
+            </div>
+          </div>
+          <!-- **Der letzte Schritt ist eine Karte wie die anderen.** Er stand als
+               loser Text darunter, mit einem dritten „Items erkennen“ und einem
+               fünften Schritt „Speichern“, den das Auto-Speichern längst erledigt. -->
+          <div class="scan-wizard-step" id="scan-wizard-4">
+            <button class="scan-wizard-header" data-scan-step="4">
+              <span class="nr" id="scan-step-4-nr">4</span>
+              <span class="grow"><b>Items erkennen</b><small id="scan-step-4-status">Noch nicht getestet</small></span>
+              <span class="arrow">›</span>
+            </button>
+            <div class="scan-wizard-body" id="scan-step-4-body" hidden>
+              <!-- Derselbe Befehl wie der Knopf rechts oben, also derselbe Name. -->
+              <button class="btn primary scan-wizard-main" id="scan-test"
+                      title="Hält jeden Slot gegen die Item-Profile und schreibt das Ergebnis an Bild und Item-Liste">Items erkennen</button>
             </div>
           </div>
         </div>
@@ -356,8 +374,8 @@
           <!-- Der Rueckweg gehoert dazu, sonst ist jeder Modus eine Falltuer:
                hinein kommt man mit einem Klick, heraus nur mit einer Taste, die
                man kennen muss. Steht nur da, wenn es etwas zu verlassen gibt. -->
-          <p class="hint" id="scan-modes-back" hidden>Nochmal auf die
-            markierte Kachel klicken (oder ESC) = zurück zum Auswählen.</p>
+          <p class="hint" id="scan-modes-back" hidden>Zurück zum Auswählen: ESC oder
+            die Kachel nochmal klicken.</p>
           <!-- Die Handgriffe, die man ZWISCHENDURCH macht, brauchen keinen
                Modus (scan_direct in scan_interaction.py). Sie gehoeren hierher, weil hier
                steht, was ein Klick tut — aber als ⓘ und nicht als Absatz:
@@ -389,7 +407,7 @@
         <button class="scan-tool" id="scan-pin" title="Werkzeug für mehrere Aktionen anheften"><span class="scan-wide" id="scan-pin-long">Anheften</span><span class="scan-short" id="scan-pin-short">Pin</span></button>
         <span class="divider"></span>
         <button class="scan-tool" id="scan-fit" title="Bild ins Fenster einpassen">Einpassen</button>
-        <button class="scan-tool" id="scan-actual-size" title="Originalgröße">1:1</button>
+        <button class="scan-tool" id="scan-actual-size" title="Originalgrösse">1:1</button>
         <span class="small mono" id="scan-zoom"></span>
       </div>
       <div class="scan-result" id="scan-result" hidden></div>
@@ -397,10 +415,10 @@
         <img id="scan-image" alt="">
         <svg id="scan-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
-      <p id="scan-no-image" hidden>kein Bild gemerkt — die Slots stehen an ihrer
-        Stelle. „Screenshot aufnehmen“ legt das Spiel dahinter.</p>
-      <p class="empty" id="scan-empty">Noch kein Bild. „Screenshot aufnehmen" friert
-        den Bildschirm ein — darauf werden die Slots aufgezogen.</p>
+      <p id="scan-no-image" hidden>Noch kein Bild. „Screenshot aufnehmen“ legt das Spiel
+        hinter die Slots.</p>
+      <p class="empty" id="scan-empty">Noch kein Bild. Links „Screenshot aufnehmen“, darauf
+        zeichnest du die Slots.</p>
       <!-- Die Boss-Bibliothek ist kein Rechteck auf dem Bild, sondern eine
            Sammlung: Bosse, die in JEDEM Boss-Scan zusaetzlich gelten. Deshalb
            steht sie als Kartenraster an der Stelle der Buehne und nicht als
@@ -492,9 +510,12 @@
        darf auf zwei Zeilen umbrechen — die eine Meldung, die man lesen MUSS,
        ist die lange, und die verschwand hinter dem „…". -->
   <footer class="footer">
-    <button class="btn quiet" id="bench-back" title="Alt + Links">Zurück</button>
-    <button class="btn quiet" id="bench-forward" title="Alt + Rechts">Vor</button>
-    <button class="btn quiet" id="studio-menu" title="Navigation und Suche (Strg+K)">Suche</button>
+    <!-- Pfeile statt „Zurück“ und „Vor“: im Scans-Reiter heisst Zurück „rückgängig“. -->
+    <button class="btn quiet icon-only" id="bench-back" title="Vorige Ansicht (ALT+←)"
+            aria-label="Vorige Ansicht"></button>
+    <button class="btn quiet icon-only" id="bench-forward" title="Nächste Ansicht (ALT+→)"
+            aria-label="Nächste Ansicht"></button>
+    <button class="btn quiet" id="studio-menu" title="Ansichten, Werkzeuge, Sequenzen, Blöcke und Einstellungen finden">Suche</button>
     <span class="lamp-small" id="footer-lamp"></span>
     <!-- `role=status` macht die Meldung zur Live-Region: eine Sprachausgabe
          sagt Erfolg und Fehler an, ohne dass jemand nach unten springt. -->
@@ -536,8 +557,9 @@
   </div>
 </dialog>
 
-  <dialog id="studio-dialog" aria-label="Navigation und Suche"></dialog>
-  <dialog id="bench" aria-label="Werkbank"></dialog>
+  <dialog id="studio-dialog" aria-label="Suche"></dialog>
+  <dialog id="bench"></dialog>
+  <div id="menu" role="menu" popover="manual"></div>
   <script src="workbench.js"></script>
   <script src="workspace.js"></script>
   <script src="app.js?v=20261123-1"></script>

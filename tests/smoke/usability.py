@@ -187,16 +187,22 @@ def run():
     with Window(_bridge("Sechs"), 1600, 1000) as f:
         width = f.page.eval_on_selector(".phase", "e => e.getBoundingClientRect().width")
         expect(width > 200, f"bei 1600 px ist das Board schon kompakt: {width}")
-        f.click_text("#phase-nav button", "Kompakt")
+        f.click("#phase-nav .density-toggle")
         width = f.page.eval_on_selector(".phase", "e => e.getBoundingClientRect().width")
         expect(width < 140, f"„Kompakt“ macht die Phasen nicht schmal: {width}")
         expect(f.count(".phase .card-body:not([hidden])") == 0 or not f.page.is_visible(".card-body"),
                "„Kompakt“ zeigt noch den Leib der Karten")
-        f.page.reload()
-        f.settle()
+        f.click("#phase-nav .sidebar-toggle")
+        error.extend(f.error)
+    # **Ein neues Fenster ist ein neuer Browser.** Das echte läuft im privaten Modus,
+    # `localStorage` ist beim nächsten Start leer: ein Neuladen im selben Fenster
+    # sah nicht, dass die Wahl jedes Mal verloren ging.
+    with Window(_bridge("Sechs"), 1600, 1000) as f:
         width = f.page.eval_on_selector(".phase", "e => e.getBoundingClientRect().width")
-        expect(width < 140, f"die Wahl überlebt kein Neuladen: {width}")
-        f.click_text("#phase-nav button", "Details")
+        expect(width < 140 and not f.page.is_visible("#editor-body > .page.left"),
+               f"Kompakt oder die ausgeblendete Spalte überlebt keinen Neustart: {width}")
+        f.click("#phase-nav .sidebar-toggle")
+        f.click("#phase-nav .density-toggle")
         width = f.page.eval_on_selector(".phase", "e => e.getBoundingClientRect().width")
         expect(width > 200, f"„Details“ führt nicht zurück: {width}")
         f.page.set_viewport_size({"width": 1200, "height": 800})
@@ -320,11 +326,11 @@ def run():
             if width == 3440:
                 f.image("bedienung_ultrawide")
                 # Kompakt ist die Wahl „möglichst viele Phasen“ — die wächst nicht mit.
-                f.click_text("#phase-nav button", "Kompakt")
+                f.click("#phase-nav .density-toggle")
                 compact = f.page.evaluate(lanes)["widths"]
                 expect(compact and all(w == 128 for w in compact),
                        f"kompakt wachsen die Phasen bei {width} px mit: {compact}")
-                f.click_text("#phase-nav button", "Details")
+                f.click("#phase-nav .density-toggle")
             error.extend(f.error)
     # Das andere Ende: mehr Phasen, als bei 210 px ins Standardfenster passen.
     # Dann wird nicht gestaucht, sondern gescrollt, und die Randmarke sagt es.
@@ -378,7 +384,7 @@ def run():
         expect("Slot anklicken" not in state and "Noch keine Slots" in state,
                f"bei 0 Slots fordert die Leiste zum Anklicken auf: {state!r}")
         hint = f.text("#view-scans")
-        expect("Zuerst Slots festlegen" in hint, "der Item-Hinweis setzt bei 0 Slots einen Slot voraus")
+        expect("Zuerst links die Slots festlegen" in hint, "der Item-Hinweis setzt bei 0 Slots einen Slot voraus")
         sx, sy = corners[0]
         b.scan_mode_set({"mode": "slot"})
         b.scan_click({"x": sx, "y": sy})

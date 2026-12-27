@@ -617,6 +617,17 @@ wird.)
   zwischendurch sichert (Item-Editor vor `done`), darf die Meldung des Savers
   reichen lassen.
 
+## Gemeinsames Speichern im Studio
+
+`transactions.py` sperrt den Sequenzbestand während eines Ordnerwechsels.
+Auch die einzelnen Schreiber für Sequenzen, Scans und Boss-Bibliotheken
+verwenden diese Sperre. Das Studio übergibt ihnen explizit den Arbeitsordner.
+Unter `backups/automatisch/` enthält jeder abgeschlossene Stand den bisherigen
+Ordner `before` und den ursprünglichen Ordnernamen in `source`. Gibt es daneben
+noch `new`, wurde der Wechsel unterbrochen. `recover_pending()` setzt den
+alten Ordner beim Start nur an einem freien Ziel wieder ein. Beim Import
+sichert `backup_sequence()` zu ersetzende Ordner im gleichen Format.
+
 ## Sequenzwechsel
 
 **Wer eine Sequenz wechselt, ruft `activate_sequence(state, seq)`**

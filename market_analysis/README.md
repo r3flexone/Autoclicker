@@ -40,8 +40,8 @@ Laufs aus `output/zusammenfassung.json`. Das Alter steht links unter dem Startkn
 - **Vergleich** zeigt für bis zu zwei Produkte den letzten Lauf pro Tag bzw.
   archivierte Tagesmittel aus `market_history.sqlite`. Die Messwerte beziehen
   sich auf die damaligen Läufe. Rang und Mengen sind nur für Detailtage verfügbar.
-- Unter **Ritual Power** lassen sich mehrere Rituale, zusätzliche und bereits
-  vorhandene RP kombinieren. Der Einkaufsplan teilt sich die Sofortangebote
+- Unter **Ritual Power** steht rechts jedes Ritual einmal, mit der Anzahl daneben.
+  Mehrere Rituale lassen sich kombinieren, bereits vorhandene RP gehen ab. Der Einkaufsplan teilt sich die Sofortangebote
   aller berücksichtigten Opfergaben. Die Liste lässt sich abhaken und kopieren.
 
 Das Studio speichert Filter, Favoriten und Kontoboni in `output/studio.json`.
@@ -57,11 +57,21 @@ python market_analysis/analysis.py
 `matplotlib` ist optional (nur für den Chart). Alles Generierte landet in
 `market_analysis/output/` und ist gitignored.
 
+## Item-Katalog
+
+Der Lauf erzeugt zusätzlich `output/catalog.json` aus demselben
+`Configuration/game-data`-Abruf, der die Rezepte liefert. Die Datei enthält
+auch nicht handelbare Items, ihre Kategorien und Grundwerte sowie die
+Gegnernamen. Aktuelle Verkaufspreise stehen weiterhin in `marktwert.json`.
+Eine leere Item-Liste oder ein Schreibfehler lässt die letzte gültige Datei
+stehen. Das Studio meldet die Aktualisierung oder den Fehler im Markt-Reiter.
+
 ## Die Module
 
 | Datei | Zweck |
 |---|---|
 | `analysis.py` | Hauptlauf: API → Rechnung → Excel + Chart |
+| `item_catalog.py` | Erstellt den Item- und Gegnerkatalog aus den Spieldaten des Laufs |
 | `planner.py` | Vergleicht Produktionswege, liest Tageswerte aus der Historie und kombiniert Ritual-Einkäufe ohne Netzabruf |
 | `run.py` | Startet den Lauf für das Studio und sperrt parallele Analysen aus Studio und Konsole |
 | `pricing.py` | Verkaufsweg, Zutatenpreise, Ketten, Verlässlichkeit – die rechnende Schicht – und die Marktwert-Datei für den Autoclicker (`export_market_values`) |
@@ -126,7 +136,7 @@ den Verkauf in die Gebote dieses Marktstands.
 | `Item`, `Skills` | das Endprodukt und die Skills seiner Kette |
 | `Gold/h realistisch` | **Sortierspalte:** eine Stunde Produktion durchs echte Orderbuch verkauft; bei Items ohne Messung der Papier-Wert |
 | `Gold/h Quelle` | `Orderbuch` (gemessen, gelb) oder `Papier` (nicht gemessen, grau und kursiv) |
-| `Gold/h gewichtet` | `Gold/h` mal Verlässlichkeit – der Sortierwert für Items **ohne** Messung |
+| `Gold/h gewichtet` | Sortierwert der Empfehlung aus dem gewählten Verkaufsweg und seiner Verlässlichkeit. Ohne Messung zählt der Papierwert. |
 | `Gold/h` | der echte Ertrag pro Stunde, alles selbst gefarmt |
 | `Trank-Bonus/h` | was Potion of Trickery beim Sammeln dazubrächte – nicht im Rang (s. „Geklärte Abweichungen") |
 | `Gold/h ohne Ausrüstung` | der Standard: dieselbe Kette ohne Ausrüstung, die Zeit spart (Kleidung, Schmuck, Werkzeug). Clan-Bonus, Handschuhe und Perks bleiben. Papier-Wert, nicht gemessen, nicht im Rang |
@@ -161,6 +171,9 @@ gerechnet wird: Muss eine Zutat gekauft werden, ist er der Anteil des Erlöses, 
 dem Einkauf bleibt (`purchase_buffer` in `pricing.py`). Dieselbe Zahl sagt, um wie viel
 der Verkaufspreis fallen darf, bevor die Kette nichts mehr bringt – eine Kette ohne
 Zukauf verliert mit dem Preis, wird aber nie negativ.
+Bei einer Messung zählt der Erlös der gewählten Verkaufsart einschließlich
+Nebenprodukten. So kann sich ein eigenes Angebot mit Geduld auch dann lohnen,
+wenn das Sofortgebot den Einkauf nicht deckt.
 
 > Gefunden am 11.10.2026: `otherworldly_bar` stand mit 1,17 Mio. Gold/h auf Platz 1,
 > mehr als dreimal so viel wie Platz 2. Dahinter: rund 114 Mio. Zukauf je Barren,
@@ -332,6 +345,16 @@ RP umgesetzt wurden – `bronze_platebody` stand bei 5,6 RP pro Gold, getragen v
 **NPC zahlt** steht dabei, weil ein Preis darunter auffällt: wer zu 113 g kauft, was der
 NPC für 250 g nimmt, verdient auch ohne Ritual daran. Verkauft wird trotzdem zu dem Preis
 (die `green_leather_trousers` lagen auch im 30-Tage-Schnitt bei 131 g).
+
+**Selbst farmen** (nur im Studio, Ritual Power → „Selbst farmen") beantwortet, was sich für RP
+zu farmen lohnt. Zwei Wege stehen nebeneinander, beide in RP je Stunde und mit ihren Schritten:
+**direkt** (farmen, samt Nebenprodukten opfern) oder **über den Markt** (farmen, sofort verkaufen,
+vom Erlös Opfergaben aus den geprüften Angeboten kaufen, höchstens drei verschiedene
+(`MAX_OFFERINGS`), opfern). Zum Farmen
+selbst wird nie etwas gekauft. „Auf beiden Wegen gut" ist das Item mit dem höchsten schwächeren
+Anteil am jeweils Besten. Am 26.12.2026 brachte
+`cooked_carp` verkauft rund 326.000 RP/h, `magical_log` geopfert 172.000.
+Die RP-Werte aller Items (`ritual.power`) schreibt erst ein Lauf ab diesem Datum.
 
 **Ritual_Einkauf** minimiert die Goldkosten für das jeweilige Ritual über alle
 geprüften Angebote. Dabei zählen nur ganze Stücke und die tatsächlich angebotenen
@@ -627,6 +650,9 @@ wurde.
 Datenbank von davor bekommt die Spalten beim Öffnen angehängt (`_add_missing`), alte
 Zeilen bleiben dort leer – „damals nicht erfasst", nicht 0.
 
+**Ohne Gebot oder Angebot bleibt der Preis leer.** Bis zum 26.12.2026 stand dort 0,
+und der Vergleich im Studio zeigte das als Preissturz.
+
 ### Das Blatt „Verlauf"
 
 Die Historie zum Nachschauen in Excel, ohne SQL: je Lauf die besten `SUMMARY_TOP_N`
@@ -759,8 +785,9 @@ Verkauft wird die Planke desselben Holzes als Nebenprodukt, auch durchs Orderbuc
 10 % der Brau-Zutaten (`GUARDIAN_SPOON_INGREDIENT_SAVE`); der chisel gibt nur XP.
 Guardian's lamp gibt je Aktion 20 % Chance auf Kohle bei allem über dem Mining-Level von Kohle (titanium_ore:
 +55,5 Kohle bei 278 Aktionen, amethyst +34,7 bei 174, `attach_coal_drops`) samt deren XP.
-Braucht die Kette selbst Kohle (titanium_bar), verbraucht sie diese zuerst, sofern die
-gesparte Abbauzeit mehr einbringt als der Verkauf (`use_own_drops`). Was die Werkzeuge zusammen einbringen,
+Braucht die Kette selbst Kohle (titanium_bar), vergleicht die Analyse Eigenverbrauch
+und Verkauf im selben Orderbuch (`use_own_drops`). Fehlt eine Messung, vergleicht
+sie beide Wege zum Listenpreis. Was die Werkzeuge zusammen einbringen,
 steht als `Werkzeug-Bonus/h` (JSON `tools`) da – wie beim Lager-Bonus aus einer zweiten
 Rechnung ohne sie (`without_tools`: keine Drops, kein Spoon). Fest ausgerüstet, also im
 Rang; im Markt-Reiter ein violettes Stück im blauen Balken.

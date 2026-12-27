@@ -67,6 +67,9 @@ const ICONS = {
   crosshair: '<path d="M8 2v4M8 10v4M2 8h4M10 8h4"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/>',
   spark: '<path d="M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z" fill="currentColor" stroke="none"/>',
   sidebar: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M6.5 3v10"/>',
+  rows: '<path d="M3 4h10M3 8h10M3 12h10"/>',
+  search: '<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>',
+  down: '<path d="M4 6l4 4 4-4"/>',
   left: '<path d="M10 3.5L5.5 8l4.5 4.5"/>',
   right: '<path d="M6 3.5L10.5 8 6 12.5"/>',
   trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5"/><path d="M4.5 4.5l.7 9h5.6l.7-9"/>',
@@ -406,17 +409,20 @@ function priorityOverview(category, currentName) {
       }, "P" + r.rank + " · " + (free ? "frei" : r.names.join(", ")));
     })),
     el("small", {class: "input-help"},
-      "Kleinere Zahl gewinnt. Zwei Items mit derselben Zahl entscheidet die "
-      + "Scan-Reihenfolge — also der Zufall."));
+      "Kleinere Zahl gewinnt. Jede Zahl nur einmal vergeben."));
 }
 
+/** Vergebene Ränge je Kategorie. Ausgeschaltete Items konkurrieren mit niemandem:
+ *  48 geparkte „P99 Auto …“ schoben hier die echten Kategorien aus dem Blick. */
 function allPriorities() {
-  if (!SC.categories.length) return null;
+  const groups = SC.categories.map((k) => [k, itemsOfCategory(k).filter((i) => i.active)])
+    .filter(([, items]) => items.length);
+  if (!groups.length) return null;
   return el("div", {class: "priorities-all"},
     el("span", {class: "small"}, "Bereits gesetzte Prioritäten"),
-    SC.categories.map((k) => el("div", {class: "priorities-category"},
+    groups.map(([k, items]) => el("div", {class: "priorities-category"},
       el("b", {}, k),
-      el("span", {}, itemsOfCategory(k).map((i) => "P" + i.priority + " " + i.name).join(" · ")))));
+      el("span", {}, items.map((i) => "P" + i.priority + " " + i.name).join(" · ")))));
 }
 
 /** Noch nicht uebernommene Kategorien gehoeren bereits zur aktuellen Eingabe.
@@ -613,10 +619,15 @@ async function call(name, data) {
     const answer = await window.pywebview.api[name](data === undefined ? null : data);
     // Ein gelungenes „Speichern & weiter" ist ein Wechsel wie `load`/`new`; ein
     // abgewiesenes lässt die Sequenz stehen — dann bleibt auch alles andere.
-    const switched = name === "work_tab" || name === "load" || name === "new"
-      || (name === "save_and_continue" && !!answer && !answer.question
-          && (answer.file !== before || !answer.dirty));
+    const switched = !!answer && !answer.question && answer.status?.kind !== "err" &&
+      (name === "work_tab" && answer.file !== before ||
+       name === "load" && answer.name === data?.name ||
+       name === "new" && answer.file !== before ||
+       name === "save_and_continue" && (answer.file !== before || !answer.dirty));
     if (switched) {
+      clearTimeout(scanAutoSaveTimer);
+      scanGeneration++;
+      SC = null;
       selectedPhase = null;
       openSpecialPhases.clear();
     }
@@ -633,6 +644,7 @@ async function call(name, data) {
     // ungespeicherten Aenderungen gefragt, ist noch gar nichts geladen —
     // `proceed()` kommt danach ohnehin hier vorbei.
     if (switched && S && !S.question && view !== "editor") setView(view);
+    return switched;
   } catch (e) {
     setStatus({text: String(e && e.message ? e.message : e), kind: "err"});
   }
@@ -704,10 +716,10 @@ async function goTo(t) {
     await call("select", {phase: t.phase, row: t.row, mode: "single"});
     const card = document.querySelector(".card.selected");
     if (card) card.scrollIntoView({block: "center", behavior: "smooth"});
-    // Und den Fokus ins Feld, das fehlt (die Warnmarke „Name fehlt" nennt es).
+    // Und den Fokus ins Feld, das fehlt (`data-key`, die Brücke nennt es).
     if (t.focus) {
-      const field = document.querySelector("#inspector " + t.focus);
-      if (field) field.focus();
+      const field = document.querySelector('#inspector [data-key="' + t.focus + '"]');
+      if (field) { field.scrollIntoView({block: "nearest"}); field.focus(); }
     }
   }
 }
@@ -847,7 +859,8 @@ function setView(next, navigated, reportChoice) {
 
 function render() {
   if (!S) return;
-  const memo = rememberFocus();
+  // Nur renderScans darf die gemerkte Umbenennung einer Scan-Maske verbrauchen.
+  const memo = view === "scans" ? null : rememberFocus();
   $("footer-file").textContent = S.file || "";
   $("footer-points").textContent = countText(S.points.length, "Punkt", "Punkte");
   $("dirty-dot").hidden = !S.dirty;
@@ -1005,9 +1018,8 @@ function renderNextSequence() {
   const delay = $("seq-next-delay");
   if (document.activeElement !== delay) delay.value = S.next_delay;
   delay.disabled = !S.next_sequence;
-  s.title = "Startet nach einem regulären Ende (alle Zyklen durch oder CTRL+ALT+F) " +
-    "diese Sequenz — wie CTRL+ALT+S. Nach einem Stopp nicht. " +
-    "Während der Pause bricht CTRL+ALT+S ab.";
+  s.title = "Startet, wenn alle Zyklen durch sind oder mit CTRL+ALT+F beendet wurde. Nach einem " +
+    "Stopp nicht. CTRL+ALT+S bricht die Pause davor ab.";
 }
 
 /* Der Punkt, dessen Verwendungen im Board gerade markiert sind. Ein Klick
@@ -1039,8 +1051,7 @@ function renderPoints() {
   target.replaceChildren();
   if (!S.points.length) {
     target.appendChild(el("p", {class: "hint"},
-      "Noch keine Punkte. Sie entstehen von selbst: „Stelle mit der Maus setzen“ " +
-      "im Inspektor, eine Aufnahme — oder CTRL+ALT+A im Hauptprozess."));
+      "Noch keine Punkte. Sie entstehen beim Aufnehmen und beim Setzen einer Stelle."));
     return;
   }
   const inUse = selectedPoints();
@@ -1076,7 +1087,7 @@ function renderPoints() {
                   title: p.color ? "" : "keine Farbe aufgenommen",
                   style: p.color ? "background:" + p.color : ""}),
       el("span", {class: "nr"}, "#" + p.id),
-      el("span", {class: "name"}, p.name),
+      el("span", {class: "name", title: p.name}, p.name),
       el("span", {class: "xy"}, p.x + "," + p.y),
       // Der Zaehler: „4×" heisst, vier Bloecke ziehen mit, wenn der Punkt
       // umzieht; „0×" heisst, er ist ein Rest.
@@ -1188,27 +1199,25 @@ function renderPhaseNav(visible) {
   const nav = $("phase-nav");
   const closed = $("editor-body").classList.contains("left-closed");
   nav.replaceChildren(
-    el("button", {class: "btn quiet sidebar-toggle",
-      title: closed ? "Sequenzangaben und Punkte wieder einblenden"
-                    : "Seitenleiste ausblenden — mehr Platz für das Board",
-      "aria-pressed": closed ? "true" : "false",
+    el("button", {class: "btn quiet icon-only sidebar-toggle",
+      title: closed ? "Sequenz und Punkte einblenden" : "Sequenz und Punkte ausblenden",
+      "aria-label": "Linke Spalte", "aria-pressed": closed ? "true" : "false",
       onclick: () => setLeftClosed(!closed)},
-      icon("sidebar"), closed ? "Punkte zeigen" : "Punkte ausblenden"),
+      icon("sidebar", 14)),
     // **Kompakt oder Details — eine Wahl, keine Folge der Fensterbreite.** Bei
     // 1399 px standen sechs Phasen nebeneinander, bei 1400 px zwei: wer eine
     // lange Sequenz umsortiert, verlor beim Vergrössern des Fensters genau die
     // Übersicht, für die er es vergrössert hatte. Unter 1400 px ist das Board
     // ohnehin kompakt; der Knopf steht deshalb nur darüber.
-    el("button", {class: "btn quiet density-toggle",
+    el("button", {class: "btn quiet icon-only density-toggle" + (boardCompact ? " on" : ""),
       title: boardCompact ? "Blöcke wieder mit Ziel und Wartezeit zeigen"
-                          : "Nur Kopfzeilen — mehr Phasen nebeneinander",
-      "aria-pressed": boardCompact ? "true" : "false",
+                          : "Kompakt: nur Kopfzeilen, mehr Phasen nebeneinander",
+      "aria-label": "Kompakt", "aria-pressed": boardCompact ? "true" : "false",
       onclick: () => setBoardCompact(!boardCompact)},
-      boardCompact ? "Details" : "Kompakt"),
+      icon("rows", 14)),
     el("span", {class: "phase-nav-sep"}));
   for (const phase of visible) {
-    const label = phase.kind === "init" ? "START"
-                : phase.kind === "end" ? "ABSCHLUSS" : phase.name;
+    const label = phase.name;
     nav.appendChild(el("button", {
       class: "phase-nav-chip" + (phase.index === selectedPhase ? " selected" : ""),
       "data-kind": phase.kind, "data-phase": String(phase.index),
@@ -1288,19 +1297,33 @@ function stepBoard(direction) {
 
 let boardCompact = false;
 
-/** Kompaktes Board auch im grossen Fenster; gemerkt pro Rechner. */
+/* **Gemerkt wird über die Brücke, nie im Browser.** Das Fenster läuft im privaten
+ * Modus: `localStorage` war beim nächsten Start leer, und Kompakt, Seitenleiste und
+ * Markt-Legende standen jedes Mal wieder auf Anfang. */
+
+/** Kompaktes Board auch im grossen Fenster. */
 function setBoardCompact(compact) {
-  boardCompact = compact;
-  $("editor-body").classList.toggle("board-compact", compact);
-  try { localStorage.setItem("studio.boardCompact", compact ? "1" : ""); } catch (e) { /* egal */ }
+  studio.prefs.board = compact;
+  studioSave();
+  boardRemembered();
   if (S) render();
 }
 
-/** Seitenleiste des Editors ein- und ausblenden; gemerkt pro Rechner. */
+/** Seitenleiste des Editors ein- und ausblenden. */
 function setLeftClosed(closed) {
-  $("editor-body").classList.toggle("left-closed", closed);
-  try { localStorage.setItem("studio.leftClosed", closed ? "1" : ""); } catch (e) { /* egal */ }
+  studio.prefs.left = closed;
+  studioSave();
+  boardRemembered();
   if (S) renderPhases();
+}
+
+/** Was von Board und Legende gemerkt ist, auf die Seite bringen. */
+function boardRemembered() {
+  const p = studio.prefs;
+  boardCompact = !!(p.board ?? p.compact);
+  $("editor-body").classList.toggle("board-compact", boardCompact);
+  $("editor-body").classList.toggle("left-closed", !!p.left);
+  marketHidden = new Set(Array.isArray(p.legend) ? p.legend : []);
 }
 
 /** Name und die beiden Eigenschaften einer Loop-Phase als Felder — im
@@ -1405,20 +1428,22 @@ function renderPhase(phase) {
   // übrigen Felder stehen.
   const phaseSelected = phase.index === selectedPhase;
   const choose = () => { selectedPhase = phase.index; call("selection_clear"); };
-  const label = phase.kind === "init" ? "START · einmal davor"
-              : phase.kind === "end" ? "ABSCHLUSS · einmal danach" : phase.name;
+  const label = phase.name + (phase.kind === "init" ? " · einmal davor"
+                              : phase.kind === "end" ? " · einmal danach" : "");
   const count = countText(phase.blocks.length, "Block", "Blöcke");
   // Kein „×N" als Marke neben einem Feld: bei einer Loop-Phase stünde der
   // Wert sonst zweimal da. Die Zusammenfassung ist nur zum Lesen, gesetzt wird
   // im Phasen-Menü. Das „×" steht VOR der Zahl — am Ende einer Beschriftung
   // liest es sich als Schliesskreuz.
-  const summary = phase.kind !== "loop" ? ""
+  // Bei START und ABSCHLUSS steht dort „einmal“: hinter dem Namen schnitt der
+  // Zusatz ihn im kompakten Board ab („ABSCHLUSS · ein…“).
+  const summary = phase.kind !== "loop" ? "einmal"
     : [phase.repeat > 1 ? "×" + phase.repeat : "", phase.start ? "ab " + phase.start : ""]
         .filter(Boolean).join(" · ");
   const head = el("div", {
     class: "phase-header " + phase.kind + (phaseSelected ? " selected" : ""),
     role: "button", tabindex: "0", "aria-pressed": String(phaseSelected),
-    "aria-label": label + " · " + count + (summary ? " · " + summary : ""),
+    "aria-label": label + " · " + count + (summary && phase.kind === "loop" ? " · " + summary : ""),
     title: label + " · " + count
            + (phase.kind === "loop" && phase.repeat > 1 ? " · ×" + phase.repeat + " je Zyklus" : "")
            + (phase.start ? " · ab " + phase.start : "")
@@ -1430,7 +1455,7 @@ function renderPhase(phase) {
       e.preventDefault();
       choose();
     }},
-    el("span", {class: "phase-name"}, label),
+    el("span", {class: "phase-name"}, phase.name),
     summary ? el("span", {class: "phase-summary"}, summary) : null,
     // Die nackte Zahl wie in der Phasenleiste darüber; ausgeschrieben nahm
     // „Blöcke" dem Namen ein Drittel der Zeile. Im kompakten Board steht die
@@ -1631,36 +1656,33 @@ function renderCard(phase, block) {
       block.warning ? el("button", {class: "badge-small warn jump",
         title: "Klick: Block wählen und das fehlende Feld öffnen",
         onclick: (e) => { e.stopPropagation();
-          goTo({view: "editor", phase: phase.index, row: block.row,
-                focus: 'select[data-key="scan"]'}); }},
+          goTo({view: "editor", phase: phase.index, row: block.row, focus: block.focus}); }},
         block.warning, " →") : null,
       el("span", {class: "card-nr"}, pad2(block.row + 1))),
     body);
 }
 
-/** Zwei Wege zu einer Sequenz, der erste ist der schnellere. */
+/** Zwei Wege zu einer Sequenz, der erste ist der schnellere. Der Knopf links öffnet
+ *  das Werkzeug: er hiess „Aufnahme starten“, und gestartet wurde nichts. */
 function startCard() {
   const loop = S.phases.find((p) => p.kind === "loop");
   return el("div", {class: "start-card"},
-    el("div", {class: "start-head"},
-      el("b", {}, "Noch keine Blöcke"),
-      el("span", {}, "Zwei Wege zu einer Sequenz — der erste ist der schnellere.")),
+    el("div", {class: "start-head"}, el("b", {}, "Noch keine Blöcke")),
     el("div", {class: "start-ways"},
       el("div", {class: "start-way primary"},
         el("div", {class: "start-way-title"}, icon("record"), el("b", {}, "Aufnehmen")),
-        el("span", {}, "Einmal im Spiel vorspielen. Klicks, Tasten und Wartezeiten " +
-                       "werden zu Blöcken; STRG+ALT+SHIFT+P schneidet Phasen."),
+        el("span", {}, "Einmal im Spiel vorspielen: Klicks, Tasten und Wartezeiten " +
+                       "werden zu Blöcken."),
         el("button", {class: "btn primary", onclick: () => toolsOpen("recording")},
-          icon("record"), "Aufnahme starten")),
+          icon("record"), "Zur Aufnahme")),
       el("div", {class: "start-way"},
         el("div", {class: "start-way-title"}, icon("plus"), el("b", {}, "Von Hand bauen")),
-        el("span", {}, "Block anlegen, im Inspektor die Stelle mit der Maus setzen. " +
-                       "Punkte kommen dabei von selbst."),
+        el("span", {}, "Block anlegen, dann rechts die Stelle mit der Maus setzen."),
         el("button", {class: "btn", onclick: () => loop
             ? call("block_append", {phase: loop.index}) : call("phase_append")},
           icon("plus"), loop ? "Ersten Block anlegen" : "Erste Phase anlegen"))),
     el("button", {class: "btn quiet start-import", onclick: () => setView("share", true)},
-      "Oder eine Sequenz einlesen: Teilen → Importieren"));
+      "Oder eine Sequenz importieren"));
 }
 
 /* -------------------------------------------------------- Ansicht: Sequenzen */
@@ -1691,16 +1713,16 @@ function phaseColor(kind) {
   return _phaseColors[kind];
 }
 
-/** INIT / Loop-Phasen / END als Segmente, Breite nach Schrittzahl.
+/** START / Loop-Phasen / ABSCHLUSS als Segmente, Breite nach Blockzahl.
  *
  * Leere Phasen fallen raus: ein Segment der Breite 0 sagt nichts, kostet aber
  * eine Luecke. Die Phasenfarben sind dieselben wie ueberall sonst. */
 function phaseBar(s) {
-  const parts = [{n: s.init, color: phaseColor("init"), what: "INIT: " + s.init}]
+  const parts = [{n: s.init, color: phaseColor("init"), what: "START: " + s.init}]
     .concat((s.phases || []).map((p) => ({n: p.steps, color: phaseColor("loop"),
       what: p.name + ": " + p.steps + (p.steps === 1 ? " Block ×" : " Blöcke ×") + p.repeat +
            (p.start ? " ab " + p.start : "")})))
-    .concat([{n: s.end, color: phaseColor("end"), what: "END: " + s.end}]);
+    .concat([{n: s.end, color: phaseColor("end"), what: "ABSCHLUSS: " + s.end}]);
   const totalSum = parts.reduce((a, t) => a + t.n, 0) || 1;
   return el("div", {class: "bar"}, parts.filter((t) => t.n).map((t) =>
     el("span", {style: "flex:" + t.n / totalSum + ";background:" + t.color, title: t.what})));
@@ -1756,9 +1778,10 @@ async function renderSequenceList() {
   if (!listEl || !listEl.length) {
     // grid-column: sonst stünde der Text in der ersten Spalte des Rasters und
     // wäre auf einem breiten Fenster in die linke Ecke gequetscht.
-    target.appendChild(el("p", {class: "empty", style: "grid-column:1/-1"},
-      "Noch keine Sequenz gespeichert. Im Editor eine anlegen (Neu) oder im " +
-      "Hauptprozess mit CTRL+ALT+J eine aufnehmen."));
+    target.append(emptyState("Noch keine Sequenz", "Im Spiel vorspielen oder Block für Block bauen.",
+      el("button", {class: "btn primary", onclick: () => toolsOpen("recording")}, icon("record"), "Aufnehmen"),
+      el("button", {class: "btn", onclick: () => { setView("editor", true); switchSequence("new"); }},
+         icon("plus"), "Von Hand bauen")), studioRestore());
     return;
   }
   // Ab einem Dutzend Sequenzen braucht die Uebersicht Filter und Ordnung;
@@ -1778,6 +1801,7 @@ async function renderSequenceList() {
       "Keine Sequenz passt zu „" + seqFilter + "“."));
   }
   for (const s of rows) target.appendChild(seqCard(s));
+  target.append(studioRestore());
   // Der Fokus bleibt im Filter — jeder Tastendruck baut die Liste neu.
   if (document.activeElement !== filter && seqFilter) {
     filter.focus();
@@ -1806,14 +1830,13 @@ function seqCard(s) {
   const text = el("div", {class: "seq-text"});
   if (s.broken) {
     text.appendChild(el("p", {class: "seq-warn"},
-      "Nicht ladbar — die Datei ist beschädigt oder kein gültiges Sequenz-Format. " +
-      "Sie bleibt unangetastet; nachsehen lohnt sich in " + s.file + "."));
+      "Nicht ladbar, die Datei ist beschädigt: " + s.file));
   } else {
     if (s.description) text.appendChild(el("p", {class: "seq-note"}, s.description));
     if (s.warnings && s.warnings.length) {
       text.appendChild(el("p", {class: "seq-warn"},
-        s.warnings.length + "× Scan ohne Konfiguration — " + s.warnings[0] +
-        (s.warnings.length > 1 ? " u. a." : "")));
+        "Scan fehlt: " + s.warnings[0] +
+        (s.warnings.length > 1 ? " und " + (s.warnings.length - 1) + " weitere" : "")));
     }
   }
   cardEl.appendChild(text);
@@ -1864,14 +1887,16 @@ function seqCard(s) {
       // greift auch die vorhandene Rückfrage bei ungespeicherten Änderungen.
       s.broken ? el("span", {}) : el("button", {
         class: "btn" + (s.open ? "" : " primary"), disabled: s.open,
-        onclick: async () => { await call("load", {name: s.name}); setView("editor"); },
+        onclick: async () => {
+          if (await switchSequence("load", {name: s.name})) setView("editor");
+        },
       }, s.open ? "geöffnet" : "Öffnen"),
       el("button", {
         class: "btn danger quiet", disabled: s.open,
         title: s.open
           ? "Erst eine andere Sequenz laden — sonst legt der nächste Druck auf "
             + "Speichern den Ordner wieder an."
-          : "Räumt den ganzen Sequenzordner nach backups/ weg",
+          : "In den Papierkorb, samt Scans und Bildern",
         onclick: () => askDelete(s),
       }, "Löschen"))));
   if (!s.broken) cardEl.append(studioCardTools(s));
@@ -1891,10 +1916,8 @@ function askDelete(s) {
     kind: "seq_delete",
     target: s.name,
     title: "„" + s.name + "“ löschen?",
-    text: "Der ganze Ordner geht weg"
-      + (parts.length ? " — samt " + parts.join(", ") + "." : ".")
-      + " Er wird nach backups/sequences/ verschoben, nicht gelöscht:"
-      + " zurückholen geht von Hand.",
+    text: "Kommt" + (parts.length ? " samt " + parts.join(", ") : "")
+      + " in den Papierkorb unten auf dieser Seite.",
     proceed_label: "Löschen",
   });
 }
@@ -1958,17 +1981,51 @@ function runEdge(z) {
 
 /** Einen Lauf-Befehl abschicken, nachfassen — und melden, wenn niemand zuhört. */
 async function sendRun(command, extra) {
-  if (["start","start_manual","schedule"].includes(command) && !await benchCheck(command,extra)) return;
+  if (["start", "start_manual", "schedule"].includes(command)
+      && !await startCheck(command, extra)) return;
+  await launchRun(command, extra);
+}
+
+async function launchRun(command, extra) {
   await call("run_command", Object.assign({command: command}, extra || {}));
   runFollowUp();
   mailboxFollowUp();
 }
 
-/** Hört überhaupt jemand zu?
+/** Vor dem Start: geht es gar nicht, springt die Ansicht zur Lücke. Geht es mit
+ * Lücken, fragt sie. Beides aus derselben Liste wie der Überblick (`S.issues`).
+ *
+ * Hier öffnete sich die ganze Simulation mit zwei Hauptknöpfen, der Grund stand
+ * ganz unten — und „Trotzdem starten" lehnte danach die Brücke ab. */
+async function startCheck(command, extra) {
+  const say = (text) => setStatus({kind: "warn", text: text});
+  if (!S.phases.some((p) => p.blocks.length)) {
+    setView("editor", true);
+    say("Noch keine Blöcke zum Starten.");
+    return false;
+  }
+  const stop = S.issues.find((i) => i.level === "stop");
+  if (stop) {
+    await goTo(stop.target);
+    say(stop.where + ": " + stop.text + ".");
+    return false;
+  }
+  const gaps = S.issues.filter((i) => i.level === "ask");
+  if (!gaps.length) return true;
+  const lines = gaps.slice(0, 4).map((i) => i.where + " — " + i.text);
+  if (gaps.length > 4) lines.push("… und " + (gaps.length - 4) + " mehr");
+  showQuestion({kind: "start", title: "Trotzdem " + (command === "schedule" ? "planen?" : "starten?"),
+    text: lines.join("\n"), proceed_label: command === "schedule" ? "Trotzdem planen" : "Trotzdem starten",
+    save: true, save_label: "Dorthin", target: gaps[0].target, run: [command, extra]});
+  return false;
+}
+
+/** Was wurde aus dem Befehl? Abgelehnt, oder hört gar niemand zu?
  *
  * Der Hauptprozess leert den Briefkasten beim Lesen. Liegt der Befehl nach zwei
  * Sekunden immer noch da, ist keiner da — dann darf im Fenster nicht
- * „gestartet" stehen bleiben.
+ * „gestartet" stehen bleiben. Sagt er Nein, stand der Grund bis dahin nur in
+ * seiner Konsole, und die ist ausgeblendet.
  *
  * Steht als eigener Baustein da, weil es **jeden** Briefkasten-Befehl betrifft
  * und nicht nur die Laufsteuerung. Bei der Klick-Runde fehlte er, und dort ist
@@ -1977,14 +2034,19 @@ async function sendRun(command, extra) {
  * lang gegen niemanden. */
 function mailboxFollowUp() {
   const stamp = statusStamp;
-  setTimeout(async () => {
-    if (!(await ask("command_pending"))) return;
-    // Hat inzwischen jemand anders etwas gemeldet, ist diese Warnung zwei
-    // Sekunden alt und wuerde die frischere Meldung ueberschreiben.
-    if (statusStamp !== stamp) return;
-    setStatus({kind: "warn", text: "Kein Hauptprozess erreichbar — der Befehl " +
-                                     "liegt noch und wird nicht nachgeholt."});
-  }, 2000);
+  for (const ms of [300, 700, 1300, 2000]) {
+    setTimeout(async () => {
+      if (statusStamp !== stamp) return;
+      const answer = await ask("command_answer");
+      // Hat inzwischen jemand anders etwas gemeldet, wuerde diese Antwort die
+      // frischere Meldung ueberschreiben.
+      if (!answer || statusStamp !== stamp) return;
+      if (answer.refused) setStatus({kind: "warn", text: answer.refused + "."});
+      else if (answer.pending && ms === 2000) {
+        setStatus({kind: "warn", text: "Kein Hauptprozess erreichbar. Der Befehl verfällt."});
+      }
+    }, ms);
+  }
 }
 
 /** Sofort nachsehen, statt auf den nächsten Puls zu warten.
@@ -2067,7 +2129,7 @@ function waitBox(w, now) {
          (w.until_gone ? "wartet, bis die Farbe weg ist" : "wartet auf die Farbe") +
          " bei (" + w.point.join(",") + ")"),
       el("span", {class: "small mono"}, "seit " + duration(now - w.since))));
-    boxEl.appendChild(livePixelBox(w, "target"));
+    boxEl.appendChild(livePixelBox(w, "soll"));
   } else {
     boxEl.appendChild(el("div", {class: "header"},
       el("span", {class: "grow"}, (w.text || "wartet") +
@@ -2077,7 +2139,7 @@ function waitBox(w, now) {
     // die danach dran ist — dieselbe Frage wie beim Farb-Warten („steht da,
     // wo gleich geklickt wird, das Richtige?"), nur ohne Urteil über den
     // Ablauf: gewartet wird so oder so die volle Zeit. Deshalb heisst die
-    // Soll-Farbe hier „Punkt" und nicht „target".
+    // Soll-Farbe hier „Punkt" und nicht „soll".
     if (w.point) boxEl.appendChild(livePixelBox(w, "Punkt"));
   }
 
@@ -2198,8 +2260,7 @@ async function renderRun() {
           remainingTime((z.target_time || now) - now))));
       target.appendChild(el("p", {class: "hint"},
         (z.after ? "Folgesequenz: '" + z.after + "' ist fertig. " : "") +
-        "Geplant für " + new Date((z.target_time || now) * 1000).toLocaleString("de-CH") +
-        ". Der Countdown kann hier oder mit dem Stop-Hotkey abgebrochen werden."));
+        "Geplant für " + new Date((z.target_time || now) * 1000).toLocaleString("de-CH")));
       target.appendChild(controls(false, z));
       return;
     }
@@ -2214,11 +2275,8 @@ async function renderRun() {
     // („startet die gespeicherte Fassung …"), und man las beide, um den
     // Unterschied zu finden, den es nicht gab.
     target.appendChild(el("p", {class: "hint"}, z && z.orphaned
-      ? "Der letzte Lauf hat sich nicht sauber beendet — der Hauptprozess wurde " +
-        "vermutlich hart abgeschossen. Ein neuer Start räumt das auf."
-      : "Starten nimmt die gespeicherte Fassung von „" + (S ? S.name : "") +
-        "“ — ungespeicherte Änderungen werden vorher geschrieben. Danach zeigt " +
-        "diese Ansicht mit, wo der Lauf gerade steht."));
+      ? "Der letzte Lauf wurde hart beendet. Ein neuer Start räumt das auf."
+      : "Startet „" + (S ? S.name : "") + "“ und speichert vorher."));
     target.appendChild(controls(false, z));
     // **Die leere Fläche zeigt, was gleich laufen wird.** Vorher stand unter
     // den Knöpfen nichts — genau dort, wo im Lauf die Phasenleiste steht. Die
@@ -2298,18 +2356,17 @@ function runPreview() {
       el("span", {class: "small"}, cycles
         + (S.next_sequence ? " · danach „" + S.next_sequence + "“" : ""))),
     el("div", {class: "phase-strip"}, phases.map((p) => {
-      const name = p.kind === "init" ? "START" : p.kind === "end" ? "ABSCHLUSS" : p.name;
       const when = p.kind === "init" ? "einmal davor"
                  : p.kind === "end" ? "einmal danach"
                  : p.start ? "ab " + p.start
                  : p.repeat > 1 ? p.repeat + "× je Zyklus" : "einmal je Zyklus";
       return el("div", {class: "phase-tile", "data-kind": p.kind},
-        el("div", {class: "p-name"}, name),
+        el("div", {class: "p-name"}, p.name),
         el("div", {class: "p-position"},
            p.blocks.length + (p.blocks.length === 1 ? " Block" : " Blöcke") + " · " + when));
     })),
     S.dirty ? el("p", {class: "hint"},
-      "Im Editor gibt es ungespeicherte Änderungen — Starten schreibt sie vorher.") : null);
+      "Ungespeicherte Änderungen werden beim Starten gespeichert.") : null);
 }
 
 /** Das Bild, das der Scan ausgewertet hat, mit einem Rahmen je Slot.
@@ -2414,7 +2471,8 @@ function renderSummary(target, z) {
  * und einen Haltepunkt (hält vor DIESEM). Der Unterschied ist die dritte
  * Kachel — im Schrittmodus schaltet sie ihn aus („Normal weiter"), am
  * Haltepunkt schaltet sie ihn ein („Ab hier schrittweise"). Das Weiterlaufen
- * heisst am Haltepunkt „Weiter", denn es fragt danach nicht wieder. */
+ * heisst am Haltepunkt „Weiter", denn es fragt danach nicht wieder.
+ * „Stoppen“ steht in der Steuerleiste darunter, wo es immer steht. */
 function manualControls(m) {
   const button = (text, action, cls, sym) => el("button", {
     class: "btn" + (cls ? " " + cls : ""),
@@ -2428,8 +2486,7 @@ function manualControls(m) {
     el("div", {class: "row", style: "gap:8px;flex-wrap:wrap"},
       button(atBreakpoint ? "Weiter" : "Ausführen", "run", "primary", "play"),
       button("Überspringen", "skip"),
-      atBreakpoint ? button("Ab hier schrittweise", "step") : button("Normal weiter", "continue"),
-      button("Stoppen", "stop", "danger", "stop")));
+      atBreakpoint ? button("Ab hier schrittweise", "step") : button("Normal weiter", "continue")));
 }
 
 /** Start/Pause/Stopp.
@@ -2456,29 +2513,31 @@ function controls(running, stamp) {
   // Laufstatus, also auch nach CTRL+ALT+F. Nicht gesperrt: `disabled` blasst
   // ihn auf 40 % ab, und genau dann sähe man den Zustand nicht.
   const finishing = !!(running && stamp && stamp.finishing);
+  // **Fragt die Tafel gerade, entfallen Pause und Überspringen.** „Block
+  // überspringen“ tat dort nichts, bis man „Weiter“ drückte, und dann fiel der
+  // Block aus; „Pause“ hiess in dem Moment „weiter“.
+  const going = running && !(stamp && stamp.manual);
   // **Starten sieht hier aus wie oben im Kopf** — gruen umrandet (`launch`).
   // Es stand hier amber gefuellt und oben gruen: zwei Gestalten fuer denselben
   // Befehl, und man fragt sich, ob sie Verschiedenes tun.
   const idle = !running && !(stamp && stamp.countdown);
   const buttons = el("div", {class: "button-pair run-buttons"},
     idle ? button("Starten", "start", "launch", "play",
-                  "Startet die gespeicherte Fassung — ungespeicherte Änderungen "
-                  + "werden vorher geschrieben (CTRL+ALT+S)") : null,
+                  "Startet die Sequenz und speichert vorher (CTRL+ALT+S)") : null,
     idle ? button("Schrittweise", "start_manual", "", "play",
                   "Startet und hält vor jedem Block an — du bestätigst jeden einzeln") : null,
-    running ? button("Pause", "pause", "", "pause", "Anhalten und fortsetzen (CTRL+ALT+G)") : null,
-    running ? button("Warten überspringen", "skip", "", null,
+    going ? button("Pause", "pause", "", "pause", "Anhalten und fortsetzen (CTRL+ALT+G)") : null,
+    going ? button("Warten überspringen", "skip", "", null,
                      "Die laufende Wartezeit abkürzen (CTRL+ALT+K)") : null,
-    running ? button("Block überspringen", "skip_step", "", null,
+    going ? button("Block überspringen", "skip_step", "", null,
                      "Den ganzen Block samt Klick, Taste oder Scan überspringen "
                      + "(CTRL+ALT+SHIFT+K)") : null,
     running ? (finishing
       ? button("Wird abgeschlossen …", "finish", "on", "check",
-               "Sanftes Ende angefordert: der laufende Zyklus läuft zu Ende, "
-               + "dann die Abschluss-Phase, dann Stopp. Stoppen bricht sofort ab.")
+               "Der Zyklus läuft noch zu Ende, dann die Abschlussphase. Stoppen bricht sofort " +
+                 "ab.")
       : button("Zyklus abschliessen", "finish", "", "check",
-               "Sanftes Ende (CTRL+ALT+F): den laufenden Zyklus zu Ende führen, "
-               + "dann Abschluss-Phase und Stopp")) : null,
+               "Zyklus zu Ende führen, dann Abschlussphase und Stopp (CTRL+ALT+F)")) : null,
     running ? button("Stoppen", "stop", "danger", "stop", "Sofort anhalten (CTRL+ALT+S)") : null,
     !running && stamp && stamp.countdown ? button("Zeitplan abbrechen", "stop", "danger", "stop",
                                                   "Den geplanten Start verwerfen (CTRL+ALT+S)") : null);
@@ -2569,10 +2628,8 @@ function renderPhaseInspector(target, phase) {
   // Feste kurze Auswahl als Kacheln — dieselbe Regel wie beim Block-Typ. Die
   // markierte ist die eigene Art; ein belegtes START/ABSCHLUSS ist gesperrt.
   target.appendChild(heading("ART",
-    "START läuft einmal vor allen Zyklen, ABSCHLUSS einmal nach dem letzten — beide " +
-    "gibt es genau einmal. Umstellen nimmt alle Blöcke mit. Ist START bzw. " +
-    "ABSCHLUSS schon belegt, ist die Kachel gesperrt: zwei Blockfolgen " +
-    "zusammenzulegen hiesse zu raten, welche zuerst läuft.", "phase-type"));
+    "START läuft einmal am Anfang, ABSCHLUSS einmal am Ende. Beide gibt es nur einmal: ist eine " +
+      "schon belegt, bleibt ihre Kachel gesperrt.", "phase-type"));
   target.appendChild(el("div", {class: "grid3"}, kinds.map((kind) => {
     const current = kind.key === phase.kind;
     const other = S.phases.find((p) => p.kind === kind.key);
@@ -2617,7 +2674,7 @@ function renderOverview(target) {
   const blocks = S.phases.flatMap((p) => p.blocks.map((b) => ({phase: p, block: b})));
   if (!blocks.length) {
     target.appendChild(el("div", {class: "empty"},
-      el("span", {}, "Noch keine Blöcke. Links im Board steht, wie man anfängt.")));
+      el("span", {}, "Noch keine Blöcke")));
     return;
   }
   const counts = new Map();
@@ -2630,28 +2687,17 @@ function renderOverview(target) {
       el("span", {class: "grow"}, t.label),
       el("span", {class: "mono small"}, String(counts.get(t.key)))))));
 
-  // Was sich beim Speichern oder im Lauf rächen würde — mit Sprung dorthin.
-  const issues = [];
-  for (const {phase, block} of blocks) {
-    const where = (phase.kind === "init" ? "START" : phase.kind === "end" ? "ABSCHLUSS"
-                   : phase.name) + " · Block " + (block.row + 1);
-    if (block.warning) issues.push([where, block.warning, phase, block]);
-    else if (block.else_text && !block.else_applies)
-      issues.push([where, "ELSE greift nie", phase, block]);
-  }
+  // Was fehlt — dieselbe Liste, die der Start liest (`_issues` in der Brücke).
   const unused = S.points.filter((p) => !p.usages).length;
   target.appendChild(heading("BRAUCHT AUFMERKSAMKEIT",
-    "Blöcke, die beim Speichern abgelehnt würden oder etwas versprechen, was "
-    + "nie passiert — und Punkte, die keiner mehr benutzt.", "overview-issues"));
-  if (!issues.length && !unused) {
-    target.appendChild(el("p", {class: "hint overview-ok"}, icon("check"),
-      " Nichts offen — alle Blöcke sind vollständig."));
+    "Was Blöcken fehlt, und Punkte, die keiner benutzt.", "overview-issues"));
+  if (!S.issues.length && !unused) {
+    target.appendChild(el("p", {class: "hint overview-ok"}, icon("check"), " Nichts offen."));
   }
-  for (const [where, what, phase, block] of issues) {
-    target.appendChild(el("button", {class: "overview-issue",
-      title: "Zum Block springen",
-      onclick: () => goTo({view: "editor", phase: phase.index, row: block.row})},
-      icon("warn"), el("span", {class: "grow"}, el("b", {}, where), " — " + what),
+  for (const issue of S.issues) {
+    target.appendChild(el("button", {class: "overview-issue", title: "Dorthin springen",
+      onclick: () => goTo(issue.target)},
+      icon("warn"), el("span", {class: "grow"}, el("b", {}, issue.where), " — " + issue.text),
       icon("arrow")));
   }
   if (unused) {
@@ -2721,8 +2767,7 @@ function renderInspector() {
   // style-Attribut und damit NACH dem `border`-Kurzformat aus .type-chip —
   // andersherum raeumte die Kurzform die Farbe wieder weg.
   target.appendChild(heading("BLOCK-TYP",
-    "Die Farbe der Kachel wiederholt sich auf der Karte im Board — das Raster " +
-    "ist zugleich die Legende dazu.", "block-type"));
+    "Die Farbe der Kachel ist auch die Farbe der Karte im Board.", "block-type"));
   target.appendChild(el("div", {class: "grid3"}, S.types.map((t) =>
     el("button", {
       class: "type-chip",
@@ -2760,10 +2805,8 @@ function renderInspector() {
   // sein, an der man einmal hinsehen will, bevor es weitergeht.
   target.appendChild(toggle("Haltepunkt — vor diesem Block anhalten", b.breakpoint,
     (on) => call("block_set", {field: "breakpoint", value: on}),
-    "Der Lauf hält hier an und fragt — im Live-Run als Tafel (weiter, überspringen, "
-    + "ab hier schrittweise, stoppen), in der Konsole per Taste. CTRL+ALT+G heisst "
-    + "„weiter“. In einer Loop-Phase hält er in jedem Zyklus; ausschalten, wenn er "
-    + "seinen Dienst getan hat.", "breakpoint"));
+    "Der Lauf hält vor diesem Block an und fragt, im Live-Run oder in der Konsole. "
+    + "CTRL+ALT+G heisst „weiter“. In einer Loop-Phase hält er in jedem Zyklus.", "breakpoint"));
 
   // Ein Warte-Block ohne Trigger beobachtet nichts — dann gibt es auch keine
   // Stelle zu zeigen.
@@ -2771,7 +2814,8 @@ function renderInspector() {
       (b.type === "wait" && b.trigger !== "none")) buildPosition(target, b);
   if (b.type === "key") {
     target.appendChild(field("Taste", b.key_press,
-      (v) => call("block_set", {field: "key_press", value: v}), {placeholder: "enter, space, f1"}));
+      (v) => call("block_set", {field: "key_press", value: v}),
+      {placeholder: "enter, space, f1", "data-key": "key"}));
   }
   buildScan(target, b);
   if (b.type === "screenshot") buildScreenshot(target, b);
@@ -2842,8 +2886,7 @@ function buildProbe(target, b) {
   footer.appendChild(el("button", {
     class: "btn wide launch",
     disabled: recording,
-    title: "Startet die Sequenz bei diesem Block — alles davor wird übersprungen, "
-      + "danach läuft sie normal weiter (nächster Zyklus wieder von vorn)",
+    title: "Startet bei diesem Block. Der nächste Zyklus beginnt wieder von vorn.",
     onclick: async () => { await call("block_start"); runFollowUp(); mailboxFollowUp(); },
   }, icon("play"), "Ab hier starten"));
   // Nimmt weitere Klicks/Tasten/Marker auf und fuegt sie genau zwischen diesen
@@ -2854,8 +2897,7 @@ function buildProbe(target, b) {
     footer.appendChild(el("button", {
       class: "btn wide",
       disabled: toolsRecordingStarted,
-      title: "Nimmt weitere Klicks, Tasten und Marker auf und fügt sie direkt hinter "
-        + "diesem Block ein — vor dem, der als Nächstes kommt",
+      title: "Nimmt Klicks und Tasten auf und fügt sie hinter diesem Block ein",
       onclick: blockRecordStart,
     }, icon("record"), "Ab hier aufnehmen"));
   }
@@ -2871,8 +2913,7 @@ function buildProbe(target, b) {
       el("button", {
         class: "btn",
         disabled: recording,
-        title: "Kopiert alle Blöcke der gewählten Sequenz hinter diesen — mit eigenen "
-          + "Punkten, Scans kommen nicht mit",
+        title: "Kopiert alle Blöcke der gewählten Sequenz hinter diesen, ohne ihre Scans",
         onclick: () => call("block_import", {name: source.value}),
       }, "Blöcke einfügen")));
   }
@@ -2982,8 +3023,7 @@ function watchInsertRecording(quick) {
     }
     endInsertRecording();
     if (S && S.name) {
-      await call("load", {name: S.name});
-      await selectInsertedBlocks();
+      if (await switchSequence("load", {name: S.name})) await selectInsertedBlocks();
     }
     else render();
   };
@@ -3030,9 +3070,7 @@ function renderBulkEditor(count) {
       timeField("Wartezeit (s)", "delay_before", S.selection.delay_before,
                S.selection.delay_before_mixed),
       timeField("bis (0 = fest)", "delay_max", S.selection.delay_max,
-               S.selection.delay_max_mixed)),
-    el("p", {class: "hint"},
-      "Nur diese Wartefelder werden gemeinsam geändert; Typ, Ziel und Bedingungen bleiben erhalten."));
+               S.selection.delay_max_mixed)));
 }
 
 function buildAction(target, b) {
@@ -3043,8 +3081,7 @@ function buildAction(target, b) {
   // wechselt hier ja gerade, und eine Erklaerung, die man aufklappt und die beim
   // ersten Schalten verschwindet, ist keine.
   target.appendChild(heading("AKTION",
-    "Diese beiden Schalter SIND der Block-Typ: klicken und/oder auf eine Farbe " +
-    "warten. Die Kacheln oben zeigen das Ergebnis automatisch an.", "action"));
+    "Beide Schalter bestimmen den Block-Typ oben: klicken, auf eine Farbe warten oder beides.", "action"));
   target.appendChild(toggle("klickt an der Stelle", clicks, (on) =>
     call("block_set_type", {type: on ? (color ? "wait_click" : "click") : "wait"})));
   target.appendChild(toggle("wartet auf eine Farbe", color, (on) => {
@@ -3060,19 +3097,13 @@ function buildPosition(target, b) {
   // Beides an der Ueberschrift: der Zusatz fuer WARTEN-Bloecke erklaert, warum
   // hier ueberhaupt eine Stelle steht, obwohl nicht geklickt wird.
   target.appendChild(heading(b.type === "wait" ? "BEOBACHTETE STELLE" : "KLICK-POSITION",
-    "X und Y verschieben den Punkt selbst. Jeder Block, der ihn benutzt, zeigt " +
-    "danach auf die neue Stelle — die Sequenz speichert keine eigenen Koordinaten. " +
-    "Mit ‚Stelle mit der Maus setzen‘ wechselst du danach ins Spiel, bewegst die " +
-    "Maus an die Stelle und drückst ENTER. Die Farbe wird mitgemessen; ESC bricht ab." +
-    (b.type === "wait" ? " Dieser Block klickt übrigens nicht: die Stelle wird nur " +
-     "beobachtet. Zum Klicken oben den Typ KLICK oder FARBE+KLICK wählen." : ""),
+    "Verschiebt den Punkt für alle Blöcke, die ihn benutzen. ‚Stelle mit der Maus setzen‘: " +
+    "im Spiel hinzeigen und ENTER drücken, ESC bricht ab. Die Farbe wird mitgemessen." +
+    (b.type === "wait" ? " Dieser Block beobachtet die Stelle nur, er klickt nicht." : ""),
     "position"));
-  if (!S.points.length && b.point_id === null) {
-    target.appendChild(el("p", {class: "hint"},
-      "Keine Punkte vorhanden. Im Hauptprozess mit CTRL+ALT+A aufnehmen — " +
-      "oder hier eine Stelle eintragen, dann entsteht ein Punkt dafür."));
-  } else {
-    target.appendChild(selection("Punkt", pointList(b.point_id), b.point_id === null ? "" : b.point_id,
+  const open = b.point_id === null || b.point_id === undefined;
+  if (S.points.length || !open) {
+    target.appendChild(selection("Punkt", pointList(b.point_id), open ? "" : b.point_id,
       (v) => v && call("block_point", {point: Number(v)})));
   }
   // Alles, was dem Punkt gehört, steht beieinander: welcher, wie er heisst,
@@ -3081,12 +3112,10 @@ function buildPosition(target, b) {
     const p = S.points.find((q) => q.id === b.point_id);
     target.appendChild(field("Name des Punkts", b.name,
       (v) => call("point_set", {point: b.point_id, field: "name", value: v}), null,
-      "Der Name gehört dem Punkt, nicht diesem Block: er ändert sich überall, " +
-      "wo derselbe Punkt benutzt wird.", "point-name"));
+      "Gilt überall, wo dieser Punkt benutzt wird.", "point-name"));
     target.appendChild(color_swatch("Farbe des Punkts", p && p.color,
       (hex) => call("point_set", {point: b.point_id, field: "color", value: hex}),
-      "Beim Aufnehmen gemessen. Ein Farb-Trigger prüft GENAU diese Farbe — wer " +
-      "sie hier ändert, ändert mit, worauf gewartet wird.", "point-color"));
+      "Auf genau diese Farbe wartet ein Farb-Trigger. Beim Aufnehmen gemessen.", "point-color"));
     // Zustand, kein ⓘ: WER den Punkt sonst noch benutzt, sieht man sonst erst,
     // wenn ein anderer Block woanders hinklickt. Und der Rueckweg steht dabei:
     // ein eigener Punkt fuer diesen Block, die anderen bleiben, wo sie sind.
@@ -3108,13 +3137,14 @@ function buildPosition(target, b) {
     }
   }
   target.appendChild(el("div", {class: "grid2"},
-    numberField("X", b.x, (v) => setPosition(b, v, b.y), {step: "1"}),
-    numberField("Y", b.y, (v) => setPosition(b, b.x, v), {step: "1"})));
+    numberField("X", open ? "" : b.x, (v) => setPosition(b, v, b.y), {step: "1"}),
+    numberField("Y", open ? "" : b.y, (v) => setPosition(b, b.x, v), {step: "1"})));
   // Die Stelle anfahren statt sie zu tippen — derselbe Weg wie beim
   // Screenshot-Bereich. Die Zahlenfelder bleiben daneben stehen, für den Fall,
   // dass man eine Koordinate abschreibt.
   target.appendChild(el("button", {
-    class: "btn wide",
+    // Ohne Stelle ist das der nächste Handgriff, also der Hauptknopf.
+    class: "btn wide" + (open ? " primary" : ""), "data-key": "position",
     title: "Maus an die Stelle bewegen und ENTER drücken (ESC bricht ab)",
     onclick: () => withWait("call", "point_capture"),
   }, icon("crosshair"), "Stelle mit der Maus setzen"));
@@ -3154,9 +3184,7 @@ function buildScan(target, b) {
     // CTRL+ALT+N fuer alle drei: Boss- und Icon-Scans sind Untermenues des
     // Item-Scan-Menues, eigene Hotkeys haben sie nicht.
     target.appendChild(el("p", {class: "hint"},
-      "Keine Konfiguration vorhanden. Im Hauptprozess mit CTRL+ALT+N anlegen " +
-      "(Boss- und Icon-Scans liegen in demselben Menü), dann steht sie hier " +
-      "zur Auswahl."));
+      "Noch kein passender Scan. Im Reiter „Scans“ anlegen, dann steht er hier zur Auswahl."));
     return;
   }
 
@@ -3166,12 +3194,11 @@ function buildScan(target, b) {
   const values = [{value: "", text: "(keine)"}].concat(existing.map(
     (n) => ({value: n, text: n})));
   if (value && !existing.includes(value)) values.push({value: value, text: value + " — fehlt"});
-  target.appendChild(selection("Konfiguration", values, value,
+  target.appendChild(selection("Scan", values, value,
     (v) => call("block_set", {field: fieldName, value: v}),
-    "Im Item-/Boss-/Icon-Editor angelegt (Hauptprozess, CTRL+ALT+N). " +
-    "Ohne Konfiguration wird nicht gespeichert.", "scan"));
+    "Angelegt wird er im Reiter „Scans“.", "scan"));
   if (b.type === "item_scan") {
-    target.appendChild(selection("Modus", S.scan_modes.map((m) => ({value: m, text: m})),
+    target.appendChild(selection("Was geklickt wird", S.scan_modes,
       b.item_scan_mode, (v) => call("block_set", {field: "item_scan_mode", value: v})));
   }
   // Der Schalter sagt OB, die Einstellung WOHIN — und das Wohin steht dabei,
@@ -3179,10 +3206,8 @@ function buildScan(target, b) {
   target.appendChild(toggle("Maus danach absetzen: "
       + (b.mouse_return_target || "zurück an die Stelle davor"),
     b.mouse_return, (on) => call("block_set", {field: "mouse_return", value: on}),
-    "Ein Scan klickt, was er findet, und der Zeiger bliebe auf dem letzten "
-    + "Treffer stehen — dort zeigt das Spiel dessen Infotext, und der kann das "
-    + "Ziel des nächsten Blocks verdecken. Wohin die Maus geht, steht in den "
-    + "Einstellungen (Maus nach dem Scan). Aus = sie bleibt stehen.",
+    "Nimmt die Maus nach dem Scan vom letzten Treffer weg, damit dessen Infotext nichts " +
+      "verdeckt. Wohin, steht in den Einstellungen (Maus nach dem Scan).",
     "mouse-return"));
 }
 
@@ -3231,25 +3256,20 @@ function buildTrigger(target, b, withTrigger) {
   // und Aus macht der Schalter in AKTION, Stelle und „nur prüfen" hängen an einer
   // Bedingung, die es nicht gibt. Eine Überschrift ohne alles darunter sieht aus
   // wie ein Stück Oberfläche, das nicht geladen hat — also gar nichts zeigen.
-  // Ausnahme: fehlt dem Block der Punkt, bleibt der Hinweis unten stehen. Der
-  // erklärt, warum sich der Trigger nicht einschalten lässt.
-  if (withoutOff && b.trigger === "none"
-      && b.point_id !== null && b.point_id !== undefined) return;
+  if (withoutOff && b.trigger === "none") return;
   target.appendChild(heading("FARB-TRIGGER (VOR DEM BLOCK)",
     withTrigger
       ? "Wartet vor dem Block darauf, dass die Farbe des Punkts da ist (oder weg)."
-      : "Dieser Block-Typ wertet keinen Farb-Trigger aus — die Laufzeit kehrt " +
-        "vorher um. Die Bedingung steht nur hier, damit sie sich abschalten lässt.",
+      : "Dieser Block-Typ prüft keine Farbe, die Bedingung wirkt hier nicht. Du kannst sie " +
+        "abschalten.",
     "color-trigger"));
-  if (!(withoutOff && b.trigger === "none")) {
-    target.appendChild(segment(withoutOff ? DIRECTIONS : [DIRECTION_OFF].concat(DIRECTIONS),
-      b.trigger, (w) => call("block_trigger", {choice: w})));
-  }
+  target.appendChild(segment(withoutOff ? DIRECTIONS : [DIRECTION_OFF].concat(DIRECTIONS),
+    b.trigger, (w) => call("block_trigger", {choice: w})));
   if (b.trigger !== "none") {
     target.appendChild(selection("Geprüfte Stelle", pointList(b.trigger_point), b.trigger_point,
       (v) => v && call("block_trigger", {choice: b.trigger, point: Number(v)}),
-      "Farbe und Stelle kommen aus dem Punkt. Soll an derselben Stelle auf eine " +
-      "andere Farbe geprüft werden, ist das ein eigener Punkt.", "trigger"));
+      "Farbe und Stelle kommen aus dem Punkt. Für eine andere Farbe an derselben Stelle einen " +
+        "eigenen Punkt anlegen.", "trigger"));
     target.appendChild(toggle("nur prüfen, nicht warten", b.trigger_check,
       (on) => call("block_trigger", {choice: b.trigger, check_only: on})));
     // Die Zeitgrenze DIESES Blocks. Leer = die Einstellung; der Platzhalter
@@ -3262,13 +3282,9 @@ function buildTrigger(target, b, withTrigger) {
         {type: "number", min: "0", step: "1",
          placeholder: standard > 0 ? "Einstellung: " + standard + " s"
                     : standard === 0 ? "Einstellung: ohne Timeout" : "Einstellung"},
-        "Wie lange dieser Block auf die Farbe wartet, bevor der Timeout greift " +
-        "(dann ELSE bzw. pixel_timeout_action). Leer = die Einstellung " +
-        "pixel_wait_timeout für alle Blöcke, 0 = ohne Grenze.", "trigger-timeout"));
+        "So lange wartet dieser Block auf die Farbe, danach greift ELSE. Leer = Wert aus den " +
+          "Einstellungen, 0 = ohne Grenze.", "trigger-timeout"));
     }
-  } else if (b.point_id === null || b.point_id === undefined) {
-    target.appendChild(el("p", {class: "hint"},
-      "Ohne Punkt gibt es nichts zu prüfen — erst eine Stelle wählen."));
   }
 }
 
@@ -3277,13 +3293,13 @@ function buildVerification(target, b) {
   // und bei einem Scan Sinn — anders als der Trigger davor.
   const directions = [DIRECTION_OFF].concat(DIRECTIONS);
   target.appendChild(heading("NACHPRÜFUNG (NACH DEM BLOCK)",
-    "„Hat die Aktion gewirkt?“ Bleibt die Wirkung aus, wird die Aktion " +
-    "wiederholt (verify_retries), danach greift ELSE.", "verify"));
+    "Prüft, ob die Aktion gewirkt hat. Wenn nicht, wird sie wiederholt, danach greift ELSE.", "verify"));
   target.appendChild(segment(directions, b.verify,
     (w) => call("block_trigger", {which: "verify", choice: w})));
   if (b.verify !== "none") {
     target.appendChild(selection("Geprüfte Stelle", pointList(b.verify_point), b.verify_point,
-      (v) => v && call("block_trigger", {which: "verify", choice: b.verify, point: Number(v)})));
+      (v) => v && call("block_trigger", {which: "verify", choice: b.verify, point: Number(v)}),
+      null, "verify"));
   }
 }
 
@@ -3296,13 +3312,13 @@ function buildVerification(target, b) {
  */
 function withoutElseText(ownTimeout) {
   const o = S.without_else || {};
-  if (!o.consequence) return "Ohne ELSE entscheidet nach dem Timeout die Einstellung " +
-                       "pixel_timeout_action in der config.json.";
+  if (!o.consequence) return "Ohne ELSE gilt nach dem Timeout die Einstellung „Nach dem " +
+    "Timeout“.";
   // Hat der Block eine EIGENE Zeitgrenze, gilt die — sonst die Einstellung.
   const seconds = ownTimeout !== null && ownTimeout !== undefined ? ownTimeout : o.seconds;
   const time = seconds > 0 ? seconds + " s" : "ohne Timeout";
   return "Ohne ELSE wartet der Block bis zum Timeout (" + time + "), danach: " +
-         o.consequence + " (config.json: pixel_timeout_action)." +
+         o.consequence + "." +
          (o.emergency_stop > 0 ? " Nach " + countText(o.emergency_stop, "Timeout", "Timeouts") + " in Folge greift " +
                             "die Notbremse." : "");
 }
@@ -3332,9 +3348,8 @@ function buildElse(target, b) {
     ? ELSE_DESCRIPTIONS[b.else_action]
     : withoutElseText(b.trigger_timeout);
   target.appendChild(heading("ELSE — WENN DIE BEDINGUNG NICHT GREIFT",
-    "ELSE ist ein „stattdessen“, kein „zusätzlich“: greift es, entfällt die " +
-    "eigene Aktion des Blocks. " + effect +
-    (b.else_action ? " Ein zweiter Klick auf die markierte Kachel hebt ELSE wieder auf." : ""),
+    "ELSE passiert statt der Aktion des Blocks. " + effect +
+    (b.else_action ? " Kachel nochmal klicken = ELSE aus." : ""),
     "else"));
   // Kacheln statt Klappmenü: die Auswahl ist fest und kurz (fünf Aktionen), und
   // im Inspektor ist der Platz da. Ein Klappmenü versteckt vier von fünf
@@ -3345,9 +3360,7 @@ function buildElse(target, b) {
   // stellt man erst eine Aktion ein und liest danach, dass sie nie drankommt.
   if (!b.else_applies) {
     target.appendChild(el("p", {class: "hint warning"},
-      "Dieser Block hat keine Bedingung — ELSE kommt hier nie zum Zug. " +
-      "Ausgelöst wird es von einem Farb-Trigger (Timeout oder „nur prüfen“), " +
-      "einer Nachprüfung ohne Wirkung oder einem Scan, der nichts findet."));
+      "ELSE greift hier nie. Nötig: Farb-Trigger, Nachprüfung oder Scan."));
   }
   target.appendChild(el("div", {class: "grid3"}, S.else_actions.map((a) =>
     el("button", {
@@ -3363,7 +3376,7 @@ function buildElse(target, b) {
     }, S.action_short[a]))));
   if (b.else_action === "click") {
     target.appendChild(selection("ELSE-Punkt", pointList(b.else_point), b.else_point,
-      (v) => v && call("block_else", {action: "click", point: Number(v)})));
+      (v) => v && call("block_else", {action: "click", point: Number(v)}), null, "else"));
   }
   if (b.else_action === "key") {
     target.appendChild(field("ELSE-Taste", b.else_key,
@@ -3381,25 +3394,26 @@ function shortcutTable() {
   const modes = SCAN_MODES.map((m) => m.text + " (" + m.shortcut + ")").join(" · ");
   return [
     ["Überall", [
-      ["Studio durchsuchen und Ansicht wechseln", "STRG K"],
-      ["Speichern (Sequenz, Scans oder Einstellungen — je nach Reiter)", "STRG S"],
-      ["Rückgängig / Wiederherstellen", "STRG Z · STRG Y"],
-      ["Rückfrage schliessen · Modus verlassen · Auswahl aufheben", "ESC"],
+      ["Alles durchsuchen", "STRG+K"],
+      ["Speichern — was, sagt der offene Reiter", "STRG+S"],
+      ["Rückgängig · Wiederherstellen", "STRG+Z · STRG+Y"],
+      ["Vorige · nächste Ansicht", "ALT+← · ALT+→"],
+      ["Schliessen · Auswahl aufheben", "ESC"],
       ["Diese Tafel", "?"],
     ]],
     ["Editor", [
-      ["Auswahl löschen", "ENTF"],
-      ["Auswahl duplizieren", "STRG D"],
-      ["Auswahl verschieben", "ALT ↑ · ALT ↓"],
+      ["Löschen · duplizieren (Blöcke oder Phase)", "ENTF · STRG+D"],
+      ["Auswahl verschieben", "ALT+↑ · ALT+↓"],
       ["Dazu wählen · bis hierher wählen", "STRG+Klick · SHIFT+Klick"],
-      ["Phase löschen · duplizieren (bei gewähltem Phasenkopf)", "ENTF · STRG D"],
+      ["Menü am Block, Punkt oder Phasenkopf", "Rechtsklick · SHIFT+F10"],
+      ["Simulation · Suchen und ersetzen", "STRG+SHIFT+P · STRG+SHIFT+H"],
     ]],
     ["Scans · Items", [
       ["Modus: " + modes, SCAN_MODES.map((m) => m.shortcut).join(" · ")],
       ["Auswahl schieben (SHIFT = 10 px)", "↑ ↓ ← →"],
       ["Slot löschen", "ENTF"],
       ["Hintergrund messen · Klickpunkt setzen", "ALT+Klick · Doppelklick"],
-      ["Zoom", "STRG + Rad"],
+      ["Zoom", "STRG+Rad"],
     ]],
     ["Scans · Bosse / Icons", [
       ["Region aufziehen · Klickpunkt", "R · K"],
@@ -3437,6 +3451,7 @@ function showQuestion(ask) {
   $("dialog-text").textContent = ask.text || "";
   $("dialog-discard").textContent = ask.proceed_label || "Weiter";
   $("dialog-save").hidden = !ask.save;
+  $("dialog-save").textContent = ask.save_label || "Speichern & weiter";
   $("veil").showModal();
 }
 
@@ -3459,6 +3474,7 @@ async function proceed(discard) {
   // Löschen geht über den fragenden Kanal: es ändert Dateien, nicht die offene
   // Sequenz — eine Momentaufnahme als Antwort zerschösse den Editor-Zustand.
   // Steht vorn, weil es weder speichern noch laden will.
+  if (open.kind === "start") return discard ? launchRun(...open.run) : goTo(open.target);
   if (open.kind === "seq_delete") {
     const answer = await ask("sequence_delete", {name: open.target});
     if (answer) setStatus({text: answer.message, kind: answer.ok ? "ok" : "warn"});
@@ -3467,14 +3483,14 @@ async function proceed(discard) {
   // „Trotzdem speichern" einer Rückfrage, die beim Speichern & Weiter kam:
   // der Wechsel reist mit (`then`) und findet nach dem Speichern statt.
   if (open.kind === "save" && open.then)
-    return call("save_and_continue", {then: open.then, target: open.target, force: true});
+    return switchSequence("save_and_continue", {then: open.then, target: open.target, force: true});
   if (open.kind === "save") return call("save", {force: true});
   // **Gewechselt wird nur nach einem gelungenen Speichern** — das entscheidet
   // die Brücke. Hier stand `save`, gefolgt von `load`/`new` mit `discard`, auch
   // wenn das Speichern abgewiesen war: der Entwurf war danach verloren.
-  if (!discard) return call("save_and_continue", {then: open.kind, target: open.target});
-  if (open.kind === "load") await call("load", {name: open.target, discard: true});
-  else await call("new", {discard: true});
+  if (!discard) return switchSequence("save_and_continue", {then: open.kind, target: open.target});
+  if (open.kind === "load") await switchSequence("load", {name: open.target, discard: true});
+  else await switchSequence("new", {discard: true});
 }
 
 /* ------------------------------------------------------------ Ansicht: Scans */
@@ -3516,6 +3532,8 @@ let scanPointer = null;            // letzte Mausposition im Bild (fuer die Vors
 let scanCategory = "";           // Kategorie-Filter der Item-Liste
 let scanGuided = true;
 let scanAutoSaveTimer = 0;
+let scanSaving = null;
+let scanGeneration = 0;
 let scanWizardStep = null;
 
 /* Welche Abschnitte der linken Spalte zugeklappt sind. `null` heisst „noch
@@ -3581,12 +3599,15 @@ async function renderScans(fresh) {
   // eindeutiger Besitzerwechsel und erzwingt dann eine frische Aufnahme.
   if (SC && S && SC.sequence !== S.name) fresh = true;
   if (fresh || !SC) {
+    const generation = scanGeneration;
     const answer = await ask("scan_data");
-    if (!answer || view !== "scans") return;
+    if (!answer || view !== "scans" || generation !== scanGeneration) return;
     SC = answer;
   }
   const memo = rememberFocus();
+  const current = SC;
   await scanMaintainImage();
+  if (SC !== current) return;
   scanTools();
   // Erst die Art, dann alles Weitere: sie entscheidet, welche Bloecke der
   // linken Spalte ueberhaupt gelten und wo die Aufnahme-Karte gerade haengt.
@@ -3604,9 +3625,13 @@ async function renderScans(fresh) {
 
 /** Ein Befehl an den Scan-Teil der Brücke. Antwort ist die neue Scan-Aufnahme. */
 async function callScan(name, data) {
-  const answer = await ask(name, data);
-  if (!answer) return;
+  const generation = scanGeneration, before = SC ? SC.slots.length : 0;
+  const answer = name === "scan_save" ? await saveScans(data) : await ask(name, data);
+  if (!answer || generation !== scanGeneration) return;
   SC = answer;
+  const renamed = data?.field === "name" && ["scan_set", "boss_scan_set", "icon_set"].includes(name);
+  if (name === "scan_undo" || name === "scan_reload" || renamed)
+    await call("snapshot");
   // Frisch von Platte heisst frisch sortiert — dort gibt es keine Zeile, in
   // der jemand gerade tippt.
   if (name === "scan_reload" || name === "scan_learn_preview_apply")
@@ -3621,9 +3646,11 @@ async function callScan(name, data) {
     scanOrderForget();
   }
   if (name === "scan_screenshot")
-    scanWizardStep = SC.steps[1].done ? 3 : 2;
-  else if (name === "scan_learn_preview" || name === "scan_recognize")
-    scanWizardStep = 3;
+    scanWizardStep = !SC.steps[1].done ? 2 : SC.steps[2].done ? 4 : 3;
+  else if (name === "scan_learn_preview" || name === "scan_click" && !before && SC.slots.length > 1)
+    scanWizardStep = 3;            // die ersten Slots sind gefunden: weiter geht es mit den Items
+  else if (name === "scan_recognize" || name === "scan_learn_preview_apply" && SC.steps[2].done)
+    scanWizardStep = 4;
   else if (name === "scan_mode_set" && data &&
            (data.mode === "find" || data.mode === "slot" || data.mode === "regrid"))
     scanWizardStep = 2;
@@ -3632,13 +3659,29 @@ async function callScan(name, data) {
   return answer;
 }
 
+// Klick, Zeitgeber und Reiterwechsel warten auf dasselbe laufende Speichern.
+function saveScans(data) {
+  clearTimeout(scanAutoSaveTimer);
+  if (scanSaving) return scanSaving;
+  const current = SC;
+  scanSaving = (async () => {
+    const answer = await ask("scan_save", data);
+    if (!answer || SC !== current) return null;
+    SC = answer;
+    if (!answer.dirty) await call("snapshot");
+    return SC === answer ? answer : null;
+  })().finally(() => { scanSaving = null; });
+  return scanSaving;
+}
+
 function scanScheduleAutosave(cause) {
   clearTimeout(scanAutoSaveTimer);
   if (!SC || !SC.dirty || cause === "scan_save") return;
+  const generation = scanGeneration;
   scanAutoSaveTimer = setTimeout(async () => {
-    const answer = await ask("scan_save");
-    if (!answer) return;
-    SC = answer;
+    if (generation !== scanGeneration || !SC?.dirty) return;
+    const answer = await saveScans();
+    if (!answer || generation !== scanGeneration || view !== "scans") return;
     // Speichern aendert nichts, was dasteht — nur den Knopf und die Kopfzeile.
     if (scanEditing()) {
       scanRefreshSaveState();
@@ -3706,14 +3749,14 @@ function scanCanvasTools() {
   const det = {region: "Region aufziehen",
                action: scanKind === "item" ? "Bestätigungsklick setzen"
                                           : "Klickpunkt setzen"}[SC.mode];
-  $("scan-tool-state").textContent = !ready
-    ? "Zuerst einen Scan anlegen oder auswählen"
+  // Ohne Scan sagt es die leere Bühne, mit Knopf.
+  $("scan-tool-state").textContent = !ready ? ""
     : SC.mode === "choice"
     // Bei null Slots gibt es nichts anzuklicken: dann steht dort, wie der erste
     // entsteht — die Anweisung zum Bearbeiten setzte einen voraus.
     ? (scanKind !== "item" ? "Werkzeug wählen oder rechts ein Feld ändern"
        : SC.slots.length ? "Slot anklicken zum Bearbeiten"
-       : "Noch keine Slots — links „Slots automatisch finden“ oder „Einzelnen Slot zeichnen“")
+       : SC.photo ? "Noch keine Slots — weiter links in Schritt 2" : "")
     // Beim Aufziehen steht der STAND dabei, nicht nur der Name des Werkzeugs:
     // ohne ihn sieht man dem Bild nicht an, ob schon eine Ecke gesetzt ist.
     : "Aktiv: " + (det || (mode ? mode.text : SC.mode))
@@ -3784,6 +3827,13 @@ function emptyStageArt() {
   return art;
 }
 
+/** Legt einen Scan der offenen Art an — links wie auf der leeren Bühne. */
+function scanCreate() {
+  if (scanKind === "item") scanWizardStep = 1;
+  else scanDetStep = 2;
+  return callScan(scanKind === "item" ? "scan_new" : detCommand("new"));
+}
+
 /** Holt das Bild nur, wenn es ein neues gibt — es ist der grosse Brocken. */
 async function scanMaintainImage() {
   const image = $("scan-image");
@@ -3797,15 +3847,22 @@ async function scanMaintainImage() {
     // liegt. Der Knopf hier ist DERSELBE Befehl (`scan_screenshot`), kein
     // zweiter Zustand — und er steht nur da, wenn er auch druecken kann.
     const canShoot = scanConfigOpen() && SC.pillow;
+    const own = {item: SC.scans, boss: SC.boss_scans, icon: SC.icon_scans}[scanKind];
     empty.replaceChildren(
       emptyStageArt(),
-      el("b", {}, !scanConfigOpen() ? "Noch kein Scan"
+      el("b", {}, !scanConfigOpen() ? (own.length ? "Kein Scan offen" : "Noch kein Scan")
                   : SC.pillow ? "Noch kein Bild" : "Kein Bild ohne Pillow"),
       el("span", {}, !scanConfigOpen()
-        ? "Zuerst links einen Scan anlegen oder auswählen. Danach kann ein Screenshot aufgenommen werden."
+        ? {item: "Findet Items im Inventar und klickt sie an.",
+           boss: "Erkennt den Boss und löst die passende Aktion aus.",
+           icon: "Erkennt ein Symbol und löst eine Aktion aus."}[scanKind]
         : SC.pillow
-        ? "Ein Screenshot friert den Bildschirm ein — darauf werden die Slots aufgezogen."
-        : "pip install pillow — bis dahin lassen sich Slots nur über die Zahlenfelder rechts setzen."));
+        ? "Auf dem Screenshot zeichnest du danach die Slots."
+        : "Für Bilder fehlt Pillow: pip install pillow"));
+    if (!scanConfigOpen()) {
+      empty.append(el("button", {class: "btn primary", onclick: scanCreate}, icon("plus"), "Neuen Scan anlegen"));
+      if (own.length) empty.append(el("small", {}, "oder links einen auswählen"));
+    }
     if (canShoot) {
       empty.append(el("button", {class: "btn primary",
                                  onclick: () => callScan("scan_screenshot", {kind: scanKind})},
@@ -3893,7 +3950,8 @@ function scanTools() {
   $("scan-stage").classList.toggle("search-active", scanSearching());
   const nameField = $("scan-name");
   nameField.value = open ? open.name : "";
-  nameField.disabled = !open;
+  nameField.closest("label").hidden = !open;
+  $("scan-scope").hidden = !open;
   $("scan-scope").textContent = open
     ? countText(open.slots.length, "Slot", "Slots") + " · " + countText(open.items.length, "Item", "Items")
     : countText(SC.slots.length, "Slot", "Slots") + " · " + countText(SC.items.length, "Item", "Items");
@@ -3987,13 +4045,15 @@ function maintainCollapse() {
 
 /** Ein Assistent mit genau einer offenen Aufgabe und jederzeit erreichbaren Schritten. */
 function scanSteps() {
-  if (!scanWizardStep) {
-    const open = SC.steps.find((s) => !s.done);
-    scanWizardStep = open ? open.nr : 3;
-  }
+  // Ohne Scan ist noch kein Schritt dran: der erste stand hervorgehoben da,
+  // und jeder Knopf darin war gesperrt.
+  const ready = scanConfigOpen();
+  if (!ready) scanWizardStep = null;
+  else if (!scanWizardStep) scanWizardStep = (SC.steps.find((s) => !s.done) || SC.steps.at(-1)).nr;
   for (const s of SC.steps) {
     const cardEl = $("scan-wizard-" + s.nr);
     const open = scanWizardStep === s.nr;
+    cardEl.querySelector(".scan-wizard-header").disabled = !ready;
     cardEl.classList.toggle("open", open);
     cardEl.classList.toggle("done", s.done);
     $("scan-step-" + s.nr + "-nr").replaceChildren(s.done ? icon("check", 11) : String(s.nr));
@@ -4002,14 +4062,14 @@ function scanSteps() {
   const scan = SC.scans.find((c) => c.name === SC.open);
   const slots = scan ? scan.slots.length : SC.slots.length;
   const items = scan ? scan.items.length : SC.items.length;
-  studioScanSteps();
   $("scan-step-1-status").textContent = photoPresent()
     ? "Bild gespeichert · " + SC.photo.width + "×" + SC.photo.height : "Noch kein Bild";
   $("scan-step-2-status").textContent = slots
     ? slots + (slots === 1 ? " Slot" : " Slots") : "Noch keine Slots";
   $("scan-step-3-status").textContent = items
     ? items + (items === 1 ? " Item" : " Items") : "Noch keine Items";
-  const ready = !!(SC.recording_ready && SC.recording_ready.item);
+  $("scan-step-4-status").textContent = SC.result
+    ? SC.result.detected + " erkannt · " + SC.result.unknown + " unbekannt" : "Noch nicht getestet";
   $("scan-slots-find").disabled = !ready || !photoPresent() || !SC.pillow;
   $("scan-slot-new").disabled = !ready || !photoPresent() || !SC.pillow;
   // Nachziehen gibt es erst, wenn es etwas nachzuziehen gibt.
@@ -4370,9 +4430,8 @@ function scanListSlots(target) {
   if (!rankNr) scanOrder.slot = listEl.map((s) => ({name: s.name, group: ""}));
   if (!listEl.length) {
     target.appendChild(el("p", {class: "hint"}, SC.slots.length
-      ? "Kein Slot gehört zu diesem Scan. Den Filter ausschalten und Häkchen setzen."
-      : "Noch keine Slots. Modus „Slots finden“ — oder „Neuer Slot“ und zwei "
-        + "Ecken im Bild anklicken."));
+      ? "Dieser Scan benutzt keinen Slot. Filter ausschalten und Slots anhaken."
+      : "Noch keine Slots. Links „Slots automatisch finden“ oder „Einzelnen Slot zeichnen“."));
     return;
   }
   for (const s of listEl) target.appendChild(scanSlotCard(s));
@@ -4455,10 +4514,16 @@ function scanListItems(target) {
   const group = scanOrderGroup("item");
   const fresh = (a, b) =>
     (SC.open ? Number(!!b.included) - Number(!!a.included) : 0) ||
+    Number(!!b.active) - Number(!!a.active) ||
     a.priority - b.priority || a.name.localeCompare(b.name, "de");
+  // **Gruppen, in denen nichts eingeschaltet ist, stehen hinten.** Selbst gelernte
+  // Items kommen ausgeschaltet in „Auto“, und A steht im Alphabet vorn: an einem
+  // echten Scan lagen 48 davon vor den 21, die er benutzt.
+  const used = new Set(SC.items.filter((i) => i.active).map((i) => i.category || ""));
+  const place = (i) => used.has(i.category || "") ? 0 : 1;
   const listEl = scanVisible(SC.items, true, "item").slice().sort((a, b) =>
     rankNr ? (rankNr(a.name) - rankNr(b.name)) || fresh(a, b)
-         : ((a.category || "").localeCompare(b.category || "", "de")
+         : (place(a) - place(b) || (a.category || "").localeCompare(b.category || "", "de")
             || fresh(a, b)));
   if (!rankNr) {
     scanOrder.item = listEl.map((i) => ({name: i.name, group: i.category || ""}));
@@ -4467,10 +4532,8 @@ function scanListItems(target) {
     target.appendChild(el("p", {class: "hint"}, SC.items.length
       ? "Kein Item passt zum Filter. Der Bestand hat " + SC.items.length + " Stück."
       : SC.slots.length
-      ? "Noch keine Items. Einen Slot wählen und „Item lernen“ — oder alle "
-        + "Slots auf einmal."
-      : "Noch keine Items. Zuerst Slots festlegen (links, Schritt 2) — gelernt "
-        + "wird dann aus einem Slot oder allen auf einmal."));
+      ? "Noch keine Items. Einen Slot wählen und „Item lernen“, oder alle auf einmal."
+      : "Noch keine Items. Zuerst links die Slots festlegen (Schritt 2)."));
     return;
   }
   scanFetchPreviews(listEl.map((i) => i.name));
@@ -4509,8 +4572,8 @@ function scanCategoryHeader(category, listEl) {
   const count = listEl.filter((i) => (i.category || "") === value).length;
   const field = el("input", {class: "scan-category-field", value: value,
     placeholder: "ohne Kategorie",
-    title: "Umbenennen zieht alle Items dieser Gruppe mit. Leer = Kategorie "
-           + "entfernen. Gleicher Name wie eine andere Gruppe = zusammenlegen."});
+    title: "Gilt für alle Items der Gruppe. Leer = ohne Kategorie, Name einer anderen Gruppe = " +
+      "zusammenlegen."});
   field.addEventListener("change", () => {
     if (field.value.trim() === value) return;
     callScan("scan_category_rename", {old: value, new: field.value.trim()});
@@ -4623,7 +4686,7 @@ function scanItemState(i, frozen) {
   }
   if ((i.missing_scan_sizes || []).length) {
     parts.push(el("span", {style: "color:var(--accent)",
-      title: "Für die Slot-Größen dieses Scans gibt es noch keine Vorlage"},
+      title: "Für die Slot-Grössen dieses Scans gibt es noch keine Vorlage"},
       "Vorlage fehlt"));
   }
   const collision = priorityDuplicate(i);
@@ -4643,8 +4706,7 @@ function scanItemState(i, frozen) {
 function scanListScans(target) {
   if (!SC.scans.length) {
     target.appendChild(el("p", {class: "hint"},
-      "Noch kein Item-Scan. Er ist die Klammer um Slots und Items — bei mehreren "
-      + "Spielen der einzige Weg, sie auseinanderzuhalten."));
+      "Noch kein Item-Scan."));
   }
   for (const c of SC.scans) target.appendChild(scanScanCard(c));
 }
@@ -4959,8 +5021,8 @@ function scanBuildInspector() {
     // Bei ungespeicherten Änderungen zwei Knöpfe statt einer Rückfrage: was
     // passiert, steht dann VOR dem Klick da und nicht danach.
     SC.foreign ? el("div", {class: "foreign-hint"},
-      el("span", {}, "Auf Platte hat sich etwas geändert — vermutlich hat ein "
-        + "Lauf Items dazugelernt."),
+      el("span", {}, "Die Datei wurde ausserhalb geändert, vermutlich hat ein Lauf Items " +
+        "gelernt."),
       el("div", {class: "row"},
         SC.dirty ? el("button", {class: "btn primary", onclick: async () => {
           const result = await callScan("scan_save", {force_scans: true});
@@ -4989,6 +5051,9 @@ function scanBuildInspector() {
                         + " (" + SC.undo.depth + " Schritte gemerkt)"
                       : "Nichts zum Rückgängigmachen",
                     onclick: () => callScan("scan_undo")}, icon("undo"), "Rückgängig")));
+  // Was über der Liste steht, gehört zu ihr: „Alle benennen“ und „Alle aus“ standen
+  // auch über den Scans und meinten dort die Items, die man gerade nicht sah.
+  const shown = scanActiveList();
   const work = el("div", {class: "button-pair"},
     scanKind === "item"
       // **Derselbe Befehl heisst ueberall gleich.** Er stand hier als „Items
@@ -5003,14 +5068,14 @@ function scanBuildInspector() {
                       title: "Erkennen, anzeigen — die Aktion wird NICHT ausgeführt",
                       onclick: () => detTest()},
            scanKind === "boss" ? "Boss-Scan testen" : "Icon-Scan testen"));
-  head.appendChild(work);
+  if (scanKind !== "item" || shown === "items") head.appendChild(work);
   // **Sechsundfuenfzig Masken aufzuklappen ist kein Bedienweg.** Den Knopf gab
   // es nur AM einzelnen Item — richtig fuer die Korrektur eines Namens, falsch
   // fuer den Normalfall: nach dem Lernen heissen sie alle „Item 1“ … „Item 56“,
   // und genau dann will man einmal ueber alle. Er steht deshalb neben „Items
   // erkennen", mit derselben Bezugsregel (der offene Scan). Kurz beschriftet,
   // damit er in die halbe Zeile passt; woher die Namen kommen, sagt der Tooltip.
-  if (scanKind === "item" && SC.llm_on) {
+  if (scanKind === "item" && shown === "items" && SC.llm_on) {
     const withTemplate = (SC.items || []).filter((i) => (i.templates || []).length).length;
     if (withTemplate) {
       work.appendChild(el("button", {class: "btn",
@@ -5019,8 +5084,7 @@ function scanBuildInspector() {
                + (SC.catalog_on
                   ? "Jeder Name wird aus dem Katalog gewählt, danach werden "
                     + "Kategorie und Priorität gesetzt."
-                  : "Ohne Katalog rät das Modell frei — die Namen sind dann "
-                    + "Vorschläge, keine echten Item-Namen.")
+                  : "Ohne Katalog sind die Namen nur Vorschläge des Modells.")
                + " Das dauert; STRG+Z nimmt den ganzen Durchgang zurück.",
         onclick: () => scanAutonameRun({all_items: true})},
         icon("spark"), "Alle benennen"));
@@ -5031,12 +5095,10 @@ function scanBuildInspector() {
   // Namen ein Mensch getippt oder ein Modell vorgeschlagen hat, ist gleichgueltig.
   // Er steht deshalb neben „Items erkennen" und nicht bei den LLM-Sachen — und
   // bekommt eine eigene Zeile, wenn dort schon „Alle benennen" steht.
-  if (scanKind === "item" && SC.catalog_on) {
+  if (scanKind === "item" && shown === "items" && SC.catalog_on) {
     const catalog = el("button", {class: work.childNodes.length > 1 ? "btn wide" : "btn",
-      title: "Setzt Kategorie und Priorität für jedes Item dieses Scans, dessen "
-             + "Name im Katalog steht. Namen, die er nicht kennt, bleiben "
-             + "unangetastet. Die Priorität wird innerhalb dieses Scans dicht "
-             + "vergeben (teuerstes Item einer Kategorie bekommt P1).",
+      title: "Setzt Kategorie und Priorität bei allen Items, deren Name im Katalog steht. Das " +
+        "teuerste einer Kategorie bekommt P1.",
       onclick: () => callScan("scan_catalog_apply")},
       "Aus Katalog einordnen");
     if (work.childNodes.length > 1) head.appendChild(catalog);
@@ -5050,20 +5112,19 @@ function scanBuildInspector() {
   const filter = el("div", {class: "scan-filter"});
   scanListBlock(tabs, filter, null);
   head.appendChild(tabs);
-  if (scanCardsRight()) {
+  if (scanCardsRight() && shown !== "scans") {
     // **Sortieren ist ein Knopf, kein Nebeneffekt des Tippens.** Sortierte sich
     // die Liste nach jeder Aenderung neu, springt genau die Zeile weg, an der
     // man gerade arbeitet.
-    const kind = scanList === "slots" ? "slot" : "item";
-    const entries = scanList === "slots" ? SC.slots : SC.items;
+    const kind = shown === "slots" ? "slot" : "item";
+    const entries = shown === "slots" ? SC.slots : SC.items;
     const anyOn = entries.some((e) => !!e.active);
     // Zwei Knoepfe, eine Zeile: beide ordnen die Liste, keiner veraendert
     // etwas Unwiederbringliches — sie gehoeren nebeneinander, nicht
     // untereinander mit je einer eigenen Zeile.
     filter.appendChild(el("div", {class: "button-pair"},
       el("button", {class: "btn quiet",
-        title: "Ordnet die Liste neu nach Kategorie, Priorität und Name. Sonst "
-               + "bleibt die Reihenfolge stehen, damit beim Tippen nichts springt.",
+        title: "Sortiert nach Kategorie, Priorität und Name.",
         onclick: () => { scanOrderForget(); renderScans(); }}, icon("sort"), "Sortieren"),
       el("button", {class: "btn quiet", disabled: !entries.length,
         title: "Schaltet alle " + (kind === "slot" ? "Slots" : "Items")
@@ -5120,32 +5181,30 @@ function scanReview(target) {
   const itemsId = "review-items";
   const knownNames = new Set((SC.review.item_names || []).map(String));
   const head = el("div", {class: "section"},
-    el("span", {class: "heading"}, "ITEMS VOR DER ÜBERNAHME PRÜFEN"),
-    el("p", {class: "hint"},
-      "Erkannte Items sind direkt angehakt. Häkchen = gehört zum aktuellen Scan. " +
-      "Nimmst du es bei einem bereits enthaltenen Item weg, wird nur diese Zuordnung " +
-      "entfernt; das Item und seine Bilder bleiben gelernt."));
+    el("span", {class: "heading"}, "ITEMS PRÜFEN"),
+    el("p", {class: "hint"}, "Angehakt = im Scan. Je Kategorie gewinnt P1."));
   const existing = allPriorities();
   if (existing) head.appendChild(existing);
   const bulkCategory = categoryChooser("", scanReviewRefreshCategories, {
-    empty: "— Kategorie für alle ausgewählten —",
-    placeholder: "Kategorie für alle ausgewählten Items",
+    empty: "— Kategorie —",
+    placeholder: "Kategorie",
     key: "review-sammel",
   });
   head.appendChild(el("div", {class: "scan-review-bulk"}, bulkCategory,
     el("button", {class: "btn quiet", type: "button",
       onclick: () => scanReviewCategoryToSelection(bulkCategory)},
-    "Auf ausgewählte anwenden")));
+    "Für alle angehakten")));
   target.appendChild(head);
   const listEl = el("div", {class: "section growing scan-review"});
   for (const z of SC.review.rows) {
+    const where = [z.slot, ...z.also].join(", ");
     const checkbox = el("input", {type: "checkbox", class: "scan-review-check"});
     const defaultChoice = !!z.ticked;
     const existingName = String(z.existing || "");
     let asOther = false;
     let previousChoice = defaultChoice;
     checkbox.checked = defaultChoice;
-    checkbox.title = "Angehakt: im aktuellen Scan verwenden · abgehakt: auslassen oder entfernen";
+    checkbox.title = "Abgehakt: wird übersprungen, nichts ändert sich";
     const name = el("input", {class: "scan-review-name",
       value: z.name, list: itemsId, autocomplete: "off",
       placeholder: "Item-Name", title: "Vorhandenes Item auswählen oder neuen Namen eingeben"});
@@ -5177,19 +5236,19 @@ function scanReview(target) {
       row.dataset.asOther = asOther ? "true" : "false";
       row.classList.toggle("skip", !checkbox.checked);
       if (!checkbox.checked) {
-        status.textContent = z.slot + " · wird nicht gelernt oder geändert";
+        status.textContent = where + " · wird nicht gelernt oder geändert";
       } else if (asOther) {
-        status.textContent = z.slot + (existingOne
+        status.textContent = where + (existingOne
           ? " · vorhandenes „" + name.value.trim() + "“ gewählt · Vorlage ergänzen"
           : " · wird als neues Item gelernt");
       } else if (z.variant) {
-        status.textContent = z.slot + " · „" + existingName +
-          "“ erkannt · neue Vorlage für diese Slot-Größe";
+        status.textContent = where + " · „" + existingName +
+          "“ erkannt · neue Vorlage für diese Slot-Grösse";
       } else if (z.duplicate) {
-        status.textContent = z.slot + " · „" + existingName +
+        status.textContent = where + " · „" + existingName +
           "“ erkannt · bereits in diesem Scan eingerichtet";
       } else {
-        status.textContent = z.slot + (existingOne
+        status.textContent = where + (existingOne
           ? " · neue Vorlage für „" + name.value.trim() + "“" : " · neues Item");
       }
     };
@@ -5202,7 +5261,10 @@ function scanReview(target) {
              : el("span", {class: "scan-review-image empty"}),
       el("div", {class: "fields"},
         name, el("div", {class: "scan-review-order"}, cat,
-          el("label", {class: "scan-review-prio"}, el("span", {}, "Priorität"), rank)),
+          // Eigene Klasse: hiess das Label wie das Feld, fand das Auslesen das
+          // Label zuerst — ohne Wert. Jede getippte Priorität ging so verloren,
+          // und erkannte Items fielen beim Übernehmen auf P1 zurück.
+          el("label", {class: "scan-review-rank", title: rank.title}, "P", rank)),
         switched));
     row._reviewSync = sync;
     const setSameChoice = () => {
@@ -5247,10 +5309,10 @@ function scanReview(target) {
   }
   listEl.appendChild(el("datalist", {id: itemsId},
     [...knownNames].map((name) => el("option", {value: name}))));
-  listEl.appendChild(el("div", {class: "button-pair", style: "margin-top:8px"},
+  // Klebt unten: am Ende der Liste lag der Knopf bei fünfzehn Items 1200 px tiefer.
+  target.append(listEl, el("div", {class: "section scan-review-footer button-pair"},
     el("button", {class: "btn", onclick: () => callScan("scan_learn_preview_cancel")}, "Abbrechen"),
-    el("button", {class: "btn primary", onclick: scanReviewApply}, "Auswahl anwenden")));
-  target.appendChild(listEl);
+    el("button", {class: "btn primary", onclick: scanReviewApply}, "Übernehmen")));
 }
 
 function scanReviewApply() {
@@ -5266,7 +5328,7 @@ function scanReviewApply() {
     as_other: n.dataset.asOther === "true",
     name: n.querySelector(".scan-review-name").value.trim(),
     category: n.querySelector(".scan-review-category").value(),
-    priority: Number(n.querySelector(".scan-review-prio").value),
+    priority: n.querySelector(".scan-review-prio").value.trim(),
   }));
   callScan("scan_learn_preview_apply", {rows: rows});
 }
@@ -5285,16 +5347,14 @@ function scanSlotDetails(target, s) {
       onclick: () => callScan("scan_mode_set", {mode: "click"})},
       "Klickpunkt setzen"),
     el("button", {class: "btn quiet", disabled: !photoPresent(),
-      title: "Die Farbe des leeren Slots — sie wird beim Item-Lernen abgezogen, "
-             + "damit nicht der Rahmen als Merkmal gelernt wird",
+      title: "Farbe des leeren Slots. Sie zählt beim Lernen nicht zum Item.",
       onclick: () => callScan("scan_mode_set", {mode: "measure"})},
       "Hintergrund messen")));
 
   const advanced = el("details", {class: "scan-advanced"},
     el("summary", {}, "Koordinaten und Hintergrund"));
   advanced.appendChild(heading("FLÄCHE",
-    "In Bildschirm-Koordinaten. Bequemer: Modus „Neuer Slot“ und zwei Ecken " +
-    "im Bild anklicken — oder den Slot im Bild ziehen.", "area"));
+    "Bildschirm-Koordinaten. Einfacher: den Slot im Bild ziehen.", "area"));
   advanced.appendChild(el("div", {class: "grid2"},
     numberField("Links", s.region[0], (v) => setter("x1", v)),
     numberField("Oben", s.region[1], (v) => setter("y1", v)),
@@ -5306,8 +5366,7 @@ function scanSlotDetails(target, s) {
     numberField("X", s.click_pos[0], (v) => setter("kx", v)),
     numberField("Y", s.click_pos[1], (v) => setter("ky", v))));
   advanced.appendChild(color_swatch("Hintergrund", s.color, (v) => setter("color", v),
-    "Die Farbe des leeren Slots. Sie wird beim Item-Lernen abgezogen, damit " +
-    "nicht der Rahmen als Merkmal gelernt wird.", "background"));
+    "Farbe des leeren Slots. Sie zählt beim Lernen nicht zum Item.", "background"));
   target.appendChild(advanced);
 
   target.appendChild(el("div", {class: "button-pair"},
@@ -5340,9 +5399,7 @@ function scanSlotDetails(target, s) {
  * nicht in diesen Scan, aus den fuenf orangen soll gelernt werden). */
 function scanInspSelection(target) {
   target.appendChild(heading("AUSWAHL",
-    "Mit einem Rechteck im Bild gewählt (im Modus „Auswählen“ neben einen Slot " +
-    "klicken). STRG-Klick nimmt einzelne dazu oder heraus. Alles hier lässt " +
-    "sich mit STRG+Z zurücknehmen.", "selection"));
+    "STRG+Klick nimmt einzelne dazu oder heraus. STRG+Z macht Änderungen rückgängig.", "selection"));
   target.appendChild(el("p", {class: "hint"}, countText(SC.selection.length, "Slot", "Slots") + " gewählt"));
   // Die Namen stehen da, nicht nur die Zahl: was man loescht, soll man vorher
   // lesen koennen. Bei dreissig wird die Liste lang - dafuer scrollt sie.
@@ -5351,16 +5408,13 @@ function scanInspSelection(target) {
     ...SC.selection.map((n) => el("span", {}, n))));
 
   target.appendChild(heading("LAGE UND GRÖSSE",
-    "Verschieben: im Bild ziehen oder Pfeiltasten (SHIFT = 10 px) — der " +
-    "Klickpunkt geht mit. Angleichen zieht alle auf die MITTLERE Grösse, um " +
-    "ihre Mitte herum: ein einzelner Verklicker soll nicht alle anderen " +
-    "verbiegen.", "selection-position"));
+    "Im Bild ziehen oder Pfeiltasten (SHIFT = 10 px), der Klickpunkt geht mit. Angleichen setzt " +
+      "alle auf die mittlere Grösse.", "selection-position"));
   target.appendChild(el("button", {class: "btn wide",
     onclick: () => callScan("scan_align_size")}, "Grösse angleichen"));
 
   target.appendChild(heading("HINTERGRUND UND ITEMS",
-    "Gemessen wird jeder Slot an sich selbst — eine gemeinsame Farbe für alle " +
-    "wäre an jedem einzelnen ein bisschen falsch.", "selection-learn"));
+    "Jeder Slot bekommt seine eigene gemessene Hintergrundfarbe.", "selection-learn"));
   target.appendChild(el("button", {class: "btn wide", disabled: !photoPresent(),
     onclick: () => callScan("scan_selection_color")}, "Hintergrund neu messen"));
   target.appendChild(el("button", {class: "btn wide", disabled: !photoPresent(),
@@ -5385,6 +5439,8 @@ function scanItemDetails(target, i) {
   const setter = (field, value) => callScan("scan_item_set", {name: i.name, field: field, value: value});
   const image = scanPreviews.get(i.name);
   if (image) target.appendChild(el("img", {class: "scan-large", src: image}));
+  if (i.catalog_name) target.appendChild(el("p", {class:"hint"},
+    "Katalog · " + [i.german_name, i.catalog_name].filter(Boolean).join(" / ")));
   if ((i.detected_in || []).length) {
     target.appendChild(el("p", {class: "hint", style: "color:var(--slot-ok)"},
       "Gerade erkannt in: " + i.detected_in.join(", ")));
@@ -5397,7 +5453,7 @@ function scanItemDetails(target, i) {
       "Wie gut das Template passen muss (0–1).", "item-confidence"));
   advanced.appendChild(el("p", {class: "hint"},
     (i.template_sizes || []).length
-      ? "Gelernte Slot-Größen: " + i.template_sizes.map((g) => g[0] + "×" + g[1]).join(", ")
+      ? "Gelernte Slot-Grössen: " + i.template_sizes.map((g) => g[0] + "×" + g[1]).join(", ")
       : "Keine Bildvorlage — nur Marker-Farben."));
   if ((i.templates || []).length) {
     advanced.appendChild(el("div", {class: "column", style: "gap:5px"},
@@ -5415,7 +5471,7 @@ function scanItemDetails(target, i) {
   }
   if (i.marker.length) {
     advanced.appendChild(heading("MARKER-FARBEN",
-      "Die häufigsten Farben im gelernten Ausschnitt, ohne den Slot-Hintergrund.",
+      "Die häufigsten Farben des Items, ohne Slot-Hintergrund.",
       "marker"));
     advanced.appendChild(el("div", {class: "scan-marker"},
       i.marker.map((c) => el("span", {style: "background:" + c, title: c}))));
@@ -5429,8 +5485,8 @@ function scanItemDetails(target, i) {
     target.appendChild(el("button", {class: "btn wide", style: "margin-top:10px",
       title: SC.catalog_on
         ? "Wählt einen der echten Item-Namen aus dem Katalog und ordnet danach ein."
-        : "Fragt das LLM nach einem freien Namensvorschlag. Mit eingeschaltetem "
-          + "Item-Katalog wählt es stattdessen aus den echten Namen des Spiels.",
+        : "Lässt das LLM einen Namen vorschlagen. Mit Katalog wählt es aus den echten " +
+          "Item-Namen.",
       onclick: () => scanAutonameRun({names: [i.name]})},
       icon("spark"), SC.catalog_on ? "Aus Katalog benennen" : "Mit LLM benennen"));
   }
@@ -5459,10 +5515,7 @@ function scanItemConfirmation(i) {
                                         {name: i.name, field: field, value: value});
   const boxEl = el("div", {class: "column", style: "gap:7px"});
   boxEl.appendChild(heading("BESTÄTIGUNGSKLICK",
-    "Manche Spiele fragen nach dem Klick nach („wirklich verkaufen?“). Ohne "
-    + "die Bestätigung bleibt das Popup stehen, und der Scan kommt nicht mehr "
-    + "zum nächsten Slot. Die Stelle steht als Punkt in sequence.json — dieselbe "
-    + "Kalibrierung erfasst sie mit.", "confirmation"));
+    "Klickt nach dem Item noch auf eine Rückfrage des Spiels („wirklich verkaufen?“).", "confirmation"));
   const choice = selection("Punkt", [{value: "", text: "— keine Bestätigung —"}].concat(
     SC.points.map((p) => ({value: p.id, text: "#" + p.id + " " + p.name}))),
     i.confirmation ? i.confirmation.point_id : "", (v) => setter("confirmation", v));
@@ -5474,15 +5527,13 @@ function scanItemConfirmation(i) {
       i.confirmation.text + " — die Bestätigung greift nicht."));
   }
   boxEl.appendChild(el("button", {class: "btn quiet", disabled: !photoPresent(),
-    title: "Die Stelle im Bild anklicken — dabei entsteht ein Punkt, oder ein "
-           + "vorhandener an derselben Stelle wird wiederverwendet",
+    title: "Die Stelle im Bild anklicken",
     onclick: () => callScan("region_mode", {kind: "item", mode: "action"})},
     "Stelle im Bild anklicken"));
   if (i.confirmation) {
     boxEl.appendChild(numberField("Wartezeit (s)", i.confirmation_delay,
       (v) => setter("confirmation_delay", v), {min: 0, step: "any"},
-      "Zeit zwischen dem Item-Klick und der Bestätigung — das Popup braucht "
-      + "einen Moment, bis es da ist.", "confirmation-delay"));
+      "Zeit, bis die Rückfrage des Spiels da ist.", "confirmation-delay"));
   }
   return boxEl;
 }
@@ -5492,42 +5543,31 @@ function scanScanDetails(target, c) {
   const setter = (field, value) => callScan("scan_set", {name: c.name, field: field, value: value});
 
   target.appendChild(heading("EINSTELLUNGEN",
-    "Welche Slots nach welchen Items durchsucht werden, steht in den Reitern "
-    + "daneben: der Haken vor jeder Maske heisst „gehört zu diesem Scan“. Hier "
-      + "steht, WIE gesucht wird. Ein Block vom Typ ITEM-SCAN verweist per Name "
-      + "auf diesen Scan.", "item-scan"));
+    "Hier steht, wie gesucht wird. Welche Slots und Items dazugehören, sagen die Haken in den " +
+      "Reitern daneben.", "item-scan"));
 
   target.appendChild(numberField("Farb-Toleranz", c.tolerance, (v) => setter("tolerance", v),
     {min: 0, step: 1},
     "Wie weit eine Marker-Farbe abweichen darf, damit sie noch als gefunden gilt.",
     "tolerance"));
   target.appendChild(toggle("Unbekanntes lernen", c.learn, (v) => setter("learn", v),
-    "Neue Slot-Inhalte werden als Items dieses Scans gelernt (Kategorie 'Auto') "
-    + "und ausgeschaltet geparkt — geklickt wird erst, wenn du sie hier einschaltest.",
+    "Unbekannte Slot-Inhalte werden als Items gelernt, aber ausgeschaltet. Geklickt werden sie " +
+      "erst, wenn du sie einschaltest.",
     "learn"));
   target.appendChild(toggle("Slots rückwärts", c.reverse, (v) => setter("reverse", v),
-    "Von hinten nach vorn (4, 3, 2, 1). Sinnvoll, wenn das Spiel den Bestand "
-    + "nach vorn aufrückt: dann verschiebt ein Klick nicht die noch nicht "
-    + "besuchten Slots. Die Richtung gehört zum Inventar, deshalb steht sie hier "
-    + "und nicht in den Einstellungen.", "reverse"));
+    "Slots von hinten nach vorn (4, 3, 2, 1). Sinnvoll, wenn das Spiel Items nach vorn aufrückt.", "reverse"));
   target.appendChild(toggle("Item-Katalog benutzen", c.use_catalog,
     (v) => setter("use_catalog", v),
-    "Mit Katalog kennt der Editor die echten Item-Namen des Spiels: „Aus Katalog "
-    + "einordnen“ setzt Kategorie und Priorität, und die LLM-Benennung wählt aus "
-    + "den echten Namen statt frei zu raten. Die Kategorie hängt am NAMEN, nicht "
-    + "am LLM — sie funktioniert auch, wenn du den Namen selbst tippst. Der "
-    + "Schalter steht hier und nicht in den Einstellungen, weil ein Katalog "
-    + "immer nur für EIN Spiel gilt; wo die Datei liegt, sagt "
-    + "„Item-Katalog“ in den Einstellungen.", "catalog"));
+    "„Aus Katalog einordnen“ über den Items setzt Kategorie und Priorität nach dem "
+    + "Namen. Die LLM-Benennung wählt dann aus den echten Namen. Welche Datei gilt, "
+    + "steht in den Einstellungen.", "catalog"));
 
   if (c.missing_items.length) {
     target.appendChild(el("p", {class: "hint", style: "color:var(--err)"},
-      "Zeigt ins Leere: " + c.missing_items.join(", ") + ". Der Scan läuft mit dem Rest " +
-      "weiter — lieber ein Slot weniger als ein toter Scan."));
+      "Fehlt: " + c.missing_items.join(", ") + ". Der Scan läuft ohne sie weiter."));
   }
   target.appendChild(el("button", {class: "btn danger",
-    title: "Entfernt die Konfiguration und ihre Datei. STRG+Z holt die "
-           + "Konfiguration zurück, den gemerkten Screenshot nicht.",
+    title: "Löscht den Scan. STRG+Z holt ihn zurück, sein Screenshot ist weg.",
     onclick: () => callScan("scan_delete", {name: c.name})}, "Diesen Scan löschen"));
 }
 
@@ -5665,10 +5705,7 @@ function detRenderChoice() {
       (v) => callScan(detCommand("scan_field"),
                      {name: open.name, field: "name", value: v})));
   }
-  children.push(el("button", {class: "btn quiet wide", onclick: () => {
-    scanDetStep = 2;
-    callScan(detCommand("new"));
-  }}, "+ neuer Scan"));
+  children.push(el("button", {class: "btn quiet wide", onclick: scanCreate}, "+ neuer Scan"));
   children.push(el("span", {class: "small mono scan-scope"}, open
     ? (boss ? countText(detBosses().length, "Boss", "Bosse") : detHowText(open.detection))
     : countText(listEl.length, "Scan", "Scans")));
@@ -5730,9 +5767,7 @@ function detRenderSteps() {
   if (!c) {
     target.replaceChildren(
       el("span", {class: "heading"}, boss ? "BOSS-SCAN EINRICHTEN" : "ICON-SCAN EINRICHTEN"),
-      steps,
-      el("p", {class: "hint"}, "Oben einen Scan anlegen — danach stehen die "
-        + "weiteren Schritte hier."));
+      steps);
     return;
   }
   const children = [el("span", {class: "heading"},
@@ -5742,8 +5777,7 @@ function detRenderSteps() {
   // trotzdem. Amber, nicht rot: es ist ein Zustand, kein Defekt.
   if (!SC.opencv) {
     children.push(el("div", {class: "foreign-hint"},
-      el("span", {}, "OpenCV nicht installiert — Template-Erkennung ist aus. "
-        + "Farb-Marker, OCR und LLM gehen trotzdem."),
+      el("span", {}, "OpenCV fehlt: Vorlagen gehen nicht, Farben, OCR und LLM schon."),
       el("span", {class: "mono small"}, "pip install opencv-python")));
   }
   children.push(steps);
@@ -5765,9 +5799,8 @@ function detRegionStep(c) {
       + (r[2] - r[0]) + "×" + (r[3] - r[1])
     : "Noch nicht gesetzt", placed, [
     el("p", {class: "hint"}, scanKind === "boss"
-      ? "Der Bereich, in dem der Boss-Name bzw. sein Bild erscheint. Eng genug, "
-        + "dass nichts Wechselndes mit hineinfällt."
-      : "Eng um das Symbol herum. Was mit im Rechteck liegt, wird mitgelernt."),
+      ? "Wo der Name oder das Bild des Bosses erscheint. So eng wie möglich."
+      : "Eng um das Symbol. Alles im Rechteck wird mitgelernt."),
     el("div", {class: "grid2"},
       numberField("Links", r[0], (v) => setter(0, v), {step: 1}),
       numberField("Oben", r[1], (v) => setter(1, v), {step: 1}),
@@ -5786,8 +5819,8 @@ function detBossesStep(c) {
   return detCard(3, "Bosse", local || library
     ? local + " lokal · " + library + " aus der Bibliothek"
     : "Noch kein Boss · die Bibliothek ist leer", local > 0 || library > 0, [
-    el("p", {class: "hint"}, "Jeder Boss hat eine eigene Erkennung und eine "
-      + "eigene Aktion. Die Reihenfolge ist die Priorität: der erste Treffer gewinnt."),
+    el("p", {class: "hint"}, "Jeder Boss hat eigene Erkennung und Aktion. Der oberste Treffer " +
+      "gewinnt."),
     el("button", {class: "btn primary scan-wizard-main",
       onclick: () => callScan("boss_new")}, "+ Boss anlegen"),
     el("button", {class: "btn quiet scan-wizard-main", disabled: !photoPresent()
@@ -5820,8 +5853,7 @@ function detWaysStep(c) {
       el("button", {class: "btn quiet", onclick: () => callScan("ocr_check")},
          "prüfen")),
     el("p", {class: "hint"}, !b.ocr_on
-      ? "OCR ist in den Einstellungen aus (ocr_enabled) — dieser Schalter "
-        + "greift erst danach."
+      ? "OCR ist in den Einstellungen aus. Erst dort einschalten."
       : (b.ocr_state && !b.ocr_state.present
           ? "pip install easyocr (oder pytesseract)"
           : b.ocr_backend + " · " + (b.ocr_languages.join(",") || "en")
@@ -5843,8 +5875,7 @@ function detWaysStep(c) {
       el("button", {class: "btn quiet", onclick: () => callScan("llm_check")}, "testen")),
     el("p", {class: "hint"}, b.llm_on
       ? detOrder(c)
-      : "LLM ist in den Einstellungen aus (llm_enabled) — dieser Schalter greift "
-        + "erst danach."),
+      : "LLM ist in den Einstellungen aus. Erst dort einschalten."),
   ]);
 }
 
@@ -5866,8 +5897,7 @@ function detFallbackStep(c) {
   const text = (SC.actions.boss_default.find((a) => a.value === c.default_action) || {}).text
     || c.default_action;
   return detCard(5, "Fallback", "wenn kein Boss erkannt: " + text, true, [
-    el("p", {class: "hint"}, "Greift, wenn keiner der Bosse passt — und auch "
-      + "dann, wenn OCR und LLM nichts finden."),
+    el("p", {class: "hint"}, "Greift, wenn kein Boss erkannt wird."),
     // Nur, was die Laufzeit ohne erkannten Boss ausfuehren kann: kein Klick,
     // keine Taste — die haetten keinen Punkt. Die Kachel dafuer gab es, und
     // sie speicherte einen Wert, der zur Laufzeit nichts tat.
@@ -5916,8 +5946,7 @@ function detDetectionFields(obj, kind, name) {
         el("span", {class: "small mono"}, obj.template || "—"),
         numberField("Min. Konfidenz", obj.confidence, (v) => setter("confidence", v),
           {min: 0.05, max: 1, step: 0.01},
-          "Ab welcher Übereinstimmung ein Treffer zählt. Zu hoch heisst "
-          + "„findet nie“, zu tief „findet alles“.", "confidence"))) : null,
+          "Ab welcher Übereinstimmung es ein Treffer ist. Zu hoch findet nichts, zu tief alles.", "confidence"))) : null,
     template ? el("button", {class: "btn scan-wizard-main",
       disabled: !photoPresent() || !SC.opencv,
       title: SC.opencv ? "Lernt die Region aus dem eingefrorenen Bild"
@@ -5937,9 +5966,8 @@ function detDetectionFields(obj, kind, name) {
     !template ? el("button", {class: "btn scan-wizard-main", disabled: !photoPresent(),
       onclick: () => callScan("marker_measure", Object.assign(
         {kind: kind}, name ? {name: name} : {}))}, "Marker im Bild neu messen") : null,
-    !template ? el("p", {class: "hint"}, "min. Pixel über 1 halten — sonst löst "
-      + "ein einzelner Rausch-Pixel den Scan aus (Einstellung "
-      + "scan_marker_min_pixels, gerade " + SC.ready.marker_min_pixel + ").") : null,
+    !template ? el("p", {class: "hint"}, "„Pixel je Marker“ in den Einstellungen über 1 "
+      + "halten, sonst genügt ein Störpixel (gerade " + SC.ready.marker_min_pixel + ").") : null,
   ];
 }
 
@@ -5968,8 +5996,7 @@ function detActionFields(obj, kind, name) {
     fields.push(selection("Item-Scan", [{value: "", text: "— keiner —"}].concat(
       SC.item_scan_names.map((n) => ({value: n, text: n}))), obj.scan || "",
       (v) => setter("scan", v)));
-    fields.push(selection("Modus", SC.actions.scan_modes.map(
-      (m) => ({value: m.value, text: m.text})), obj.scan_mode,
+    fields.push(selection("Was geklickt wird", SC.actions.scan_modes, obj.scan_mode,
       (v) => setter("scan_mode", v)));
   }
   if (obj.action === "click") {
@@ -6049,16 +6076,14 @@ function detTest() { return callScan(detCommand("test")); }
 function detListBosses(target) {
   const c = detScan();
   if (!c) {
-    target.appendChild(el("p", {class: "hint"},
-      "Noch kein Boss-Scan. Oben einen anlegen — er ist die Klammer um Region, "
-      + "Bosse und Fallback."));
+    target.appendChild(el("p", {class: "hint"}, SC.boss_scans.length
+      ? "Kein Boss-Scan offen. Links einen wählen." : "Noch kein Boss-Scan."));
     return;
   }
   const local = c.bosses;
   if (!local.length && !SC.boss_library.length) {
     target.appendChild(el("p", {class: "hint"},
-      "Noch kein Boss. Ein Boss ist eine Vorlage (oder ein paar Farben) und eine "
-      + "Aktion dahinter."));
+      "Noch kein Boss. Er braucht ein Bild oder ein paar Farben und eine Aktion."));
   }
   for (const b of local) target.appendChild(detBossRow(b, false));
   if (SC.boss_library.length) {
@@ -6103,8 +6128,7 @@ function detBossRow(b, inLibrary, covered) {
 function detListIcons(target) {
   if (!SC.icon_scans.length) {
     target.appendChild(el("p", {class: "hint"},
-      "Noch kein Icon-Scan. Er erkennt EIN Symbol in einer Region und tut dann "
-      + "etwas — keine Slots, keine Kategorien, kein LLM."));
+      "Noch kein Icon-Scan."));
   }
   for (const c of SC.icon_scans) {
     const test = SC.icon.test && SC.icon.test.name === c.name ? SC.icon.test : null;
@@ -6131,12 +6155,10 @@ function detListIcons(target) {
  *  — sonst gaebe es sie zweimal, und man raet, welcher der fuehrende ist. */
 function detListLibrary(target) {
   target.appendChild(el("p", {class: "hint"},
-    "Diese Bosse gelten zusätzlich in JEDEM Boss-Scan. Ein lokaler Boss mit "
-    + "gleichem Namen hat Vorrang."));
+    "Diese Bosse gelten in jedem Boss-Scan. Bei gleichem Namen gewinnt der Boss im Scan."));
   if (!SC.boss_library.length) {
     target.appendChild(el("p", {class: "hint"},
-      "Noch leer. Rechts einen anlegen — oder einen Boss aus einem Scan "
-      + "hierher verschieben."));
+      "Noch leer. Rechts einen Boss anlegen oder aus einem Scan hierher verschieben."));
     return;
   }
   for (const b of SC.boss_library) target.appendChild(detBossRow(b, true));
@@ -6159,8 +6181,7 @@ function detRenderLibrary() {
   target.replaceChildren();
   if (!SC.boss_library.length) {
     target.appendChild(el("p", {class: "hint"},
-      "Die Bibliothek ist leer. Wer denselben Boss in mehreren Scans braucht, "
-      + "pflegt ihn sonst mehrfach — und ändert beim nächsten Mal nur die Hälfte."));
+      "Noch leer. Bosse von hier gelten in jedem Boss-Scan."));
     return;
   }
   for (const b of SC.boss_library) target.appendChild(detLibraryCard(b));
@@ -6184,8 +6205,7 @@ function detLibraryCard(b) {
   }
   if (open) {
     cardEl.appendChild(el("p", {class: "hint"},
-      "Seine Aktion ist noch „Block überspringen“ — er wird erkannt, aber es "
-      + "passiert nichts."));
+      "Er wird erkannt, tut aber noch nichts. Unten eine Aktion wählen."));
   } else {
     cardEl.appendChild(el("div", {class: "scan-card-numbers"},
       el("span", {class: "num"}, "konf " + b.confidence.toFixed(2)),
@@ -6209,12 +6229,7 @@ function detLibraryCard(b) {
 function detInspector(target) {
   if (detLibrary()) return detInspLibrary(target);
   const c = detScan();
-  if (!c) {
-    target.appendChild(el("p", {class: "hint"}, scanKind === "boss"
-      ? "Kein Boss-Scan gewählt. Links einen anlegen."
-      : "Kein Icon-Scan gewählt. Links einen anlegen."));
-    return;
-  }
+  if (!c) return;                  // die Liste darüber sagt es schon
   if (scanKind === "icon") return detInspIcon(target, c);
   const b = detBoss();
   return b ? detInspBoss(target, c, b) : detInspBossScan(target, c);
@@ -6223,8 +6238,7 @@ function detInspector(target) {
 /** Ohne gewaehlten Boss gehoert die Spalte dem Scan: Region, Toleranz, Fallback. */
 function detInspBossScan(target, c) {
   target.appendChild(heading("BOSS-SCAN „" + c.name + "“",
-    "Ein Block vom Typ BOSS-SCAN oder BOSS-WATCHER verweist per Name hierauf. "
-    + "Umbenennen: oben links.", "boss-scan"));
+    "Ein Block BOSS-SCAN oder BOSS-WATCHER benutzt diesen Scan.", "boss-scan"));
   target.appendChild(numberField("Farb-Toleranz", c.tolerance,
     (v) => detField("tolerance", v), {min: 0, step: 1},
     "Gilt für die Marker-Farben aller Bosse dieses Scans.", "boss-tolerance"));
@@ -6249,8 +6263,8 @@ function detInspBossScan(target, c) {
         el("span", {class: "reason"}, t.reason)));
     }
   }
-  target.appendChild(el("p", {class: "hint"}, "Im Sequenz-Editor: ein Block "
-    + "BOSS-SCAN prüft einmal, BOSS-WATCHER wartet, bis ein Boss auftaucht."));
+  target.appendChild(el("p", {class: "hint"}, "Im Editor: BOSS-SCAN prüft einmal, BOSS-WATCHER " +
+    "wartet auf einen Boss."));
   target.appendChild(el("button", {class: "btn danger", style: "margin-top:14px",
     onclick: () => callScan(detCommand("delete"))}, "Boss-Scan löschen"));
 }
@@ -6265,16 +6279,15 @@ function detInspBoss(target, c, b) {
       onclick: () => callScan("boss_delete")}, "löschen")));
   target.appendChild(el("button", {class: "btn primary", disabled: !photoPresent(),
     onclick: () => callScan("boss_test")}, "Diesen Boss testen"));
-  target.appendChild(heading("BOSS", "Der Name ist zugleich das, was OCR und "
-    + "LLM im Bild suchen — er sollte also der Name im Spiel sein.", "boss-name"));
+  target.appendChild(heading("BOSS", "So wie im Spiel schreiben: danach suchen OCR und LLM.", "boss-name"));
   target.appendChild(field("Name", b.name, (v) => callScan("boss_set",
     {name: b.name, in_library: b.in_library, field: "name", value: v})));
   if (b.in_library) {
     target.appendChild(el("p", {class: "hint"},
       "Aus der Bibliothek — Änderungen gelten in jedem Boss-Scan."));
   }
-  target.appendChild(heading("ERKENNUNG", "Template ODER Farb-Marker. Beides "
-    + "gesetzt heisst: beides muss stimmen.", "boss-detection"));
+  target.appendChild(heading("ERKENNUNG", "Bild oder Farben. Ist beides gesetzt, muss beides " +
+    "stimmen.", "boss-detection"));
   for (const part of detDetectionFields(b, "boss", b.name))
     if (part) target.appendChild(part);
   target.appendChild(heading("AKTION BEI TREFFER",
@@ -6294,8 +6307,7 @@ function detInspIcon(target, c) {
   target.appendChild(el("button", {class: "btn primary", disabled: !photoPresent(),
     onclick: () => callScan("icon_test")}, "Icon-Scan testen"));
   target.appendChild(heading("ICON-SCAN „" + c.name + "“",
-    "Erkennt EIN Symbol in einer Region und tut dann etwas. Ein Block vom Typ "
-    + "ICON-SCAN verweist per Name hierauf.", "icon-scan"));
+    "Erkennt ein Symbol und führt dann eine Aktion aus. Benutzt wird er vom Block ICON-SCAN.", "icon-scan"));
   // **Der Ausschnitt zeigt, was der Scan sieht.** Vier Zahlen sagen nicht, ob
   // die Region sitzt; ein Bild von 104 px sagt es in einer Sekunde.
   target.appendChild(c.crop_image
@@ -6318,24 +6330,18 @@ function detInspIcon(target, c) {
   // else-Feld, und eins hier einzufuehren hiesse, dieselbe Sache an zwei
   // Stellen zu haben: der Sequenz-Editor setzt sie am Block, wo sie auch fuer
   // Item- und Boss-Scans steht.
-  target.appendChild(heading("WENN NICHTS ERKANNT",
-    "Die Ersatzaktion gehört dem Block in der Sequenz, nicht dem Scan — dort "
-    + "steht sie für alle drei Scan-Arten an derselben Stelle.", "icon-else"));
-  target.appendChild(el("p", {class: "hint"},
-    "Im Sequenz-Editor am Block einstellen. Als Befehl im Konsolen-Editor: "
-    + "icon " + c.name + " else skip"));
+  target.appendChild(heading("WENN NICHTS ERKANNT"));
+  target.appendChild(el("p", {class: "hint"}, "Das steht am Block in der Sequenz (ELSE)."));
   target.appendChild(el("button", {class: "btn danger", style: "margin-top:14px",
     onclick: () => callScan(detCommand("delete"))}, "Icon-Scan löschen"));
 }
 
 function detInspLibrary(target) {
   target.appendChild(heading("BOSS-BIBLIOTHEK",
-    "Gilt zusätzlich in jedem Boss-Scan. Ein lokaler Boss mit gleichem Namen "
-    + "hat Vorrang.", "boss-library"));
+    "Gilt in jedem Boss-Scan. Bei gleichem Namen gewinnt der Boss im Scan.", "boss-library"));
   target.appendChild(el("p", {class: "hint"},
-    countText(SC.boss_library.length, "Boss", "Bosse") + ". Neu entdeckte Bosse landen hier, wenn "
-    + "boss_learn_global eingeschaltet ist (Reiter Einstellungen) — sonst im "
-    + "Scan, der sie gefunden hat."));
+    countText(SC.boss_library.length, "Boss", "Bosse") + ". Neu entdeckte landen nur hier, wenn "
+    + "„Neue Bosse in der Bibliothek lernen“ an ist."));
   target.appendChild(el("button", {class: "btn primary",
     onclick: () => callScan("boss_new", {in_library: true})}, "+ Boss anlegen"));
   target.appendChild(el("button", {class: "btn quiet",
@@ -6472,16 +6478,14 @@ function shareRenderExport() {
     heading("EXPORTIEREN",
       (T.folder.set ? "Schreibt ein ZIP in den Teilen-Ordner. "
                     : "Schreibt ein ZIP nach exports/. ")
-      + "Enthält nur, was gespeichert ist. Eine einzelne Sequenz heisst wie "
-      + "sie — ein neuer Export ersetzt den alten.", "export"));
+      + "Enthält nur Gespeichertes. Ein neuer Export ersetzt den alten gleichen Namens.", "export"));
   // **Die Warnung trägt ihren Ausweg.** Sie sagte „erst speichern" — in einem
   // Reiter, in dem es keinen Speichern-Knopf gibt (der steht im Editor bzw.
   // rechts im Scans-Reiter). Man musste den Reiter verlassen, speichern und
   // zurückkommen, um einen Satz zu befolgen, den dieser Reiter selbst sagt.
   if (T.open) {
     head.appendChild(el("div", {class: "foreign-hint"},
-      el("span", {}, "Im Fenster gibt es ungespeicherte Änderungen — die kommen "
-        + "nicht mit, solange sie nicht gespeichert sind."),
+      el("span", {}, "Ungespeicherte Änderungen kommen nicht mit."),
       el("button", {class: "btn primary", onclick: saveEverythingForShare},
         icon("save"), "Jetzt speichern")));
   }
@@ -6521,11 +6525,8 @@ function shareFolderCard() {
   // Dieselbe Überschrift wie die Karten darunter (`h3`), das Warum im ⓘ.
   const cardEl = el("div", {class: "share-card"},
     el("h3", {}, labeled("Teilen-Ordner",
-      "Ein Ordner in OneDrive, Dropbox oder auf einem Netzlaufwerk. Bündel "
-      + "landen dort, und was andere PCs dort ablegen, steht hier unter "
-      + "„Gespeicherte Exporte“. Geteilt werden Bündel, nicht die Sequenzen "
-      + "selbst: jeder PC hat eigene Monitore, und erst der Import rechnet die "
-      + "Stellen auf sein Fenster um.", "share-folder")));
+      "Ein gemeinsamer Ordner, etwa in OneDrive. Bündel von allen PCs erscheinen unter " +
+        "„Gespeicherte Exporte“. Beim Import werden die Stellen auf diesen PC umgerechnet.", "share-folder")));
   // Derselbe Aufbau wie „Datei wählen …" beim Import: der Dialog als Knopf,
   // darunter das Feld für den, der den Pfad schon kennt.
   cardEl.appendChild(el("div", {class: "button-pair"},
@@ -6537,11 +6538,10 @@ function shareFolderCard() {
     (v) => callShare("share_folder_set", {path: v}), {id: "share-folder"}));
   cardEl.appendChild(f.set && !f.found
     ? el("p", {class: "hint warning"},
-        "Der Ordner ist gerade nicht da — Exportieren ist gesperrt, bis er wieder "
-        + "erreichbar ist oder ein anderer gewählt wird.")
+        "Ordner nicht erreichbar, so lange geht kein Export.")
     : el("p", {class: "hint"}, f.set
-        ? "Bündel landen hier, und was andere PCs hier ablegen, steht darunter."
-        : "Keiner gesetzt — Bündel bleiben unter exports/ auf diesem PC."));
+        ? "Neue Bündel landen hier, die der anderen PCs stehen darunter."
+        : "Keiner gewählt. Bündel bleiben auf diesem PC."));
   return cardEl;
 }
 
@@ -6553,9 +6553,8 @@ async function saveEverythingForShare() {
   if (S && S.dirty) await call("save");
   if (S && S.dirty) return;
   if (SC && SC.dirty) {
-    const answer = await ask("scan_save");
+    const answer = await saveScans();
     if (!answer) return;
-    SC = answer;
     if (SC.dirty) return setStatus(SC.status);
   }
   await renderShare();
@@ -6591,13 +6590,9 @@ function shareRenderMiddle() {
   target.appendChild(el("div", {class: "share-card"},
     el("h3", {}, "Weitergeben"),
     el("p", {class: "hint"}, T.folder.set
-      ? "Bündel im Teilen-Ordner sehen die anderen PCs von selbst, sobald er "
-        + "synchronisiert ist, und lesen sie hier ein. Koordinaten werden "
-        + "dabei auf ihr Fenster umgerechnet."
-      : "Die ZIP-Datei verschicken. Der Empfänger legt sie in seinen "
-        + "Autoclicker-Ordner und liest sie hier oder mit CTRL+ALT+I ein. "
-        + "Koordinaten werden dabei auf sein Fenster umgerechnet. Ohne "
-        + "Verschicken geht es mit einem Teilen-Ordner (oben).")));
+      ? "Die anderen PCs sehen das Bündel nach dem Synchronisieren hier und lesen es ein."
+      : "ZIP-Datei verschicken. Der Empfänger legt sie in seinen Autoclicker-Ordner und liest " +
+        "sie hier ein.")));
 }
 
 function shareRenderImport() {
@@ -6617,7 +6612,7 @@ function shareRenderImport() {
   const bodyEl = el("div", {class: "section growing"});
   if (!i) {
     bodyEl.appendChild(el("p", {class: "hint"},
-      "Noch keine Datei gewählt. Ein Bündel ist ein ZIP mit manifest.json."));
+      "Noch keine Datei gewählt."));
     target.appendChild(bodyEl);
     return;
   }
@@ -6634,9 +6629,9 @@ function shareRenderImport() {
   bodyEl.appendChild(segment(modesList, i.auto ? shareMode : "identity",
     (v) => { shareMode = v; renderShare(); }));
   bodyEl.appendChild(el("p", {class: "hint"}, i.auto
-    ? "Beide Seiten kennen ihr Spielfenster — die Umrechnung geht automatisch."
-    : "Ohne beidseitig bekanntes Spielfenster geht nur 1:1. Für ein echtes "
-      + "Umrechnen zwei Punkte setzen: CTRL+ALT+I im Hauptprozess."));
+    ? "Die Stellen werden automatisch auf dein Fenster umgerechnet."
+    : "Umrechnen geht hier nicht, die Stellen werden 1:1 übernommen. Mit zwei Punkten " +
+      "umrechnen: CTRL+ALT+I."));
 
   bodyEl.appendChild(toggle("Vorhandenes behalten und ergänzen", shareMerge,
     (v) => { shareMerge = v; renderShare(); }));
@@ -6644,7 +6639,7 @@ function shareRenderImport() {
   // eine zweite Sequenz mit Nummer an. Was genau passiert, sagt die Liste
   // darunter; die Brücke rechnet sie mit derselben Regel wie der Import.
   bodyEl.appendChild(el("p", {class: "hint"}, shareMerge
-    ? "Nichts wird überschrieben: ist ein Name schon vergeben, bekommt die neue Sequenz eine Nummer."
+    ? "Nichts wird überschrieben. Doppelte Namen bekommen eine Nummer."
     : "Achtung: Sequenzen mit gleichem Namen werden ersetzt."));
   shareImportPlan(bodyEl, i);
   bodyEl.appendChild(el("button", {class: "btn primary",
@@ -6665,8 +6660,7 @@ const SHARE_PLAN = {
 
 function shareImportPlan(target, i) {
   target.appendChild(heading("WAS PASSIERT",
-    "Gerechnet mit derselben Regel wie der Import, gegen die Sequenzen, die "
-    + "jetzt auf diesem PC liegen.", "import-plan"));
+    "Verglichen mit den Sequenzen auf diesem PC.", "import-plan"));
   const listEl = el("div", {class: "share-list"});
   const plan = (i.plan || {})[shareMerge ? "merge" : "replace"] || [];
   if (shareImport.sequences) {
@@ -6694,7 +6688,7 @@ function shareImportPlan(target, i) {
       "Bleiben wie auf diesem PC: " + i.kept_settings.join(", ") + "."));
   if (shareImport.sequences && plan.some((p) => p.action === "unreadable"))
     target.appendChild(el("p", {class: "hint"},
-      "Eine Sequenz ohne lesbare sequence.json bricht den Import ab — es wird dann nichts eingelesen."));
+      "Eine Sequenz ist nicht lesbar. Der Import würde abbrechen und nichts einlesen."));
 }
 
 function shareImportPlanTitle(p) {
@@ -6742,6 +6736,9 @@ function repBegin(stamp) {
            : (stamp || "");
 }
 
+/** „2026-12-27“ → „27.12.26“. */
+function repDay(stamp) { return repBegin(String(stamp).slice(0, 10) + " 00:00").slice(0, 8); }
+
 /** Grosse Zahlen mit Tausenderpunkten. Gold geht in die Millionen, und
  *  „143920771" liest niemand. */
 function repNumber(n, positions) {
@@ -6781,22 +6778,18 @@ function repList(title, help, key, entries) {
 const WAIT_PARTS = [
   ["planned", "geplant", "Wartezeit am Block"],
   ["color", "auf Farbe", "bis der Farb-Trigger aufging"],
-  ["pause", "Pause", "CTRL+ALT+H"],
+  ["pause", "Pause", "CTRL+ALT+G"],
   ["rest", "Rest", "Klicks, Scans, Erkennung"],
 ];
 
 function repWaitSplit(w, sessions) {
   const boxEl = el("div", {class: "share-card"},
     heading("WARTEZEITEN",
-      "Geplant ist die Wartezeit, die am Block eingestellt ist — die hat man "
-      + "selbst in der Hand. Auf Farbe ist die Zeit, bis ein Farb-Trigger "
-      + "aufging: die bestimmt das Spiel, und ein grosser Anteil heisst meist, "
-      + "dass ein Block auf etwas wartet, das lange nicht kommt. Pausen sind aus "
-      + "beiden herausgerechnet.", "report-waits"));
+      "Geplant = am Block eingestellt. Auf Farbe = Warten auf das Spiel; ein grosser Anteil " +
+        "heisst meist, dass eine Farbe lange nicht kommt.", "report-waits"));
   if (!w || !w.measured_sessions) {
     boxEl.appendChild(el("p", {class: "hint"},
-      "Keine Messung: diese Logs stammen von vor der Wartezeit-Erfassung. Der "
-      + "nächste Lauf schreibt sie mit."));
+      "Diese Logs enthalten noch keine Wartezeiten. Der nächste Lauf misst sie."));
     return boxEl;
   }
   const span = w.measured_duration || 0;
@@ -6867,20 +6860,14 @@ function reportRenderLeft() {
   const target = $("rep-left");
   const head = el("div", {class: "section sticky"},
     heading("SITZUNGEN",
-      "Eine Zeile je Lauf, neueste oben. „Alle zusammen“ ist der Normalfall: "
-      + "die Frage nach dem hängenden Block stellt sich über die Nacht, "
-      + "nicht über eine einzelne Datei.", "report-sessions"));
+      "Ein Eintrag je Lauf, neueste oben. „Alle zusammen“ zeigt am besten, wo es immer wieder " +
+        "hängt.", "report-sessions"));
   // **Ein Leerzustand nennt den Handgriff, nicht den Config-Schlüssel.** Hier
   // stand „session_log_enabled ist aus" — richtig, aber ein Satz, mit dem man
   // erst in den Einstellungen suchen geht. Der Knopf schaltet es direkt ein.
   if (!B.active) {
     head.appendChild(el("div", {class: "foreign-hint"},
-      // Was schon geschrieben ist, bleibt: „dieser Reiter bleibt leer" stand
-      // auch über zwei vorhandenen Sitzungen.
-      el("span", {}, "Das Session-Log ist aus — neue Läufe werden nicht "
-        + "protokolliert." + (B.sessions && B.sessions.length
-          ? " Die bisherigen Sitzungen bleiben hier sichtbar."
-          : " Bis dahin bleibt dieser Reiter leer.")),
+      el("span", {}, "Das Session-Log ist aus. Neue Läufe werden nicht protokolliert."),
       el("button", {class: "btn primary", onclick: enableSessionLog},
         "Session-Log einschalten")));
   }
@@ -6895,8 +6882,7 @@ function reportRenderLeft() {
   if (!B.sessions.length) {
     bodyEl.appendChild(el("p", {class: "hint"}, B.folder
       ? "Keine Protokolle in " + B.folder + "."
-      : "Noch keine Protokolle. Sie entstehen beim ersten Lauf mit "
-        + "eingeschaltetem Session-Log."));
+      : "Noch keine Protokolle. Der nächste Lauf mit Session-Log legt eines an."));
     target.appendChild(bodyEl);
     return;
   }
@@ -6946,16 +6932,17 @@ function reportRenderMiddle() {
   target.replaceChildren();
   const b = B.brief;
   if (B.sessions?.length) {
-    const panel=el("details",{class:"ux-options ux-trends"},el("summary",{},"Laufverlauf, Vergleich & Marktziele"));
-    panel.ontoggle=()=>{if(panel.open && panel.childElementCount===1) studioTrends(panel);};
-    target.append(panel);
+    for (const [cls, title, fill] of [["ux-trends", "Verlauf, Vergleich & Marktziele", studioTrends],
+                                      ["ux-versions", "Versionen vergleichen", studioVersions]]) {
+      const panel=el("details",{class:"ux-options "+cls},el("summary",{},title));
+      panel.ontoggle=()=>{if(panel.open && panel.childElementCount===1) fill(panel);};
+      target.append(panel);
+    }
   }
   if (!b || !b.sessions) {
     target.appendChild(emptyState("Noch nichts auszuwerten",
-      "Der Bericht zeigt, was vergangene Läufe hinterlassen haben: welcher "
-      + "Block am häufigsten hängt, wie lange auf Farben gewartet wurde, was "
-      + "gefunden wurde. Er liest dafür die Protokolle, die ein Lauf mit "
-      + "eingeschaltetem Session-Log schreibt.",
+      "Der Bericht zeigt, wo Läufe hängen, wie lange sie warten und was sie finden. Dafür " +
+        "braucht es das Session-Log.",
       B.active ? null : el("button", {class: "btn primary", onclick: enableSessionLog},
                            "Session-Log einschalten"),
       el("button", {class: "btn", onclick: () => setView("run", true)},
@@ -6976,8 +6963,7 @@ function reportRenderMiddle() {
   // zwischen den Item-Zahlen.
   if (b.timeouts.length) {
     target.appendChild(repList("TIMEOUTS — WO DIE SEQUENZ HÄNGT",
-      "Der oberste Eintrag ist der Block, den es zu reparieren lohnt: dort "
-      + "ist eine Farb-Bedingung am häufigsten nicht aufgegangen.", "report-timeouts",
+      "Hier kam eine Farbe nicht rechtzeitig. Den obersten Block zuerst reparieren.", "report-timeouts",
       // Welcher Block das ist, sagt `targets` (gegen die offene Sequenz
       // aufgeloest) — die Rangzeile oeffnet ihn, statt ihn nur zu nennen.
       b.timeouts.map(([name, n]) => ({name: name, value: n, kind: "warn",
@@ -6991,20 +6977,17 @@ function reportRenderMiddle() {
   target.appendChild(repWaitSplit(b.waits, b.sessions));
   if (b.color_waits && b.color_waits.length) {
     target.appendChild(repWaitList("AUF FARBE GEWARTET — NACH BLOCK",
-      "Summe je Block, längste zuerst. Ein Timeout zählt mit seiner vollen "
-      + "Wartezeit.", "report-color-waits", b.color_waits, "color-wait"));
+      "Summe je Block, längste zuerst. Timeouts zählen mit.", "report-color-waits", b.color_waits, "color-wait"));
   }
   if (b.planned_waits && b.planned_waits.length) {
     target.appendChild(repWaitList("GEPLANTE WARTEZEIT — NACH BLOCK",
-      "Was die eingestellten Wartezeiten zusammen gekostet haben. Hier "
-      + "verkürzen heisst: der Lauf wird schneller, ohne dass das Spiel "
-      + "mitreden muss.", "report-planned-waits", b.planned_waits, "planned-wait"));
+      "Eingestellte Wartezeiten zusammen. Kürzer einstellen macht den Lauf schneller.", "report-planned-waits", b.planned_waits, "planned-wait"));
   }
 
   if (b.verify_miss.length) {
     target.appendChild(repList("NACHPRÜFUNG — KLICKS OHNE WIRKUNG",
-      "Häufige Fehlschläge heissen: das Klickziel sitzt falsch, oder das "
-      + "Spiel braucht länger als verify_timeout.", "report-verify",
+      "Oft ohne Wirkung? Dann sitzt die Stelle falsch oder das Spiel braucht länger („Wirkung " +
+        "abwarten“).", "report-verify",
       b.verify_miss.map(([name, n, good]) => ({
         name: name, value: n, kind: "error",
         extra: "bestätigt " + good + "/" + (good + n),
@@ -7021,8 +7004,7 @@ function reportRenderMiddle() {
   }
   if (b.disturbances.length) {
     target.appendChild(repList("UNTERBRECHUNGEN",
-      "Fokusverluste und Humanize-Pausen. Eine Häufung heisst, dass das "
-      + "Spielfenster oft nicht vorn war.", "report-disturbances",
+      "Das Spielfenster war nicht vorn, oder eine Humanize-Pause lief.", "report-disturbances",
       b.disturbances.map(([name, n]) => ({name: name, value: n}))));
   }
 
@@ -7044,18 +7026,14 @@ function reportRenderRight() {
   const target = $("rep-right");
   const head = el("div", {class: "section sticky"},
     heading("ERTRAG",
-      "Stueckzahlen aus dem Log mal Marktwert aus der Analyse. Die Verbindung "
-      + "zwischen beiden ist eine Datei (scan_market_value_file) — die "
-      + "Marktanalyse selbst läuft getrennt.", "report-yield"));
+      "Gefundene Items mal Marktwert aus der Marktanalyse.", "report-yield"));
   target.replaceChildren(head);
 
   const bodyEl = el("div", {class: "section growing"});
   const e = B.yield_value;
   if (!e) {
     bodyEl.appendChild(el("p", {class: "hint"},
-      "Noch keine Bewertung: dafür braucht es die Marktwert-Datei, die die "
-      + "Marktanalyse schreibt (python market_analysis/analysis.py), und Läufe, "
-      + "die Items gefunden haben. Dann steht hier, was ein Lauf eingebracht hat."));
+      "Noch kein Ertrag. Nötig: Analyse im Reiter „Markt“ und ein Lauf mit Item-Scan."));
     // Der Pfad ist voreingestellt — fehlt die Bewertung, fehlt meist der Lauf
     // der Analyse, nicht ein Eintrag. Unter dem Feld steht, was dahinter liegt.
     bodyEl.appendChild(el("button", {class: "btn wide",
@@ -7072,16 +7050,20 @@ function reportRenderRight() {
     return;
   }
 
+  // Ab zehn Millionen gekürzt: in der schmalen Spalte lief die Zahl aus der Kachel.
+  const gold = (n, label) => {
+    const tile = toolsMetric(n === null ? "—" : n < 1e7 ? repNumber(n) : repNumber(n / 1e6, 1) + " Mio.",
+                             label, "neutral");
+    if (n !== null) tile.title = repNumber(n) + " " + label;
+    return tile;
+  };
   bodyEl.appendChild(el("div", {class: "tools-metrics"},
-    toolsMetric(repNumber(e.gold), "Gold gesamt", "neutral"),
-    toolsMetric(e.per_hour === null ? "—" : repNumber(e.per_hour), "Gold/h",
-      "neutral")));
+    gold(e.gold, "Gold gesamt"), gold(e.per_hour, "Gold/h")));
   // **Obergrenze, keine Abrechnung.** `item_found` heisst „erkannt", nicht
   // „eingesammelt und verkauft". Das steht hier und nicht im ⓘ: wer die Zahl
   // liest, muss es lesen, ohne danach zu fragen.
   bodyEl.appendChild(el("p", {class: "hint warning"},
-    "Obergrenze: gezählt wird, was der Scan ERKANNT hat — nicht, was "
-    + "eingesammelt und verkauft wurde."));
+    "Obergrenze: zählt erkannte Items, nicht verkaufte."));
 
   const highest = e.rows.reduce((m, z) => Math.max(m, z[3]), 0) || 1;
   const listEl = el("div", {class: "share-card"});
@@ -7111,7 +7093,8 @@ function reportRenderRight() {
  * `share-card`, `rep-rank`); eigen ist nur die Zeile mit drei Balken je Item. */
 
 // Die Brücke rechnet je Marktstand und Dauer. Suche und Filter bleiben lokal.
-const farm = {hours:1, mode:"instant", filters:{}, stars:{}, account:{}, days:30, metric:"gold", request:0};
+const farm = {hours:1, mode:"instant", filters:{}, stars:{}, account:{}, days:30, metric:"gold", request:0, busy:false, body:null};
+const MKT_MAX_LEVEL = 120;      // höchstes Skill-Level im Spiel (Stand 27.12.2026)
 let farmWrites = Promise.resolve();
 function marketSave() {
   // Überholende Schreibvorgänge bei schnellen Eingaben vermeiden.
@@ -7131,8 +7114,9 @@ function farmSelect(label, choices, value, change) {
 function farmNumber(label, value, max, change, min=0) {
   return el("label", {}, label, el("input", {type:"number", min, max, value, "aria-label":label,
     onchange:e => {
-      if (e.target.reportValidity()) change(e.target.value === "" ? "" : Number(e.target.value));
-      else e.target.value = value;
+      if (!e.target.reportValidity()) { e.target.value = value; return; }
+      value = e.target.value;      // das Feld kann stehen bleiben: zurück geht es zur letzten gültigen Zahl
+      change(value === "" ? "" : Number(value));
     }}));
 }
 function farmCheck(text, checked, change) {
@@ -7180,7 +7164,7 @@ function farmFilters() {
       value:f.search || "", oninput:e => set("search", e.target.value)}),
     farmCheck("Nur Favoriten", f.only, v => set("only",v)),
     farmSelect("Skill", [["","Alle"], ...skills.map(k => [k,k])], f.skill, v => set("skill",v)),
-    farmNumber("Max. Level", f.level ?? "", 1000, v => set("level",v)),
+    farmNumber("Max. Level", f.level ?? "", MKT_MAX_LEVEL, v => set("level",v)),
     farmSelect("Herstellung", [["","Bester Weg"],["self","Nur selbst"],["buy","Mit Zukauf"]], f.route, v => set("route",v)),
     farmSelect("Verkauf", [["","Alle"],["NPC","Nur NPC"],["player","Mit Spielern"]], f.sale, v => set("sale",v)),
     farmSelect("Absatzrisiko", [["","Alle"],["low","Gering"],["high","Erhöht"]], f.risk, v => set("risk",v)),
@@ -7191,7 +7175,39 @@ function farmFilters() {
       farm.filters = {}; marketSave(); marketRenderLeft(); farmRefresh();
     }}, "Filter zurücksetzen"));
 }
+/** Die eigene Menge gegen das, was sie aufnimmt: sofort verkauft wird an die offenen
+ * Gebote, erst mit Geduld zählt der Tageshandel. Gegen den Tageshandel stand beim
+ * Sofortverkauf „1.587 %“, obwohl die Gebote das Fünffache abnahmen. */
+function farmAbsorb(r) {
+  const daily = r.channel === "Angebot", base = daily ? r.volume : r.demand;
+  const share = base ? r.units / base : 0;
+  return {daily, base, text: !base ? "" : share < .01 ? "< 1 %" : share <= 1 ? repNumber(share * 100) + " %"
+    : repNumber(share, 1) + "×"};
+}
+function farmVolumeLine(r) {
+  const {daily, base, text} = farmAbsorb(r);
+  if (r.channel === "NPC") return "NPC kauft unbegrenzt";
+  if (!base) return daily ? "Kein Handel bekannt" : "Keine Gebote";
+  return (daily ? "Handel " + mktShort(base) + "/Tag" : "Gesucht " + mktShort(base)) + " · du " + text;
+}
+/* Vier Mengen auf einer Skala. Als blosse Zahl stand das Tagesvolumen ganz unten bei den
+ * Preisen und sagte nicht, ob die eigene Menge dagegen viel ist (Wunsch vom 27.12.2026). */
+function farmVolume(r) {
+  const rows = [["Deine Menge in " + farm.result.hours + " h", r.units, true], ["Gehandelt am Tag", r.volume],
+    ["Kaufgebote jetzt", r.demand], ["Angebote jetzt", r.supply]];
+  const {daily, text} = farmAbsorb(r), npc = r.channel === "NPC";
+  const most = Math.max(1, ...rows.map((z) => z[1]));
+  return el("div", {class: "farm-part farm-volume"},
+    el("h4", {class: "farm-pair"}, "Marktvolumen", el("b", {}, npc || !text ? "" : text + (daily ? " des Handels" : " der Gebote"))),
+    npc ? el("small", {}, "Der NPC kauft unbegrenzt, hier zählt der Markt nicht.")
+      : !daily && r.volume && r.units > r.volume && !farmRisk(r)
+        ? el("small", {}, "Die Gebote reichen jetzt. Am Tag wird aber weniger gehandelt, als du herstellst.") : null,
+    ...rows.map(([label, n, own]) => el("div", {class: own ? "own" : ""},
+      el("span", {class: "farm-pair"}, label, el("b", {}, n ? repNumber(n < 1 ? 1 : Math.floor(n)) : "—")),
+      el("span", {class: "farm-track"}, el("i", {style: "width:" + n / most * 100 + "%"})))));
+}
 function farmRisk(r) { return r.estimate || r.coverage < .999999; }
+function farmRoute(r) { return r.buy.length ? "mit Zukauf" : "selbst gefarmt"; }
 function farmWarning(r) {
   if (r.channel === "Angebot") return "Angebot · geschätzt";
   if (r.channel === "NPC") return r.estimate ? "Kosten geschätzt" : "NPC · sicher";
@@ -7214,22 +7230,59 @@ function farmVisible() {
     return true;
   });
 }
+/** Rechnet neu; bis dahin bleibt das alte Ergebnis stehen (s. `ritualFarmLoad`). Es trägt
+ * seine eigene Dauer und Verkaufsart, sonst stünden alte Zahlen unter der neuen Stundenzahl. */
 async function farmLoad() {
-  const seq = ++farm.request;
-  farm.result = null;
-  const answer = await ask("market_query", {action:"rank", hours:farm.hours, mode:farm.mode});
-  if (seq !== farm.request) return;
-  farm.result = answer || {error:"Keine Antwort vom Planer."};
-  if (view === "market" && M.planning && (farmActive() || marketTopic === "history")) { marketRenderLeft(); farmRefresh(); }
+  farm.request++;
+  if (farm.busy) return;
+  farm.busy = true;
+  let seq;
+  do {
+    seq = farm.request;
+    const {hours, mode} = farm;
+    const answer = await ask("market_query", {action:"rank", hours, mode});
+    farm.result = {...(answer || {error:"Keine Antwort vom Planer."}), hours, mode};
+  } while (seq !== farm.request);
+  farm.busy = false;
+  if (view !== "market" || !M.planning || !(farmActive() || marketTopic === "history")) return;
+  const memo = rememberFocus();
+  marketRenderLeft();
+  restoreFocus(memo);
+  if (farmActive() && farm.body?.isConnected) { farmFill(); marketRenderRight(); }
+  else farmRefresh();
+}
+// Erwartungswerte auch bei kleinen Mengen und mehr als 100 Stück ablesbar halten.
+/* Ab 100 ohne Nachkommastellen: „222,222 Stück“ las sich wie eine Tausenderzahl.
+ * Beim Einkauf wird aufgerundet, sonst fehlt am Ende ein Stück. */
+function farmAmount(q, buying) {
+  return (q < 100 ? q : buying ? Math.ceil(q - 1e-6) : Math.floor(q + 1e-6)).toLocaleString("de-DE",
+    q < 1 ? {maximumSignificantDigits:3} : {maximumFractionDigits:2}) + " Stück";
 }
 function farmRender(target) {
   const update = (k,v) => { farm[k] = v; farmLoad(); farmRefresh(); };
-  const duration = h => update("hours",h || 1);
-  target.append(el("div", {class:"farm-controls"},
-    segment([1,4,8,12,24].map(value => ({value, text:value + " h"})), farm.hours, duration),
-    farmNumber("Stunden", farm.hours, 24, duration, 1),
+  const hours = () => segment([1,4,8,12,24].map(value => ({value, text:value + " h"})), farm.hours, h => update("hours",h));
+  let buttons = hours();
+  // Beim Zählen im Feld bleibt das Feld selbst stehen, nur die Knöpfe daneben ziehen nach.
+  const count = h => {
+    farm.hours = h || 1;
+    farmLoad();
+    const next = hours();
+    buttons.replaceWith(next);
+    buttons = next;
+    farmFill();
+  };
+  farm.body = el("div", {class:"farm-body"});
+  target.append(el("div", {class:"farm-controls"}, buttons,
+    farmNumber("Stunden", farm.hours, 24, count, 1),
     segment([{value:"instant",text:"Sofort"},{value:"patience",text:"Mit Geduld"},{value:"npc",text:"NPC"}],
-      farm.mode, v => update("mode",v))));
+      farm.mode, v => update("mode",v))), farm.body);
+  farmFill();
+}
+/** Das Ergebnis in seinen stehenden Behälter setzen; die Bedienung darüber bleibt unberührt. */
+function farmFill() {
+  const target = farm.body;
+  target.ariaBusy = String(farm.busy);
+  target.replaceChildren();
   farm.selected = null;
   if (!farm.result?.rows) {
     target.append(el("p", {role:"status"}, farm.result?.error || "Produktionswege werden berechnet …"));
@@ -7241,15 +7294,17 @@ function farmRender(target) {
     return;
   }
   farm.selected = rows.find(r => r.id === farm.id) || best;
+  // Der Planer rechnet Zukauf mit, die Rangliste der Läufe links nicht: ohne das Wort
+  // daneben standen zwei verschiedene „beste“ auf derselben Seite.
   target.append(el("div", {class:"mkt-tiles"},
-    mktTile("Beste Farm · Gold/h", mktGold(best.gold), marketTitle(best.name)),
-    mktTile("Gewinn in " + farm.hours + " h", mktGold(best.total) + " g", repNumber(best.units) + " Stück"),
+    mktTile("Beste Farm · Gold/h", mktGold(best.gold), marketTitle(best.name) + " · " + farmRoute(best)),
+    mktTile("Gewinn in " + farm.result.hours + " h", mktGold(best.total) + " g", farmAmount(best.units)),
     mktTile("Absatzrisiko", farmRisk(best) ? "Erhöht" : "Gering", farmWarning(best))));
   if (farm.result.limited.length) target.append(el("p", {class:"hint warning"},
     "Nur die ersten 4.096 Wege geprüft für " + farm.result.limited.map(marketTitle).join(", ")));
-  target.append(el("p", {class:"hint"}, rows.length + (rows.length === 1 ? " Produkt" : " Produkte") + " · bester passender Weg · " +
-    (farm.mode === "patience" ? "Angebotspreis geschätzt, Verkauf nicht garantiert." :
-    "Sichtbare Preisstufen ohne Nachschub. Nicht verkaufte Ware zählt mit 0 g.")));
+  target.append(el("p", {class:"hint"}, rows.length + (rows.length === 1 ? " Produkt" : " Produkte") + " · " +
+    (farm.result.mode === "patience" ? "Angebotspreis geschätzt, Verkauf nicht garantiert." :
+    "Unverkauftes zählt mit 0 g.")));
   const list = el("div", {class:"farm-list"});
   const scale = Math.max(1, best.gold);
   for (const r of rows) {
@@ -7263,8 +7318,11 @@ function farmRender(target) {
         list.querySelector(".selected")?.classList.remove("selected");
         entry.classList.add("selected"); marketRenderRight();
       }}, el("span", {}, el("b", {}, title), el("small", {}, r.skill + " · Level " + r.level +
-        (r.buy.length ? " · Zukauf" : " · selbst"))),
-      el("span", {class:"farm-track"}, el("i", {style:"width:" + Math.max(0,r.gold/scale*100) + "%"})),
+        " · " + farmRoute(r))),
+      el("span", {class:"farm-middle"},
+        el("span", {class:"farm-track"}, el("i", {style:"width:" + Math.max(0,r.gold/scale*100) + "%"})),
+        el("small", {title:"Wie viel Käufer gerade suchen (mit Geduld: was am Tag gehandelt wird), und deine Menge davon"},
+          farmVolumeLine(r))),
       el("span", {class:"farm-value"}, el("b", {}, mktGold(r.gold) + " Gold/h"),
         el("small", {class:farmRisk(r) ? "risky" : "safe"}, farmWarning(r))))));
     const entry = list.lastChild;
@@ -7283,22 +7341,22 @@ function farmDetail(target) {
     ...(rows.length ? rows : [el("small", {}, none)]));
   const part = (name,note,value) => el("div", {class:"farm-pair"},
     el("span", {}, name, el("small", {}, note)), el("b", {}, value));
-  const amount = q => q.toLocaleString("de-DE",{maximumFractionDigits:q < 100 ? 2 : 0}) + " Stück";
-  const buying = r.buy.map(([n,q,g,top]) => part(marketTitle(n), amount(q) + " · bis " + mktGold(top) + " g", mktGold(g) + " g"));
+  const buying = r.buy.map(([n,q,g,top]) => part(marketTitle(n), farmAmount(q, true) + " · bis " + mktGold(top) + " g", mktGold(g) + " g"));
   const fee = r.cost - r.buy.reduce((sum,z) => sum + z[2], 0);
   if (fee >= 1) buying.push(part("Gold", "verlangt das Rezept", mktGold(fee) + " g"));
   const card = el("div", {class:"section farm-detail"},
-    el("h3", {}, marketTitle(r.name)), el("b", {}, mktGold(r.total) + " g in " + farm.hours + " h"),
+    el("h3", {}, marketTitle(r.name)), el("b", {}, mktGold(r.total) + " g in " + farm.result.hours + " h"),
     block("Das kaufst du", buying.length ? mktGold(r.cost) + " g" : "", buying, "Nichts, du machst alles selbst."),
     block("Das machst du selbst", "", r.steps.map(([s,n,l,q],i) =>
-      part((i+1) + ". " + marketTitle(n), s + " · Level " + l, amount(q)))),
+      part((i+1) + ". " + marketTitle(n), s + " · Level " + l, farmAmount(q)))),
+    farmVolume(r),
     el("h4", {}, "Verkauf und Preise"),
-    line("Produktion", repNumber(r.units) + " Stück"), line("XP/h gesamt", repNumber(r.xp)),
+    line("Produktion", farmAmount(r.units)), line("XP/h gesamt", repNumber(r.xp)),
     line("Nebenprodukte", mktGold(r.side) + " g"),
     line("Verkauf", r.channel), line("Stückpreis ab Start", mktGold(r.price) + " g"),
     line("NPC", r.npc ? mktGold(r.npc) + " g" : "—"), line("Höchstgebot", r.bid ? mktGold(r.bid) + " g" : "—"),
     line("Angebot", r.ask ? mktGold(r.ask) + " g" : "—"),
-    line("Ø 30 Tage", r.month ? mktGold(r.month) + " g" : "—"), line("Tagesvolumen", mktGold(r.volume)),
+    line("Ø 30 Tage", r.month ? mktGold(r.month) + " g" : "—"),
     el("span", {class:r.estimate ? "risky" : "hint"}, r.estimate ? "Schätzung" : "Orderbuch / NPC"),
     el("h4", {}, "Boni je Stunde"),
     line(farm.result.potion ? "Goldtrank inklusive" : "Goldtrank optional", mktGold(r.potion) + " g"),
@@ -7373,15 +7431,17 @@ async function farmHistory(target) {
     });
     svg("polyline",{points:coords.join(" "),stroke:color,"stroke-width":2,fill:"none"},chart);
     coords.forEach(([cx,cy],i) => {
-      const p = series[i], text = name + " · " + p.date + " · " + mktGold(p[farm.metric]);
+      const p = series[i], text = name + " · " + repDay(p.date) + " · " + mktGold(p[farm.metric]);
       const dot = svg("circle",{cx,cy,r:4,tabindex:0,fill:color,"aria-label":text},chart);
       dot.onfocus = dot.onmouseenter = dot.onclick = () => { tip.textContent = text; };
     });
   }
   const pointsInChart=[...chart.querySelectorAll("circle")];
   pointsInChart.forEach((d,i)=>studioDataPoint(pointsInChart,i));
-  plot.append(el("div",{class:"farm-pair"},points[0].date,points.at(-1).date),tip,
-    el("small",{},"Letzter Lauf je Tag oder Tagesmittel. Verdichtete Tage enthalten weder Rang noch Mengen. Die Werte folgen den damaligen Kontoboni und Preisen."));
+  // Je ein eigenes Element: zwei Texte nebeneinander sind im Flex-Kasten EINER, und
+  // dort stand „2026-12-032026-12-27“.
+  plot.append(el("div",{class:"farm-pair"},...[points[0],points.at(-1)].map(p => el("span",{},repDay(p.date)))),tip,
+    el("small",{},"Letzter Lauf je Tag oder Tagesmittel, mit den damaligen Boni und Preisen."));
 }
 function marketShopping(lines) {
   const box = el("div",{class:"share-card farm-detail"},el("b",{},"EINKAUFSLISTE"));
@@ -7394,35 +7454,13 @@ function marketShopping(lines) {
     catch {
       const input = el("textarea",{"aria-label":"Liste zum Kopieren"},text);
       box.append(input); input.select();
-      if (!document.execCommand("copy")) {status.textContent = "Mit Strg+C kopieren."; return;}
+      if (!document.execCommand("copy")) {status.textContent = "Mit STRG+C kopieren."; return;}
       input.remove();
     }
     status.textContent = "Liste kopiert.";
   };
   box.append(...texts.map(t => farmCheck(t,false)),el("button",{class:"btn",onclick:copy},"Liste kopieren"),status);
   return box;
-}
-function marketBasket(rituals) {
-  const request = {action:"purchase",counts:{}};
-  const result = el("div",{role:"status"});
-  const form = el("form",{class:"farm-fields",oninput:() => result.replaceChildren(),onsubmit:async e => {
-    e.preventDefault();
-    const pending = el("span",{},"Berechne Einkauf …");
-    result.replaceChildren(pending);
-    const answer = await ask("market_query",request);
-    if (!pending.isConnected) return;
-    if (!answer || answer.error) { result.textContent = answer?.error || "Keine Antwort."; return; }
-    result.replaceChildren(el("p",{},repNumber(answer.required) + " RP benötigt · " +
-      (!answer.remaining ? "gedeckt" : repNumber(answer.remaining) + " RP fehlen")));
-    result.append(answer.result ? el("div",{}, el("b",{}, mktGold(answer.result.gold) + " g für " +
-      repNumber(answer.result.power) + " RP"), marketShopping(answer.result.buy)) :
-      answer.remaining ? "Zu wenig Angebote." : "Kein Einkauf nötig.");
-  }}, ...rituals.map(r => farmNumber(marketTitle(r.ritual),0,100000,v => {request.counts[r.ritual] = v || 0;})),
-  farmNumber("Zusätzliche RP",0,1e12,v => {request.extra = v || 0;}),
-  farmNumber("Vorhandene RP",0,1e12,v => {request.owned = v || 0;}),
-  el("button",{class:"btn primary wide",type:"submit"},"Einkauf berechnen"));
-  return el("details",{class:"farm-fields"},el("summary",{},"Mehrere Rituale / eigene RP"),
-    el("p",{class:"hint"},"Anzahl je Ritual. Alle teilen sich die verfügbaren Sofortangebote."),form,result);
 }
 let M = null;
 let marketTimer = 0;
@@ -7436,6 +7474,8 @@ async function renderMarket(data) {
 function marketPaint(answer) {
   if (!farm.initialized) {
     Object.assign(farm, answer.preferences || {});
+    // Das Feld liess früher mehr zu; so ein gespeicherter Wert gilt als das Höchste.
+    if (farm.filters.level > MKT_MAX_LEVEL) farm.filters.level = MKT_MAX_LEVEL;
     farm.initialized = true;
   }
   const reload = answer.planning && (!M?.planning || M.created !== answer.created ||
@@ -7495,9 +7535,7 @@ function marketRenderLeft() {
   const run = M.run || {};
   const head = el("div", {class: "section sticky"},
     heading("ANALYSE",
-      "Die Marktanalyse holt Preise und Rezepte aus der Spiel-API und rechnet "
-      + "Gold/h je Item. Der vollständige Vergleich kann mehrere Minuten dauern. "
-      + "Das Ergebnis erscheint hier und in der Excel-Datei.", "market-run"));
+      "Holt Preise und Rezepte aus dem Spiel und rechnet Gold/h je Item. Dauert einige Minuten.", "market-run"));
   head.appendChild(el("button", {
     class: "btn primary wide", disabled: !!run.running, onclick: marketStart,
     title: "Startet die Marktanalyse mit den konfigurierten Spielboni"},
@@ -7522,7 +7560,8 @@ function marketRenderLeft() {
   if (run.started && !run.running && run.ok) {
     head.appendChild(el("div", {class: "tools-success mkt-done"}, toolsIcon("ok"),
       el("div", {}, el("b", {}, "Analyse durchgelaufen"),
-        el("span", {}, "nach " + repDuration(run.seconds) + " — die Mitte zeigt den neuen Lauf."))));
+        el("span", {}, "nach " + repDuration(run.seconds) + " — die Mitte zeigt den neuen Lauf."),
+        run.catalog ? el("span", {}, run.catalog) : null)));
   } else if (run.started && !run.running) {
     head.appendChild(el("p", {class: "hint warning"},
       "Abgebrochen nach " + repDuration(run.seconds) + " — die letzten Zeilen stehen darunter."));
@@ -7542,13 +7581,10 @@ function marketRenderLeft() {
   // Die Läufe zum Anklicken — derselbe Baustein wie die Sitzungen im Bericht.
   const bodyEl = el("div", {class: "section growing"},
     heading("LÄUFE",
-      "Jeder gespeicherte Lauf der Analyse, jüngster oben. Ein Klick zeigt in der "
-      + "Mitte, was er damals ergeben hat. Ältere Läufe kennen den Standard und den "
-      + "Trank noch nicht.", "market-runs"));
+      "Alle Läufe, neueste oben. Ein Klick zeigt das Ergebnis von damals.", "market-runs"));
   const runs = M.runs_list || [];
-  if (!runs.length) {
-    bodyEl.appendChild(el("p", {class: "hint"}, "Noch kein Lauf — die Analyse ist noch nie gelaufen."));
-  }
+  bodyEl.appendChild(el("p", {class: "hint"},
+    runs.length ? "Bestes Item, selbst gefarmt." : "Noch kein Lauf."));
   for (const r of runs) {
     const on = (M.selected_run || "") === r.id;
     bodyEl.appendChild(el("button", {
@@ -7578,13 +7614,10 @@ const MKT_PARTS = [
  * Werkzeuge, Lager und Trank — aus heisst, ihr Stück fällt aus jedem Balken, er
  * wird kürzer. Der Standard ist der Sockel und immer da; sein Eintrag ist kein
  * Schalter. Reihenfolge und Achse bleiben, damit die Längen vergleichbar bleiben.
- * Gemerkt je Fenster, reine Ansicht. Zweimal anders gebaut und verworfen: Stücke,
+ * Gemerkt wie die übrige Ansicht. Zweimal anders gebaut und verworfen: Stücke,
  * die beim Ausschalten blau wurden, änderten den Balken nicht. */
 const MKT_FIXED = "standard";
 let marketHidden = new Set();
-try {
-  marketHidden = new Set(JSON.parse(localStorage.getItem("studio.marketHidden") || "[]"));
-} catch (e) { /* egal */ }
 
 function mktShown(key) {
   return key === MKT_FIXED || !marketHidden.has(key);
@@ -7592,9 +7625,7 @@ function mktShown(key) {
 
 function mktToggle(key) {
   if (marketHidden.has(key)) marketHidden.delete(key); else marketHidden.add(key);
-  try {
-    localStorage.setItem("studio.marketHidden", JSON.stringify([...marketHidden]));
-  } catch (e) { /* egal */ }
+  studioPref("legend", [...marketHidden]);
   marketRenderMiddle();
 }
 
@@ -7827,7 +7858,6 @@ function mktChart(top) {
  * rechts der Einkauf fuer ein Ritual statt des Verlaufs. Reiner Ansichtszustand. */
 let marketTopic = "plan";
 let marketRitualBasis = "now";
-let marketRitual = "";
 
 function mktHasRitual() {
   return !!(M.ritual && (M.ritual.items?.length || M.ritual.rituals?.length));
@@ -7850,7 +7880,7 @@ function mktTopicSwitch() {
 /* [Schlüssel, Beschriftung, RP-je-Gold-Feld, Preis-Feld, Spaltenkopf Preis,
  *  RP-Mengen-Feld, Spaltenkopf Menge, Hinweis] */
 const MKT_RITUAL_BASES = [
-  ["now", "Sofort", "now_rp_per_gold", "now_price", "Preis", "power_now", "RP im Angebot",
+  ["now", "Sofort kaufen", "now_rp_per_gold", "now_price", "Preis", "power_now", "RP im Angebot",
    "Was gerade wirklich im Angebot steht, gerechnet für das kleinste Ritual."],
   ["order", "Kaufgebot", "order_rp_per_gold", "order_price", "Gebot", "power_day", "RP am Tag",
    "Billiger, aber du wartest auf Verkäufer: 1 g über dem besten Gebot, mindestens der Tagesschnitt."],
@@ -7888,7 +7918,114 @@ function mktRpPerGold(n) {
     : n.toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 
+/* Dritte Frage neben den zwei Einkaufswegen: was selbst farmen? Gerechnet im
+ * Planer (`ritual_farm`), zwei Wege, beide in RP/h. `route` ist der angeklickte
+ * Weg ("power" = direkt opfern, "bought" = über den Markt); leer gilt der bessere. */
+const ritualFarm = {route: "", key: "", result: null, busy: false, body: null};
+
+/** Rechnet neu, wenn sich Lauf, Dauer oder Level geändert haben. Bis die Antwort da
+ * ist, bleiben die alten Zahlen stehen, und danach wird nur das Ergebnis getauscht:
+ * vorher war die Kachel bei jedem Schritt im Level-Feld kurz leer, und das Feld
+ * verlor den Fokus. Es läuft immer nur eine Rechnung, am Ende gilt die letzte Eingabe. */
+async function ritualFarmLoad() {
+  const level = () => Number.isFinite(farm.filters.level) ? farm.filters.level : null;
+  const wanted = () => [M.created, farm.hours, level()].join("|");
+  if (ritualFarm.busy || ritualFarm.key === wanted()) return;
+  ritualFarm.busy = true;
+  while (ritualFarm.key !== wanted()) {
+    ritualFarm.key = wanted();
+    const answer = await ask("market_query", {action: "ritual_farm", hours: farm.hours, level: level()});
+    ritualFarm.result = answer || {error: "Keine Antwort vom Planer."};
+  }
+  ritualFarm.busy = false;
+  if (ritualFarm.body?.isConnected) ritualFarmFill();
+}
+
+function mktRitualFarmTable(rows, route) {
+  const cell = (z, key, title) => el("span", {title, class: "mono" + (key === route ? " chosen" : "")
+    + (z[key] >= Math.max(z.power, z.bought) ? " better" : "")}, mktGold(z[key]));
+  const table = el("div", {class: "mkt-ritual farm"},
+    el("div", {class: "mkt-ritual-row head"}, el("span", {}, "Was du farmst"),
+      el("span", {}, "RP/h direkt"), el("span", {}, "RP/h über den Markt")));
+  for (const z of rows)
+    table.appendChild(el("div", {class: "mkt-ritual-row"},
+      el("span", {class: "mkt-ritual-name", title: marketTitle(z.name)}, marketTitle(z.name),
+        el("small", {}, z.skill + " · Level " + z.level)),
+      cell(z, "power", "Farmen und alles selbst opfern"),
+      cell(z, "bought", "Farmen, für " + mktGold(z.gold) + " g/h verkaufen, davon Opfergaben kaufen und opfern")));
+  return table;
+}
+
+/** Ein Weg als Karte zum Anklicken: oben die RP, darunter was der Reihe nach zu tun ist. */
+function mktFarmRoute(key, title, way, hours, steps, best, chosen) {
+  return el("button", {class: "mkt-route" + (chosen ? " on" : ""), "aria-pressed": String(chosen),
+    onclick: () => { ritualFarm.route = key; ritualFarmFill(); }},
+    el("span", {class: "mkt-route-title"}, title, best ? el("span", {class: "mkt-route-best"}, "Bringt mehr RP") : null),
+    el("strong", {class: "mono"}, mktGold(way.power) + " RP/h"),
+    hours > 1 ? el("small", {}, mktGold(way.power * hours) + " RP in " + hours + " h") : null,
+    el("ol", {}, steps.map(([verb, ...lines]) =>
+      el("li", {}, el("b", {}, verb), el("span", {}, lines.map((text) => el("span", {}, text)))))));
+}
+
+function marketRenderRitualFarm(target) {
+  const card = el("div", {class: "share-card mkt-card"},
+    heading("RITUAL POWER — WAS FARMEN?",
+      "Direkt: du opferst, was du farmst. Über den Markt: du verkaufst es und kaufst vom Erlös " +
+        "höchstens drei Opfergaben. Ein Klick auf einen Weg sortiert danach.", "market-ritual-farm"));
+  if (!M.planning || !M.ritual.can_farm) {
+    card.append(el("p", {class: "hint"}, "Dafür die Analyse einmal neu starten."));
+    target.append(card);
+    return;
+  }
+  ritualFarm.body = el("div", {class: "mkt-farm-body"});
+  const duration = (h) => { farm.hours = h || 1; farmLoad(); marketRenderMiddle(); };
+  card.append(el("div", {class: "farm-controls"},
+    segment([1,4,8,12,24].map(value => ({value, text: value + " h"})), farm.hours, duration),
+    farmNumber("Max. Level", farm.filters.level ?? "", MKT_MAX_LEVEL,
+      (v) => { farm.filters.level = v; marketSave(); ritualFarmLoad(); ritualFarmFill(); })),
+    ritualFarm.body);
+  target.append(card);
+  ritualFarmLoad();
+  ritualFarmFill();
+}
+
+/** Wege und Tabelle in ihren stehenden Behälter setzen; die Bedienung bleibt unberührt. */
+function ritualFarmFill() {
+  const {body, result, busy} = ritualFarm;
+  body.ariaBusy = String(busy);
+  if (!result?.rows?.length) {
+    body.replaceChildren(el("p", {role: "status"}, result?.error
+      || (result ? "Bis zu diesem Level gibt es nichts zu farmen." : "Farmwege werden berechnet …")));
+    return;
+  }
+  const {give, trade, hours, rows} = result;
+  const best = trade.power > give.power ? "bought" : "power", route = ritualFarm.route || best;
+  const pieces = (n, name) => repNumber(Math.floor(n)) + " " + marketTitle(name);
+  body.replaceChildren(el("div", {class: "mkt-routes"},
+    mktFarmRoute("power", "Direkt opfern", give, hours, [
+      ["Farmen", pieces(give.units, give.name)], ["Opfern", "alles"]], best === "power", route === "power"),
+    mktFarmRoute("bought", "Über den Markt", trade, hours, [
+      ["Farmen", pieces(trade.units, trade.name)],
+      ["Verkaufen", (trade.channel === "NPC" ? "alles an den NPC, " : "alles sofort, ") + mktGold(trade.gold) + " g"],
+      ["Kaufen", ...trade.buy.map((z) => pieces(z.pieces, z.item) + " bis " + mktGold(z.up_to) + " g")],
+      ["Opfern", "das Gekaufte"]], best === "bought", route === "bought")));
+  const both = rows.reduce((m, z) => z.balance > m.balance ? z : m);
+  body.append(el("p", {class: "mkt-verdict"}, "Auf beiden Wegen gut: ", el("b", {}, marketTitle(both.name))));
+  body.append(mktRitualFarmTable([...rows].sort((a, b) => b[route] - a[route]).slice(0, 20), route));
+}
+
+function mktRitualBasisSwitch() {
+  return el("div", {class: "mkt-basis ritual"}, segment(
+    [...MKT_RITUAL_BASES.map(([key, label]) => ({value: key, text: label})), {value: "farm", text: "Selbst farmen"}],
+    marketRitualBasis, (key) => { marketRitualBasis = key; marketRenderMiddle(); }));
+}
+
 function marketRenderRitual(target) {
+  // Vor allem anderen: in der Karte sass der Umschalter je nach Ansicht auf anderer Höhe.
+  target.append(mktRitualBasisSwitch());
+  if (marketRitualBasis === "farm") { marketRenderRitualFarm(target); return; }
+  // Schon hier rechnen: der erste Wechsel auf „Farmen“ baute sich sonst sichtbar in zwei Schritten auf.
+  if (M.planning && M.ritual.can_farm) ritualFarmLoad();
   const basis = MKT_RITUAL_BASES.find((b) => b[0] === marketRitualBasis) || MKT_RITUAL_BASES[0];
   const ranked = (key) => M.ritual.items.filter((z) => z[key] !== null && z[key] !== undefined)
     .sort((a, b) => b[key] - a[key]);
@@ -7899,38 +8036,85 @@ function marketRenderRitual(target) {
   const rows = ranked(basis[2]).slice(0, 20);
   target.appendChild(el("div", {class: "share-card mkt-card"},
     heading("RITUAL POWER — RP PRO GOLD",
-      "Wie viel Ritual Power du je ausgegebenem Gold bekommst, das beste Item oben. Mehr "
-      + "ist besser. Die RP je Stück sind dieselben wie im Tooltip des Spiels. Beim Kaufgebot "
-      + "fehlen Items, von denen am Tag kaum etwas gehandelt wird.", "market-ritual"),
+      "Ritual Power je Gold, das beste Item oben. Beim Kaufgebot fehlen Items, die kaum " +
+        "gehandelt werden.", "market-ritual"),
     el("p", {class: "hint mkt-which"}, "Letzter Lauf vom " + repBegin(M.created) + "."),
-    el("div", {class: "mkt-basis"}, segment(
-      MKT_RITUAL_BASES.map(([key, label]) => ({value: key, text: label})), marketRitualBasis,
-      (key) => { marketRitualBasis = key; marketRenderMiddle(); })),
     el("p", {class: "hint mkt-which"}, basis[7], rows.some((z) => mktBelowNpc(z, basis[3]))
       ? el("span", {class: "below-npc"}, " Grün: billiger, als der NPC dafür zahlt.") : null),
     rows.length ? mktRitualTable(rows, basis)
                 : el("p", {class: "hint"}, "Dafür gab es in diesem Lauf keinen Preis.")));
 }
 
-/** Rechts: welches Ritual, was es sofort kostet und was dafür zu kaufen ist. */
+/* Anzahl je Ritual, dazu eigene RP. Überlebt den Neuaufbau, solange das Fenster offen ist. */
+const ritualBuy = {counts: null, owned: 0, serial: 0};
+
+/** Rechts: welche Rituale, was sie sofort kosten und was dafür zu kaufen ist.
+ *
+ * EINE Liste: vorher standen dieselben Rituale zweimal da, oben als Zahlenfelder in einem
+ * Aufklapper und darunter als Karten, mit zwei getrennten Ergebnissen (27.12.2026). */
 function marketRenderPurchase(target) {
-  const rituals = M.ritual.rituals;
-  const chosen = rituals.find((r) => r.ritual === marketRitual) || rituals[0];
+  const rituals = M.ritual.rituals, plan = M.ritual.can_plan;
+  if (!ritualBuy.counts) ritualBuy.counts = rituals.length ? {[rituals[0].ritual]: 1} : {};
+  const result = el("div", {class: "mkt-rite-result", role: "status"});
+  const rows = rituals.map((r) => {
+    const name = marketTitle(r.ritual);
+    const field = plan ? el("input", {type: "number", min: 0, max: 100000, "aria-label": name,
+      title: "Wie viele davon", onchange: (e) => {
+        if (e.target.reportValidity()) ritualBuy.counts[r.ritual] = Number(e.target.value);
+        update();
+      }}) : null;
+    const row = el("div", {class: "rep-session mkt-rite"},
+      el("button", {title: "Nur " + name + " · " + mktRpPerGold(r.rp_per_gold) + " RP/g",
+        onclick: () => { ritualBuy.counts = {[r.ritual]: 1}; update(); }},
+        el("span", {class: "rep-session-title"}, name),
+        el("span", {class: "rep-session-bottom"}, mktShort(r.required) + " RP · "
+          + (r.gold === null ? "zu wenig Angebote" : mktGold(r.gold) + " g"))), field);
+    return {r, row, field};
+  });
+  const update = () => {
+    for (const {r, row, field} of rows) {
+      const count = ritualBuy.counts[r.ritual] || 0;
+      row.classList.toggle("on", count > 0);
+      if (field) field.value = count;
+    }
+    ritualPurchase(rituals, result);
+  };
   target.replaceChildren(el("div", {class: "section sticky"},
-    heading("EINKAUF FÜR EIN RITUAL",
-      "Was du sofort kaufen musst, um die Ritual Power für ein Ritual zusammenzubekommen "
-      + "— die günstigste Kombination ganzer Stücke aus den geprüften Angeboten.", "market-purchase")));
-  const bodyEl = el("div", {class: "section growing"});
-  if (M.ritual.can_plan) bodyEl.append(marketBasket(rituals));
-  for (const r of rituals)
-    bodyEl.appendChild(el("button", {class: "rep-session" + (r === chosen ? " on" : ""),
-      onclick: () => { marketRitual = r.ritual; marketRenderRight(); }},
-      el("span", {class: "rep-session-title"}, marketTitle(r.ritual)),
-      el("span", {class: "rep-session-bottom"}, mktShort(r.required) + " RP · "
-        + (r.gold === null ? "zu wenig Angebote"
-                           : mktGold(r.gold) + " g · " + mktRpPerGold(r.rp_per_gold) + " RP/g"))));
-  if (chosen?.buy?.length) bodyEl.append(marketShopping(chosen.buy));
-  target.appendChild(bodyEl);
+    heading("EINKAUF FÜR RITUALE", "Die günstigste Kombination aus den Angeboten von jetzt."
+      + (plan ? " Klick auf ein Ritual = nur dieses. Mit der Zahl daneben planst du mehrere." : ""),
+      "market-purchase")),
+    el("div", {class: "section growing"}, ...rows.map((z) => z.row),
+      plan ? el("div", {class: "farm-fields mkt-rite-owned"},
+        farmNumber("Schon vorhandene RP", ritualBuy.owned, 1e12, (v) => { ritualBuy.owned = v || 0; update(); })) : null,
+      result));
+  update();
+}
+
+/** Füllt den Einkauf. Ein einzelnes Ritual steht fertig im Lauf, alles andere rechnet der Planer;
+ * bis er antwortet, bleibt die alte Liste blass stehen. */
+async function ritualPurchase(rituals, target) {
+  const serial = ++ritualBuy.serial;
+  const wanted = rituals.filter((r) => ritualBuy.counts[r.ritual] > 0);
+  const show = (gold, power, buy) => target.replaceChildren(
+    el("b", {class: "farm-pair"}, el("span", {}, mktGold(gold) + " g"), el("span", {}, repNumber(power) + " RP")),
+    marketShopping(buy));
+  target.ariaBusy = "false";
+  if (!wanted.length) { target.replaceChildren("Wähle oben ein Ritual."); return; }
+  if (wanted.length === 1 && ritualBuy.counts[wanted[0].ritual] === 1 && !ritualBuy.owned) {
+    const r = wanted[0];
+    if (r.buy?.length) show(r.gold, r.power ?? r.required, r.buy);
+    else target.replaceChildren("Zu wenig Angebote.");
+    return;
+  }
+  target.ariaBusy = "true";
+  const answer = await ask("market_query", {action: "purchase", counts: {...ritualBuy.counts},
+    owned: ritualBuy.owned});
+  if (serial !== ritualBuy.serial) return;
+  target.ariaBusy = "false";
+  if (!answer || answer.error) target.replaceChildren(answer?.error || "Keine Antwort.");
+  else if (answer.result) show(answer.result.gold, answer.result.power, answer.result.buy);
+  else target.replaceChildren(answer.remaining ? "Zu wenig Angebote für " + repNumber(answer.remaining) + " RP."
+    : "Deine RP reichen schon.");
 }
 
 function marketRenderMiddle() {
@@ -7944,9 +8128,7 @@ function marketRenderMiddle() {
   const top = M.top || [];
   if (!top.length) {
     target.appendChild(emptyState("Noch keine Marktanalyse",
-      "Hier stehen die besten selbst farmbaren Items mit ihrem Gold/h — ohne "
-      + "Ausrüstung, mit Ausrüstung und mit Trank — und wie sie sich über die "
-      + "Läufe entwickelt haben. Dafür muss die Marktanalyse einmal laufen.",
+      "Hier stehen gleich die besten Items mit ihrem Gold/h. Dafür links die Analyse starten.",
       M.run && M.run.running ? null
         : el("button", {class: "btn primary", onclick: marketStart},
              icon("play"), "Analyse starten")));
@@ -7965,9 +8147,8 @@ function marketRenderMiddle() {
 
   const card = el("div", {class: "share-card mkt-card"},
     heading("BESTE ITEMS — GOLD PRO STUNDE",
-      "Die besten selbst farmbaren Items dieses Laufs mit deinen Spielboni. "
-      + "Schätzungen stehen mit ihrer Preisquelle dabei. Ketten mit "
-      + "Zukauf fehlen. Ein Klick auf eine Zeile zeigt rechts ihren Verlauf.", "market-top"),
+      "Die besten Items, die du ganz selbst farmst, mit deinen Boni. Ein Klick zeigt rechts den " +
+        "Verlauf.", "market-top"),
     // Welcher Lauf hier steht — sonst sieht ein alter aus wie der heutige.
     el("p", {class: "hint mkt-which"},
       (M.selected_run ? "Lauf vom " : "Letzter Lauf vom ") + repBegin(top[0].date || M.created)
@@ -7988,7 +8169,7 @@ function marketRenderRight() {
       ...values.map(([id,name]) => el("button",{class:"btn",onclick:() => {
         farm.id = id; marketSwitch("plan");
       }},marketTitle(name))),
-      el("small",{},"Zurück zum Planer mit den gewählten Filtern. Dort gelten die aktuellen Preise des letzten Laufs.")));
+      el("small",{},"Klick öffnet das Produkt im Planer.")));
     return;
   }
   if (mktRitualOpen()) { marketRenderPurchase(target); return; }
@@ -8277,21 +8458,27 @@ async function withWait(kind, name, data) {
  * „points" und „color" — Wörter, die die Konsole gar nicht kennt. */
 const TOOLS = [
   {key: "recording", name: "Sequenz aufnehmen", scopeKind: "new",
-   short: "Echtes Spielen als neue Sequenz aufzeichnen"},
+   short: "Echtes Spielen als neue Sequenz aufzeichnen",
+   words: "aufnahme record hotkey"},
   {key: "check", name: "Bestand prüfen", command: "check", scopeKind: "inventory",
-   short: "Fehler und unvollständige Verknüpfungen finden"},
+   short: "Fehler und unvollständige Verknüpfungen finden",
+   words: "diagnose fehler"},
   {key: "points", name: "Punkte verwalten", scopeKind: "sequence",
-   short: "Aufnehmen, nachmessen, umbenennen und sicher löschen"},
+   short: "Aufnehmen, nachmessen, umbenennen und sicher löschen",
+   words: "punkt"},
   // `none` ist kein fehlender Wert, sondern eine eigene Aussage: dieses
   // Werkzeug MISST nur den Bildschirm und schreibt nirgends hin. Es stand hier
   // auf „bestand" und war damit schlicht falsch — und die Zeile wurde als
   // einzige gar nicht erst gezeichnet, womit die Unwahrheit nicht auffiel.
   {key: "colors", name: "Farben analysieren", scopeKind: "none",
-   short: "Pixel und häufigste Bildschirmfarben sichtbar machen"},
+   short: "Pixel und häufigste Bildschirmfarben sichtbar machen",
+   words: "farbe pixel"},
   {key: "calibrate", name: "Kalibrieren", command: "fix", scopeKind: "inventory",
-   short: "Koordinaten an ein neues Bildschirm-Layout anpassen"},
+   short: "Koordinaten an ein neues Bildschirm-Layout anpassen",
+   words: "kalibrierung verschoben versatz monitor"},
   {key: "reclick", name: "Punkte nachklicken", command: "reclick", scopeKind: "sequence",
-   short: "Sequenz einmal abspielen, geänderte Klickstellen neu setzen"},
+   short: "Sequenz einmal abspielen, geänderte Klickstellen neu setzen",
+   words: "klick-runde nachklicken update"},
 ];
 
 /** Kleine, lokale Linien-Icons. Keine Schriftzeichen und keine externe Datei:
@@ -8381,8 +8568,7 @@ function toolsScope(key) {
   }
   if (!w || w.scopeKind === "inventory") {
     boxEl.append(el("span", {class: "tools-scope-badge"}, "Bezug"),
-      el("span", {}, "der gesamte gespeicherte Bestand — alle Sequenzen, Punkte, "
-        + "Slots und Scans, nicht nur die offene Sequenz"));
+      el("span", {}, "alle gespeicherten Sequenzen und Scans, nicht nur die offene"));
     return boxEl;
   }
   boxEl.classList.add("single");
@@ -8499,11 +8685,11 @@ function toolsRenderMiddle() {
 
 function toolsBuildCheck() {
   const out = [toolsHeader("check",
-    "Ein vollständiger Gesundheitscheck für die gespeicherten Sequenzen und Scans.")];
+    "Findet Fehler in allen gespeicherten Sequenzen und Scans.")];
   out.push(toolsScope("check"));
   out.push(toolsInfo("Was wird geprüft?",
-    "Templates, Erkennungsmethoden, Punkt- und Scan-Verweise sowie Stellen "
-    + "ausserhalb der angeschlossenen Monitore. Es zählt der zuletzt gespeicherte Stand."));
+    "Fehlende Bilder, Items ohne Erkennung, tote Verweise und Stellen ausserhalb der Monitore. " +
+      "Geprüft wird der gespeicherte Stand."));
   out.push(el("div", {class: "tools-action row"},
     el("button", {class: "btn primary tools-main-action", onclick: toolsCheck},
       toolsIcon("check"), el("span", {}, "Jetzt prüfen"))));
@@ -8539,7 +8725,7 @@ function toolsBuildCheck() {
 
 function toolsBuildPoints() {
   const out = [toolsHeader("points",
-    "Klickstellen sind eigenständige Objekte — jede Änderung zieht alle verwendenden Blöcke mit.")];
+    "Jede Änderung gilt für alle Blöcke, die den Punkt benutzen.")];
   out.push(toolsScope("points"));
   const points = (W && W.points) || [];
   if (!points.some(p => p.id === toolsPointId)) toolsPointId = points.length ? points[0].id : null;
@@ -8598,7 +8784,7 @@ function toolsBuildPoints() {
 
 function toolsBuildColors() {
   const out = [toolsHeader("colors",
-    "Liest einen Pixel oder gruppiert die häufigsten Farben eines Bildschirmbereichs.")];
+    "Farbe an einer Stelle oder die häufigsten Farben eines Bereichs.")];
   // Fuenf Werkzeuge trugen ihre Bezugszeile, dieses nicht — obwohl „jedes
   // Werkzeug sagt, WORAUF es wirkt" die Regel des Reiters ist. Gerade hier ist
   // die Antwort die beruhigende: es fasst nichts an.
@@ -8643,7 +8829,7 @@ function toolsNewRecordingName() {
 function toolsBuildRecording() {
   if (!toolsRecordingName) toolsRecordingName = toolsNewRecordingName();
   const out = [toolsHeader("recording",
-    "Spiele den Ablauf einmal vor — jeder Klick, Tastendruck und Marker wird direkt zu Blöcken.")];
+    "Einmal vorspielen, jeder Klick und Tastendruck wird ein Block.")];
   out.push(toolsScope("recording"));
 
   const form = el("div", {class: "tools-recording-form"});
@@ -8667,8 +8853,8 @@ function toolsBuildRecording() {
     el("span", {class: "tools-rec-point"}),
     el("div", {}, el("b", {}, toolsRecordingStarted ? "Aufnahme läuft" : "Bereit zur Aufnahme"),
       el("span", {}, toolsRecordingStarted
-        ? "Ins Spiel wechseln. Der Stopp-Knopf und CTRL+ALT+J bauen danach die Blöcke."
-        : "Starten, ins Spiel wechseln und den gewünschten Ablauf einmal ausführen.")));
+        ? "Jetzt im Spiel vorspielen. Beenden mit CTRL+ALT+J oder „Stoppen“."
+        : "Starten, ins Spiel wechseln und einmal vorspielen.")));
   const action = el("button", {
     class: "btn " + (toolsRecordingStarted ? "danger" : "primary") + " tools-recording-button",
     onclick: toolsRecordingStarted ? toolsStopRecording : toolsStartRecording,
@@ -8684,8 +8870,7 @@ function toolsBuildRecording() {
   out.push(el("div", {class: "tools-subheader"}, "HOTKEYS WÄHREND DER AUFNAHME"));
   out.push(toolsKeyTable((W && W.recording_keys) || []));
   out.push(toolsInfo("TUI bleibt verfügbar",
-    "CTRL+ALT+J kann die Aufnahme weiterhin ganz ohne Studio starten. Dann werden "
-    + "Name, Zyklen und Notiz wie bisher beim Beenden in der Konsole abgefragt."));
+    "CTRL+ALT+J nimmt auch ohne Studio auf. Name und Zyklen fragt dann die Konsole."));
   return out;
 }
 
@@ -8808,7 +8993,7 @@ function toolsWatchRecording(quick = false) {
     if (listEl.some(s => s.name === toolsRecordingName)) {
       toolsRecordingStarted = false;
       ++toolsRecordingLivePoll;
-      await call("load", {name: toolsRecordingName});
+      if (!await switchSequence("load", {name: toolsRecordingName})) return;
       setView("editor");
       setStatus({text: "Aufnahme gespeichert — die erzeugten Blöcke sind geöffnet.", kind: "ok"});
       return;
@@ -8892,11 +9077,11 @@ async function toolsCheck() {
 function toolsBuildCalib() {
   const K = (W && W.calibration) || {};
   const out = [toolsHeader("calibrate",
-    "Einen bekannten Punkt neu messen und alle gespeicherten Stellen präzise mitziehen.")];
+    "Einen Punkt neu anfahren, alle anderen Stellen ziehen mit.")];
   out.push(toolsScope("calibrate"));
   out.push(toolsInfo("Wann brauche ich das?",
-    "Wenn Windows Monitore verschoben oder die Auflösung geändert hat. Der erste "
-    + "Referenzpunkt bestimmt die Verschiebung, ein zweiter optional die Skalierung."));
+    "Nach geänderten Monitoren oder Auflösung. Punkt 1 verschiebt alles, Punkt 2 passt bei " +
+      "Bedarf die Grösse an."));
 
   if (!W || !W.points.length) {
     out.push(el("p", {class: "kind-err"}, "Keine Punkte vorhanden — es gibt nichts zu kalibrieren."));
@@ -8909,13 +9094,12 @@ function toolsBuildCalib() {
   // als muesste man beide ausfuellen.
   if (K.ref1) {
     out.push(toolsInfo("Zweiter Referenzpunkt",
-      "Nur wenn sich auch die Auflösung geändert hat: Dann einen zweiten Punkt "
-      + "möglichst weit vom ersten entfernt anfahren."));
+      "Nur bei geänderter Auflösung. Möglichst weit weg vom ersten Punkt."));
     out.push(toolsRefRow(2, K.ref2));
   }
 
   if (K.ref1) {
-    out.push(el("div", {class: "tools-subheader"}, "BERECHNETER TRANSFORM"));
+    out.push(el("div", {class: "tools-subheader"}, "BERECHNETE VERSCHIEBUNG"));
     const v = K.offset || {x: 0, y: 0};
     const values = el("div", {class: "tools-metrics"},
       toolsMetric(toolsSign(v.x), "X-Versatz", "neutral"),
@@ -8939,8 +9123,7 @@ function toolsBuildCalib() {
     }, "Verwerfen"));
     out.push(strip);
     out.push(toolsInfo("Sicherung und laufende Sequenz",
-      "Vorher entsteht ein vollständiges Export-ZIP als Sicherung. Läuft eine "
-      + "Sequenz, wird nicht umgerechnet — sie klickt sonst mitten im Umbau."));
+      "Vorher wird ein Export-ZIP als Sicherung angelegt. Während eines Laufs gesperrt."));
   }
   return out;
 }
@@ -8986,9 +9169,8 @@ function toolsBuildColorQuestion() {
   }, "Nochmal anfahren"));
   boxEl.appendChild(strip);
   boxEl.appendChild(el("div", {class: "hint", style: "white-space:normal"},
-    "\u201eTrotzdem setzen\u201c ist richtig, wenn sich das Spiel geändert hat. Sonst "
-    + "erst nachsehen: ein danebenliegender Referenzpunkt verschiebt nicht sich "
-    + "selbst, sondern jede gespeicherte Stelle."));
+    "Nur „Trotzdem setzen“, wenn sich das Spiel hier geändert hat. Ein falscher Punkt " +
+      "verschiebt alle Stellen."));
   return boxEl;
 }
 
@@ -9062,8 +9244,8 @@ function toolsOffsetFields(v) {
     class: "btn", onclick: () => callTool("calib_offset",
       {x: fields.x.value, y: fields.y.value}),
   }, "Übernehmen"));
-  boxEl.appendChild(toolsInfo("Versatz von Hand",
-    "Weisst du, dass eine Achse stimmt, ist eine getippte 0 genauer als jede Messung."));
+  boxEl.appendChild(toolsInfo("Achse stimmt schon?",
+    "Stimmt eine Achse sicher, hier 0 eintragen."));
   return boxEl;
 }
 
@@ -9081,8 +9263,7 @@ function toolsScopeBox() {
     boxEl.appendChild(row);
   }
   boxEl.appendChild(toolsInfo("Warum Slots standardmässig aus sind",
-    "Slots stehen getrennt und sind aus: nach einem repair dürfen sie kein "
-    + "zweites Mal wandern."));
+    "Nur einschalten, wenn du die Slots nicht schon mit repair neu vermessen hast."));
   return boxEl;
 }
 
@@ -9105,20 +9286,14 @@ const TOOLS_KEYS = [
 /* Was die Runde tut, in der Reihenfolge, in der es passiert. Drei Schritte statt
  * langer Absätze: der Ablauf IST die Erklärung. */
 const TOOLS_STEPS = [
-  ["Starten", "Die Sequenz läuft einmal ab wie ein normaler Lauf — mit "
-            + "Wartezeiten, Scans und Wiederholungen (Live-Run zeigt sie)."],
-  ["Anpassen", "Vor jedem Klick steht der Zeiger auf der Stelle, 2 Sekunden zum "
-             + "Reagieren. Maus bewegen hält den Countdown an: in Ruhe platzieren "
-             + "und klicken. Nichts tun heisst: stimmt die Farbe noch, klickt der "
-             + "Lauf selbst, sonst wartet er auf deinen Klick."],
-  ["Umbauen", "Fragt das Spiel neu nach (Bestätigen-Knopf)? CTRL+ALT+SHIFT+E, "
-            + "dann den Knopf anklicken: er wird vor dem nächsten Schritt "
-            + "eingefügt. Gibt es einen Knopf nicht mehr: CTRL+ALT+SHIFT+W."],
-  ["Scans", "Findet ein Item-Scan nichts, sagt die Runde, warum. Verschobene "
-          + "Slots richtet sie selbst neu aus. Ist es etwas anderes, endet der "
-          + "Lauf mit Grund, Bild und dem Knopf zum Scan."],
-  ["Prüfen", "Am Ende — oder früher mit „Fertig“ — kommt eine Liste mit Bildern. "
-           + "Gespeichert wird nur, was du dort übernimmst."],
+  ["Starten", "Die Sequenz läuft einmal ganz normal ab."],
+  ["Anpassen", "Vor jedem Klick hast du 2 Sekunden. Stimmt die Stelle, nichts tun. Sonst Maus " +
+    "bewegen und richtig klicken."],
+  ["Umbauen", "Neuer Knopf im Spiel: CTRL+ALT+SHIFT+E und anklicken. Knopf gibt es nicht mehr: " +
+    "CTRL+ALT+SHIFT+W."],
+  ["Scans", "Verschobene Slots richtet die Runde selbst aus. Klappt ein Scan nicht, siehst du " +
+    "warum."],
+  ["Prüfen", "Am Ende kommt eine Liste mit Bildern. Du wählst, was übernommen wird."],
 ];
 
 function toolsKeyTable(keys = TOOLS_KEYS) {
@@ -9170,8 +9345,8 @@ function toolsReclickState(d) {
     p.changed && p.color ? "Geändert: die Farbe an der alten Stelle passt nicht mehr"
         + (p.seen ? " (jetzt rgb(" + p.seen.join(", ") + "))" : "")
         + ". Klick die richtige Stelle. ESC = lassen, wie sie war."
-    : p.wait && !p.hand ? "Die Farbe kam in der Wartezeit nicht. Klick die richtige "
-        + "Stelle. ESC = sie stimmt, weiter warten."
+    : p.wait && !p.hand ? "Die Farbe kam nicht. Klick die richtige Stelle. ESC = stimmt, weiter " +
+      "warten."
     : p.hand ? "Du wolltest diesen Punkt noch einmal setzen. ESC = lassen, wie er war."
     : "Ohne gespeicherte Farbe lässt sich die Stelle nicht prüfen. Klick sie. "
         + "ESC = lassen, wie sie war."];
@@ -9221,8 +9396,7 @@ function toolsFillReclickOutput(target) {
   if (!total) {
     target.appendChild(el("div", {class: "tools-output-rows"},
       el("div", {class: "tools-output-empty"},
-        "Noch keine Runde gelaufen. „Runde starten“ spielt die Sequenz einmal "
-        + "ab und zeigt dir jeden Punkt.")));
+        "Noch keine Runde gelaufen.")));
     return;
   }
 
@@ -9244,8 +9418,8 @@ function toolsFillReclickOutput(target) {
   target.appendChild(toolsReclickHistory(history, chosen));
   if (d.others)
     target.appendChild(el("div", {class: "hint rc-hint"},
-      countText(d.others, "Stelle", "Stellen") + " erreicht die Runde nicht (Nachprüfung, ELSE, "
-      + "einmalige Farbprüfung) — dafür bleibt walk im Punkte-Menü."));
+      countText(d.others, "Stelle", "Stellen") + " kommen in der Runde nicht vor (Nachprüfung, ELSE, "
+      + "einmalige Farbprüfung)."));
   toolsReclickTick();
 }
 
@@ -9545,16 +9719,16 @@ function toolsStartReclickLive() {
 /** Übernommen: was der Editor offen hat, ist von gestern — neu laden. */
 async function toolsReclickApplied(stamp) {
   const same = S && S.name === stamp.name;
-  if (same && !S.dirty) await call("load", {name: S.name});
+  if (same && !S.dirty && !await switchSequence("load", {name: S.name})) return;
   setStatus(same && S.dirty
-    ? {text: "Übernommen. Der Editor zeigt noch den alten Stand — die Sequenz neu "
-             + "laden, sonst überschreibt dein Speichern die Runde.", kind: "warn"}
+    ? {text: "Übernommen. Die Sequenz im Editor neu laden, sonst überschreibt dein Speichern " +
+      "die Runde.", kind: "warn"}
     : {text: "Übernommen und gespeichert.", kind: "ok"});
 }
 
 function toolsBuildReclick() {
   const out = [toolsHeader("reclick",
-    "Eine geführte Kontrollrunde durch alle Klickstellen der geöffneten Sequenz.")];
+    "Die offene Sequenz einmal abspielen und falsche Klickstellen berichtigen.")];
   out.push(toolsScope("reclick"));
 
   const intro = el("div", {class: "rc-intro"});
@@ -9569,10 +9743,7 @@ function toolsBuildReclick() {
   intro.append(el("div", {class: "tools-rule"},
     el("span", {}, icon("warn", 14)),
     el("span", {}, el("b", {}, "Nichts wird geschrieben, bis du übernimmst. "),
-      "Fenster zu, Programm aus oder „Verwerfen“ = die Liste ist weg und "
-      + "sequence.json bleibt, wie sie war. Geändert werden nur Stellen und "
-      + "die Klicks, die du einfügst oder entfernst, dazu die Slots eines Scans, "
-      + "wenn sie verschoben waren. Alles andere bleibt unangetastet.")));
+      "„Verwerfen“ oder Fenster zu lässt alles, wie es war.")));
 
   const strip = el("div", {class: "rc-actions"});
   strip.appendChild(el("button", {
@@ -9624,10 +9795,8 @@ function toolsBuildReclick() {
   toolsStartReclickLive();
   out.push(toolsKeyTable());
   out.push(toolsInfo("Bedienung im Spiel",
-    "Die Runde läuft wegen des systemweiten Maus-Hooks im Hauptprozess. Die "
-    + "Tasten wirken überall — auch mit dem Spiel im Vordergrund. Gezählt "
-    + "wird nur, was im Spielfenster geklickt wird (window_focus_title); ein "
-    + "Klick woanders verbraucht keinen Punkt."));
+    "Die Tasten wirken überall, auch mit dem Spiel im Vordergrund. Gezählt wird nur, "
+    + "was im Spielfenster geklickt wird."));
   return out;
 }
 
@@ -9672,9 +9841,8 @@ function toolsRenderRight() {
     return target.replaceChildren(el("div", {class: "section"},
       el("span", {class: "heading"}, "GRENZEN DER RUNDE"),
       toolsInfo("Was die Runde nicht erreicht",
-        "Beobachtete Pixel, Nachprüfungen und ELSE-Klicks kommen "
-        + "in einem normalen Durchlauf gar nicht vor. Dafür bleibt walk im "
-        + "Punkte-Menü. Welche das sind, sagt die Runde beim Start in der Konsole.")));
+        "Nur beobachtete Stellen, Nachprüfungen und ELSE-Klicks kommen nicht vor. Dafür gibt es " +
+          "„walk“ im Punkte-Menü der Konsole.")));
   if (!W || !W.calibration.ref1)
     return target.replaceChildren(el("div", {class: "section"},
       el("span", {class: "heading"}, "VORSCHAU"),
@@ -9775,28 +9943,25 @@ function remRenderLeft() {
     heading("VERBINDUNG", REM_SETUP_HELP, "rem-setup"),
     toggle(s.enabled ? "Fernstart an" : "Fernstart aus", s.enabled,
       async (v) => remAdopt(await ask("remote_set", {field: "enabled", value: v})),
-      "Aus: der Bot liest den Kanal nicht, und aus der Ferne startet nichts. "
-      + "An: es gelten die Wörter und Personen in der Mitte — sonst nichts.",
+      "Aus: nichts startet aus der Ferne. An: nur mit den Wörtern und Personen in der Mitte.",
       "rem-enabled"));
   if (R.error) head.appendChild(el("p", {class: "hint warning"}, R.error));
 
   const body = el("div", {class: "section", id: "rem-connection"},
     remTokenField(s),
     remTextField("Kanal-ID", s.channel_id, "z. B. 123456789012345678", "channel_id",
-      "Der Kanal, den alle PCs lesen. Rechtsklick auf den Kanal → „Kanal-ID "
-      + "kopieren“ (dafür in Discord den Entwicklermodus einschalten)."),
+      "Alle PCs lesen denselben Kanal. In Discord: Entwicklermodus an, Rechtsklick auf den " +
+        "Kanal, „Kanal-ID kopieren“."),
     remTextField("Name dieses PCs", s.pc_name, s.pc_default, "pc_name",
-      "So steht dieser PC in den Antworten im Kanal — bei einem gemeinsamen Bot "
-      + "sieht man nur daran, welcher PC was gemeldet hat. Leer: der Benutzername."),
+      "So meldet sich dieser PC im Kanal. Leer = Benutzername."),
     el("button", {class: "btn wide", onclick: remCheck}, icon("refresh"),
       "Verbindung prüfen"));
   $("rem-left").replaceChildren(head, body, remChecklist());
 }
 
 function remTokenField(s) {
-  const help = "Der Zugang, mit dem dieser PC den Kanal liest. Er bleibt in remote.json "
-    + "auf diesem PC — nicht in der config.json, nicht im Export, und dieses Fenster "
-    + "zeigt ihn nach dem Speichern nie wieder an.";
+  const help = "Zugang zum Kanal. Bleibt auf diesem PC, wird nie exportiert und nicht mehr " +
+    "angezeigt.";
   if (s.token_set && !remTokenOpen) {
     // Die beiden Knoepfe teilen sich gleiche Spalten unter dem Zustand: neben
     // „eingetragen“ waren sie so breit wie ihr Wort und standen schief.
@@ -9846,8 +10011,7 @@ function remChecklist() {
     [R.focus_check, "Fensterfokus-Prüfung an"],
   ];
   return el("div", {class: "section growing", id: "rem-ready"},
-    heading("BEREIT?", "Erst wenn alles hier abgehakt ist, startet ein !start "
-      + "aus dem Kanal auf diesem PC.", "rem-ready-help"),
+    heading("BEREIT?", "Erst wenn alles abgehakt ist, startet !start hier etwas.", "rem-ready-help"),
     ...items.map(([done, text]) => el("div", {class: "tools-checked rem-check" + (done ? " ok" : "")},
       icon(done ? "check" : "cross"), el("span", {}, text))));
 }
@@ -9867,9 +10031,8 @@ function remRenderMiddle() {
   target.replaceChildren();
   if (!R.focus_check) {
     target.appendChild(el("div", {class: "foreign-hint rem-wide"},
-      el("span", {}, "Die Fensterfokus-Prüfung ist aus — so startet hier nichts aus der "
-        + "Ferne. Wer den Start auslöst, sitzt nicht vor diesem Bildschirm; ohne die "
-        + "Prüfung klickte die Sequenz in das Fenster, das gerade vorn ist."),
+      el("span", {}, "Ohne Fensterfokus-Prüfung startet hier nichts aus der Ferne, "
+        + "sonst klickt die Sequenz ins falsche Fenster."),
       el("button", {class: "btn primary",
         onclick: () => goTo({view: "settings", key: "window_focus_check"})},
         "Fensterfokus-Prüfung einschalten", icon("arrow"))));
@@ -9887,10 +10050,9 @@ function remWordsCard() {
   const s = R.settings;
   const card = el("div", {class: "share-card", id: "rem-words"},
     remCardHead("Freigegebene Wörter",
-      "Wer im Kanal „!start raid“ schreibt, startet hier die Sequenz hinter „raid“ — "
-      + countText(R.lead, "Sekunde", "Sekunden") + " nach der Nachricht, auf allen PCs im selben Augenblick. "
-      + "Jeder PC ordnet das Wort SEINER Sequenz zu; ein Wort, das hier fehlt, "
-      + "startet hier nichts.", "rem-words-help"));
+      "„!start raid“ im Kanal startet die Sequenz hinter „raid“, "
+      + countText(R.lead, "Sekunde", "Sekunden") + " später und auf allen PCs gleichzeitig. "
+      + "Jeder PC hat seine eigene Zuordnung.", "rem-words-help"));
   const choices = R.sequences.map((n) => ({value: n, text: n}));
   for (const w of s.words) {
     const options = w.exists ? choices
@@ -9909,7 +10071,7 @@ function remWordsCard() {
   }
   if (!s.words.length) {
     card.appendChild(el("p", {class: "hint"},
-      "Noch kein Wort freigegeben — ohne eines startet hier nichts aus der Ferne."));
+      "Noch kein Wort freigegeben. Ohne eines startet hier nichts."));
   }
   const word = el("input", {autocomplete: "off", placeholder: "wort"});
   const sequence = selection(null, [{value: "", text: "Sequenz wählen …"}].concat(choices), "",
@@ -9928,9 +10090,7 @@ function remUsersCard() {
   const s = R.settings;
   const card = el("div", {class: "share-card", id: "rem-users"},
     remCardHead("Wer darf starten",
-      "Die Discord-ID entscheidet, nie der Name — den kann jeder ändern. Wer nicht "
-      + "auf der Liste steht, bekommt im Kanal keine Antwort. Dich selbst auch "
-      + "eintragen, sonst startest du hier aus Discord nichts.", "rem-users-help"));
+      "Es zählt die Discord-ID, nicht der Name. Trag auch dich selbst ein.", "rem-users-help"));
   for (const u of s.users) {
     card.appendChild(el("div", {class: "rem-row rem-grid rem-users-grid"},
       el("span", {}, u.name || "ohne Namen"),
@@ -9940,8 +10100,7 @@ function remUsersCard() {
   }
   if (!s.users.length) {
     card.appendChild(el("p", {class: "hint"},
-      "Noch niemand. Am einfachsten: im Kanal etwas schreiben lassen und rechts unter "
-      + "„Zuletzt im Kanal“ auf „erlauben“ klicken."));
+      "Noch niemand. Im Kanal etwas schreiben lassen, dann rechts „erlauben“ klicken."));
   }
   // Dieselbe Reihenfolge wie die Liste darueber: Name, dann ID. Die
   // Eingabezeile fragte erst die ID und dann den Namen — umgekehrt zu dem, was
@@ -9960,13 +10119,12 @@ function remUsersCard() {
 function remRenderRight() {
   const st = R.status || {};
   const head = el("div", {class: "section", id: "rem-state"},
-    heading("IM KANAL", "Was der Bot im Hauptprozess zuletzt gemeldet hat. Er "
-      + "liest den Kanal alle fünf Sekunden — nur solange das Programm läuft.",
+    heading("IM KANAL", "Letzte Meldung des Bots. Er liest alle fünf Sekunden, solange das " +
+      "Programm läuft.",
       "rem-state-help"),
     ...remConnection(st));
   const seen = el("div", {class: "section", id: "rem-seen"},
-    heading("ZULETZT IM KANAL", "Wer zuletzt im Kanal geschrieben hat. Freigeben geht "
-      + "hier mit einem Klick — die ID muss dafür niemand heraussuchen.", "rem-seen-help"));
+    heading("ZULETZT IM KANAL", "Wer zuletzt geschrieben hat. „erlauben“ gibt die Person frei.", "rem-seen-help"));
   for (const p of st.seen || []) {
     seen.appendChild(el("div", {class: "rem-row"},
       el("span", {class: "grow"}, p.name), el("span", {class: "small"}, remAgo(p.at)),
@@ -9988,8 +10146,7 @@ function remRenderRight() {
   }
   if (!(st.log || []).length) log.appendChild(el("p", {class: "hint"}, "Noch nichts."));
   const commands = el("div", {class: "section growing"},
-    heading("IN DISCORD", "Gross-/Kleinschreibung egal. Antworten kommen von jedem "
-      + "PC einzeln, mit seinem Namen davor.", "rem-commands-help"),
+    heading("IN DISCORD", "Gross-/Kleinschreibung egal. Jeder PC antwortet einzeln.", "rem-commands-help"),
     remCommand("!start <wort>", "startet nach " + R.lead + " s, auf allen PCs gleichzeitig"),
     remCommand("!stop  oder  \u{1F6D1}", "hält Lauf oder Countdown an (\u{1F6D1} unter dem !start)"),
     remCommand("!status", "jeder PC sagt, was läuft und welche Wörter er kennt"));
@@ -10005,7 +10162,7 @@ function remCommand(text, what) {
 function remConnection(st) {
   let lamp = "", text;
   if (!st.alive) {
-    text = "Das Programm läuft nicht — der Bot liest nur, solange main.py läuft.";
+    text = "Das Programm läuft nicht, deshalb liest der Bot nicht.";
   } else if (!st.enabled) {
     text = "Fernstart ist aus.";
   } else if (st.error) {
@@ -10059,6 +10216,11 @@ async function renderSettings(fresh) {
   renderCfgFields();
   renderCfgRight();
   restoreFocus(memo);
+  // Der Entwurf überlebt den Reiterwechsel, gilt aber noch nicht: das muss man
+  // auch sehen, wenn man woanders ist.
+  const open = Object.keys(cfgChanged).length, tab = document.querySelector('.tab[data-view="settings"]');
+  tab.classList.toggle("pending", !!open);
+  tab.title = open ? countText(open, "Änderung", "Änderungen") + " nicht gespeichert" : "";
 }
 
 /** Gleicher Wert? Arrays über ihre Darstellung, alles andere strikt. */
@@ -10144,6 +10306,38 @@ function renderCfgList() {
   });
 }
 
+function cfgLlmStatistics() {
+  const content = el("div", {class: "llm-metrics", "aria-live": "polite"});
+  const refresh = el("button", {class: "btn quiet", onclick: update}, "Aktualisieren");
+  const title = el("span", {class: "grow heading"}, "LLM-Statistik");
+  const model = el("div", {class: "hint"});
+  async function update() {
+    refresh.disabled = true;
+    const stats = await ask("llm_statistics");
+    refresh.disabled = false;
+    if (!stats || stats.error) {
+      content.textContent = stats?.error || "Statistik nicht verfügbar.";
+      return;
+    }
+    const number = n => n.toLocaleString("de-DE");
+    const metric = (label, value) => el("div", {}, el("strong", {}, value), el("span", {}, label));
+    model.textContent = (stats.model || stats.provider) + " · seit Beginn der Aufzeichnung";
+    content.replaceChildren(
+      metric("Anfragen", number(stats.requests)),
+      metric("Ø Antwortzeit", stats.average_ms == null ? "–" : number(stats.average_ms / 1000) + " s"),
+      metric("Tokens gemeldet", stats.reported ? number(stats.tokens) : "–"),
+      metric("Timeouts", number(stats.timeouts)),
+      metric("Erkennungsquote", stats.rate == null ? "–" : number(stats.rate) + " %"),
+      metric("Bildtreffer", number(stats.image_hits)),
+      el("p", {class: "hint"}, number(stats.recognized) + " von " + number(stats.checks) +
+        " Versuchen lieferten einen Namen. Die Quote bewertet keine inhaltliche Richtigkeit. " +
+        number(stats.warmups) + " Aufwärmanfragen · " + number(stats.errors) + " Fehler inkl. Timeouts · " +
+        number(stats.reported) + " Anfragen mit Tokenangabe."));
+  }
+  update();
+  return el("section", {id: "llm-stats"}, el("div", {class: "row"}, title, refresh), model, content);
+}
+
 function renderCfgFields() {
   const target = $("cfg-fields");
   // VOR dem Leeren lesen: danach ist die Mitte kurz leer, und wer dann nach
@@ -10169,6 +10363,7 @@ function renderCfgFields() {
   }
   for (const [a, i] of groups) {
     target.appendChild(el("div", {class: "cfg-group", id: "cfg-sec-" + i}, a.title, studioReset(a)));
+    if (a.keys.includes("llm_enabled")) target.appendChild(cfgLlmStatistics());
     for (const key of a.keys) if (cfgMatches(key)) target.appendChild(cfgRow(key));
   }
   // Ein Neuaufbau nach einer Änderung darf die Stelle nicht verlieren, an der
@@ -10416,7 +10611,7 @@ function renderCfgRight() {
   const listEl = el("div", {class: "section growing"});
   if (!keys.length && !cfgCorrections.length) {
     listEl.appendChild(el("p", {class: "hint"},
-      "Nichts geändert. Ein Wert gilt erst, wenn er geschrieben ist."));
+      "Nichts geändert."));
   }
   for (const key of keys) {
     const m = C.meta[key] || {};
@@ -10449,8 +10644,7 @@ function renderCfgRight() {
 
   target.appendChild(el("div", {class: "section"},
     el("p", {class: "hint"},
-      "Ein laufender Lauf zieht sofort mit — der Hauptprozess lädt die Datei " +
-      "neu, sobald hier geschrieben wurde."),
+      "Gilt nach dem Speichern sofort, auch für einen laufenden Lauf."),
     el("p", {class: "cfg-key path-text"}, ...pathWithBreaks(C.path || ""))));
 }
 
@@ -10503,14 +10697,14 @@ async function cfgSave() {
  * bisherigen Stand, statt die Arbeit im Vorbeigehen mitzunehmen.
  */
 async function switchSequence(command, data) {
-  if (SC && SC.dirty) {
-    const answer = await ask("scan_save");
-    if (answer) {
-      SC = answer;
-      if (SC.dirty) {                       // nicht geschrieben — Grund steht drin
-        await renderScans();
-        return;
-      }
+  clearTimeout(scanAutoSaveTimer);
+  if (scanSaving || SC?.dirty) {
+    const answer = await saveScans();
+    if (!answer) return false;
+    if (answer.dirty) {
+      setStatus(answer.status);
+      if (view === "scans") await renderScans();
+      return false;
     }
   }
   return call(command, data);
@@ -10565,20 +10759,20 @@ function wire() {
   };
   $("board").addEventListener("scroll", edgesSoon, {passive: true});
   $("cfg-fields").addEventListener("scroll", cfgSpy, {passive: true});
-  $("ux-board").addEventListener("toggle",studioBoard);
+  $("board-search").append(icon("search", 14));
+  $("board-search").addEventListener("click", () => {
+    $("ux-board").hidden = !$("ux-board").hidden;
+    studioBoard();
+    $("ux-board").querySelector("input")?.focus();
+  });
+  $("board-more").append(icon("down", 11));
+  $("bench-back").append(icon("left", 13));
+  $("bench-forward").append(icon("right", 13));
   window.addEventListener("resize", edgesSoon);
   $("board-step-left").appendChild(icon("left", 14));
   $("board-step-right").appendChild(icon("right", 14));
   $("board-step-left").addEventListener("click", () => stepBoard(-1));
   $("board-step-right").addEventListener("click", () => stepBoard(1));
-  try {
-    if (localStorage.getItem("studio.boardCompact") === "1") {
-      boardCompact = true;
-      $("editor-body").classList.add("board-compact");
-    }
-    if (localStorage.getItem("studio.leftClosed") === "1")
-      $("editor-body").classList.add("left-closed");
-  } catch (e) { /* ohne Speicher bleibt sie offen */ }
 
   $("seq-name").addEventListener("change", (e) =>
     call("sequence_set", {field: "name", value: e.target.value}));
@@ -10615,10 +10809,7 @@ function wire() {
   $("scan-name").addEventListener("keydown", (e) => {
     if (e.key === "Enter") e.target.blur();
   });
-  $("scan-new").addEventListener("click", () => {
-    scanWizardStep = 1;
-    callScan("scan_new");
-  });
+  $("scan-new").addEventListener("click", scanCreate);
   $("scan-free").addEventListener("click", () => {
     scanGuided = !scanGuided;
     renderScans();

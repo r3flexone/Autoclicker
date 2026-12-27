@@ -154,14 +154,88 @@ class FarmPlannerTest(unittest.TestCase):
         self.assertAlmostEqual(npc["gold"], 1000 * (cfg.NPC_SELL_BOOST_MULTIPLIER + cfg.GATHERING_GOLD_SHARE))
         self.assertFalse(planner.rank(data)["rows"][0]["estimate"])
 
+    def test_planer_nennt_gebote_und_angebote_ueber_alle_stufen(self):
+        data = self.plan([self.recipe(1, 36)], {1: 1}, {1: [(100, 50), (90, 70)]}, {1: [(110, 30), (120, 5)]})
+        row = planner.rank(data)["rows"][0]
+        self.assertEqual((row["demand"], row["supply"]), (120, 35))
+
+    def test_ritual_farmen_opfern_gegen_verkaufen(self):
+        """100 Stück/h je Item: Item 1 gibt viel RP, Item 2 viel Gold, Item 3 liegt dazwischen."""
+        data = self.plan([self.recipe(1, 36), self.recipe(2, 36), self.recipe(3, 36),
+                          self.recipe(4, 36, (9, 1)), dict(self.recipe(5, 36), level=90)],
+                         {i: 1 for i in (1, 2, 3, 4, 5, 9)},
+                         {i: [(price, 10_000)] for i, price in ((1, 10), (2, 100), (3, 70), (4, 999), (5, 999))},
+                         {9: [(1, 10_000)]})
+        # Erst 500 RP zu 1 g, dann zu 4 g: der Erlös einer Stunde reicht über die erste Stufe.
+        power = dict(power={"1": 100, "2": 5, "3": 60, "4": 999, "5": 999},
+                     offers=[[8, "teuer", 10, 40, 10_000], [7, "billig", 10, 10, 50]])
+        out = planner.ritual_farm(data, power, level=50)
+        rows = {r["id"]: r for r in out["rows"]}
+        # 4 braucht Zukauf, 5 ein zu hohes Level.
+        self.assertEqual(set(rows), {1, 2, 3})
+        self.assertAlmostEqual(rows[1]["power"], 10_000)
+        gold = 100 * cfg.net_player_price(100, 100)
+        self.assertAlmostEqual(rows[2]["gold"], gold)
+        self.assertAlmostEqual(rows[2]["bought"], 500 + (gold - 500) / 4)
+        self.assertEqual(max(rows, key=lambda i: rows[i]["balance"]), 3)
+        self.assertAlmostEqual(rows[3]["balance"], .6)
+        # Die Schritte: 1 farmen und opfern, oder 2 farmen, verkaufen und davon kaufen.
+        give, trade = out["give"], out["trade"]
+        self.assertEqual((give["name"], give["power"], give["units"]),
+                         (rows[1]["name"], rows[1]["power"], 100))
+        self.assertEqual((trade["name"], trade["power"], trade["units"]), (rows[2]["name"], rows[2]["bought"], 100))
+        self.assertEqual([(z["item"], z["up_to"]) for z in trade["buy"]], [("teuer", 40), ("billig", 10)])
+        self.assertAlmostEqual(trade["buy"][0]["pieces"], (gold - 500) / 40)
+        self.assertAlmostEqual(sum(z["gold"] for z in trade["buy"]), trade["gold"])
+        self.assertIn(5, {r["id"] for r in planner.ritual_farm(data, power)["rows"]})
+        self.assertEqual(planner.ritual_farm(data, power, level=0)["rows"], [])
+        # Über einen Tag ist die billige Stufe nur einmal da.
+        day = {r["id"]: r for r in planner.ritual_farm(data, power, 24)["rows"]}
+        self.assertLess(day[2]["bought"], rows[2]["bought"])
+        whole = planner.ritual_farm(data, power, 24, level=50)
+        self.assertEqual((whole["hours"], whole["give"]["units"]), (24, 2400))
+        self.assertAlmostEqual(whole["trade"]["gold"], 24 * day[2]["gold"])
+        with self.assertRaises(ValueError):
+            planner.ritual_farm(data, power, 0)
+
+    def test_ritual_farmen_kauft_hoechstens_drei_items(self):
+        """Fünf kleine billige Angebote und zwei tiefe: gewählt wird nach den RP insgesamt,
+        nicht nach dem Preis, und das wichtigste Item steht vorn."""
+        cheap = [[i, f"klein_{i}", 10, 10, 1 + i] for i in range(1, 6)]
+        deep = [[8, "tief", 10, 20, 10_000], [9, "tief_teuer", 10, 21, 10_000]]
+        data = self.plan([self.recipe(1, 36)], {1: 1}, {1: [(100, 10_000)]})
+        out = planner.ritual_farm(data, dict(power={"1": 1}, offers=cheap + deep))
+        buy, gold = out["trade"]["buy"], out["trade"]["gold"]
+        self.assertEqual([z["item"] for z in buy], ["tief", "klein_5", "klein_4"])
+        self.assertAlmostEqual(sum(z["gold"] for z in buy), gold)
+        self.assertAlmostEqual(out["trade"]["power"], 110 + (gold - 110) / 2)
+
+    def test_ritual_farmen_opfert_den_beifang_mit(self):
+        fish = dict(self.recipe(1, 36), skill="Fishing")
+        data = self.plan([fish, self.recipe(2, 36, (1, 1))], {1: 10, 2: 20})
+        data.update(fish={"1": 2}, cook=.5, rest=True)
+        rows = planner.ritual_farm(data, dict(power={"1": 10, "2": 30}, offers=[[2, "b", 30, 1, 1]]))["rows"]
+        # 50 roh zu 10 RP und 50 gekocht zu 30 RP; roh steht nicht noch einmal da.
+        self.assertEqual([(r["id"], round(r["power"])) for r in rows], [(2, 2000)])
+
+    def test_ritual_farmen_nimmt_je_ziel_den_besten_weg(self):
+        """Der Fischzug gibt mehr RP (Beifang), alles zu kochen mehr Gold."""
+        fish = dict(self.recipe(1, 36), skill="Fishing")
+        data = self.plan([fish, self.recipe(2, 1, (1, 1))], {1: 1, 2: 1}, {2: [(100, 10_000)]})
+        data.update(fish={"1": 2}, cook=.5, rest=True)
+        row = planner.ritual_farm(data, dict(power={"1": 50, "2": 10}, offers=[[2, "b", 1, 1, 10**9]]))["rows"][0]
+        self.assertAlmostEqual(row["power"], 50 * 50 + 50 * 10)
+        best = max(r["gold"] for r in planner.rank(data)["rows"] if r["id"] == 2)
+        self.assertAlmostEqual(row["gold"], best)
+
     def test_ritualvorrat_nur_einmal_einsetzen(self):
-        power = dict(rituals=[dict(ritual="A", required=80), dict(ritual="B", required=50)],
+        power = dict(rituals=[dict(ritual="A", required=90), dict(ritual="B", required=50)],
                      offers=[[1, "oak", 10, 2, 10], [2, "coal", 20, 9, 2]])
-        query = dict(counts={"A": 1, "B": 1}, extra=10, owned=20)
+        query = dict(counts={"A": 1, "B": 1}, owned=20)
         plan = planner.purchase(power, query)
         self.assertEqual(plan["remaining"], 120)
         self.assertEqual(plan["result"]["gold"], 29)
-        self.assertIsNone(planner.purchase(power, dict(query, extra=40))["result"])
+        self.assertIsNone(planner.purchase(power, dict(query, counts={"A": 2, "B": 1}))["result"])
         self.assertEqual(planner.purchase(power, dict(query, owned=500))["remaining"], 0)
         with self.assertRaises(ValueError):
             planner.purchase(power, dict(query, owned=-1))
@@ -1479,6 +1553,20 @@ class HistoryTest(unittest.TestCase):
         self.assertIsNone(line["gold_h"])
         self.assertIsNone(line["gold_h_real"])
 
+    def test_fehlendes_gebot_oder_angebot_ist_kein_preis_von_null(self):
+        """Die Analyse rechnet ohne Gebot mit 0. In der Historie zoege die 0 den
+        Tageswert herunter und stuende im Vergleich als Preissturz da; ein
+        Ertrag von 0 ist dagegen gemessen und bleibt."""
+        old = datetime.now() - timedelta(days=cfg.HISTORY_DETAIL_DAYS + 5)
+        for hour, bid, ask in ((8, 0.0, 90), (12, 80, 0)):
+            with history.run_ctx(self.conn, old.replace(hour=hour)) as run_id:
+                history.write_items(self.conn, run_id, [self._row(bid=bid, ask=ask, lager_h=0.0)])
+        rows = self.conn.execute("SELECT bid, ask, lager_h FROM items ORDER BY run_id")
+        self.assertEqual([tuple(r) for r in rows], [(None, 90, 0), (80, None, 0)])
+        history.tidy_up(self.conn)
+        day = history.trend_rows(self.conn, "oak")[0]
+        self.assertEqual((day["quelle"], day["bid"], day["ask"]), ("tag", 80, 90))
+
 
 def _ritual_item(item_id, name, base, modifier=1.0, **flags):
     return {"ItemId": item_id, "Name": name, "BaseValue": base,
@@ -1860,15 +1948,30 @@ class MeasurementRankingTest(unittest.TestCase):
 
     def test_defektes_orderbuch_bleibt_unbekannt_und_wird_erneut_abgerufen(self):
         with (patch.object(_analysis, "_orderbook_cache", {}),
+              patch.object(_analysis, "_pace_request"),
               patch.object(_analysis.requests, "get") as get):
             get.return_value.status_code = 200
             good = _ritual_book([(5, 2)])
-            get.return_value.json.side_effect = [
+            invalid = [
                 {"highestBuyPricesWithVolume": [{"key": "x", "value": 2}]},
-                {cfg.COMPREHENSIVE_VOLUME_FIELD: -1}, {"itemId": 99}, good]
-            for _ in range(3):
+                dict(good, **{cfg.COMPREHENSIVE_VOLUME_FIELD: -1}), dict(good, itemId=99),
+                {}, {"error": "Noch nicht verfügbar"}, {"itemId": 17}]
+            get.return_value.json.side_effect = [*invalid, good]
+            for _ in invalid:
                 self.assertIsNone(_analysis.fetch_orderbook_depth(17))
             self.assertEqual(_analysis.fetch_orderbook_depth(17), good)
+
+    def test_zutat_ohne_metadaten_verwendet_das_marktangebot(self):
+        """Die beiden API-Antworten können unterschiedliche Item-Bestände haben."""
+        recipe = _recipe("Probe", "Crafting", 201, 36000, costs=[{"Item": 300, "Amount": 1}])
+        market = {300: {"sell": 5, "sellVol": 32}}
+        with (patch.object(_analysis, "_orderbook_cache", {}),
+              patch.object(_analysis, "fetch_orderbook_depth") as fetch):
+            _analysis.preload_ingredient_books([recipe], market, {})
+            fetch.assert_called_once_with(300)
+            fetch.reset_mock()
+            _analysis.preload_ingredient_books([recipe], market, {300: {"can_trade": False}})
+            fetch.assert_not_called()
 
     def test_zutat_mit_duennem_ersten_angebot_bleibt_kaufbar(self):
         """Drachenfruchtsamen am 25.12.2026: 32 Stück im billigsten Angebot, dahinter
@@ -1895,13 +1998,17 @@ class MeasurementRankingTest(unittest.TestCase):
               patch.object(_analysis, "load_last_run_stats", return_value=None),
               patch.object(_analysis, "save_run_stats"),
               patch.object(_analysis, "load_market_map", return_value=market),
-              patch.object(_analysis, "load_game_data", return_value=game),
+              patch.object(_analysis, "load_game_data", return_value=game) as game_request,
               patch.object(_analysis, "fetch_orderbook_depth", side_effect=fetch),
               patch.object(_analysis, "SHOW_PRICE_SENSITIVITY_CHART", False),
               patch.object(_analysis, "SHOW_RITUAL_POWER", False),
               patch.object(_analysis, "HISTORY_ENABLED", False),
               patch.object(_analysis, "export_summary_json") as export):
             self.assertEqual(_analysis.main(), 0)
+            game_request.assert_called_once_with()
+            catalog = json.loads((Path(folder) / "catalog.json").read_text(encoding="utf-8"))
+            self.assertEqual(catalog["items"]["Oak Plank"], {"kategorie": "Plank", "wert": 55})
+            self.assertIn("Seed", catalog["items"])
         plan = json.loads(json.dumps(export.call_args.kwargs["planner_data"]))
         rows = [r for r in planner.rank(plan)["rows"] if r["id"] == 201]
         self.assertTrue(rows, "Produkt fehlt im Farmplaner")
@@ -2102,6 +2209,24 @@ class MeasurementRankingTest(unittest.TestCase):
         self.assertAlmostEqual(float(bar["Verlässlichkeit"]), 0.234, places=3)
         self.assertIn("Zukauf", bar["Hinweis"])
 
+    def test_geduld_bewertet_den_zukauf_am_gewaehlten_erloes(self):
+        """Das Gebot deckt die Zutaten nicht. Das eigene Angebot deckt sie deutlich."""
+        chain = self._chain([("barren", -505, 495, 1000, False, 100),
+                             ("erz", 198, 198, 0, True, 100),
+                             ("verlust", -505, 495, 1000, False, 100)])
+        rec = _analysis.build_recommendation_df(chain)
+        books = {1: _ritual_book([(101, 100)], average=20, bid=5),
+                 2: _ritual_book([(3, 100)], average=2, bid=2),
+                 3: _ritual_book([(6, 100)], average=5, bid=5)}
+        out, reason = self._ranked("patience", rec, chain, books.get)
+        for table in (out, reason):
+            self.assertEqual(list(table["Item"]), ["barren", "erz", "verlust"])
+            self.assertEqual(list(table["Verlässlichkeit"]), [0.899, 1.0, 0.0])
+        self.assertEqual(reason.iloc[0]["Gold/h mit Geduld"], 8900)
+        self.assertEqual(out.iloc[0]["Gold/h realistisch"], -505)
+        self.assertEqual(out.iloc[0]["Gold/h gewichtet"], round(8900 * 0.899))
+        self.assertIn("10%", out.iloc[0]["Hinweis"])
+
     def test_ein_verlust_mit_zukauf_rutscht_nicht_nach_oben(self):
         """Faktor 0 mal -1000 ist 0 - und stuende ueber einem Verlust von 500."""
         df_rec = self._recommendation([
@@ -2279,13 +2404,14 @@ class MeasurementRankingTest(unittest.TestCase):
 
             def json(self):
                 return self._data
-        answers = [Answer(429), Answer(200, {"itemId": 4711})]
+        empty = {"itemId": 4711, "highestBuyPricesWithVolume": []}
+        answers = [Answer(429), Answer(200, empty)]
         _analysis._orderbook_cache.pop(4711, None)
         try:
             with mock.patch.object(_analysis.requests, "get", lambda *a, **k: answers.pop(0)), \
                     mock.patch.object(_analysis, "ORDERBOOK_REQUEST_INTERVAL_S", 0), \
                     mock.patch.object(_analysis.time, "sleep") as sleep:
-                self.assertEqual(_analysis.fetch_orderbook_depth(4711), {"itemId": 4711})
+                self.assertEqual(_analysis.fetch_orderbook_depth(4711), empty)
             sleep.assert_called_once_with(20.0)         # ohne Reset-Header: 20 s
         finally:
             _analysis._orderbook_cache.pop(4711, None)
@@ -2302,7 +2428,7 @@ class MeasurementRankingTest(unittest.TestCase):
                 self.item_id = item_id
 
             def json(self):
-                return {"itemId": self.item_id}
+                return {"itemId": self.item_id, "lowestSellPricesWithVolume": []}
         clock, starts = [1000.0], []
 
         def get(url, **_):
@@ -2896,6 +3022,32 @@ class MeasurementRankingTest(unittest.TestCase):
         df = _analysis.build_chain_df(recipes, MARKET, INFO, {200: 201})
         self.assertEqual(sorted(df["Item"]), ["cooked_tuna", "yew_log"])
 
+    def test_lampenkohle_vergleicht_beide_wege_im_selben_buch(self):
+        """Das hohe Kohlegebot gilt einmal nur für ein Stück, einmal für die ganze Stunde."""
+        coal = dict(_recipe("coal_ore", "Mining", 31, 7500), level=30)
+        ore = dict(_recipe("titanium_ore", "Mining", 42, 35000), level=85)
+        bar = _recipe("titanium_bar", "Smithing", 46, 30000,
+                      costs=[{"Item": 42, "Amount": 3}, {"Item": 31, "Amount": 9}])
+        recipes = [coal, ore, bar]
+        pricing.attach_coal_drops(recipes)
+        by_output = {r["item_id"]: r for r in recipes}
+        variants = dict.fromkeys(("best", "worst", "plain", "no_storage", "no_tools"), by_output)
+        info = {i: {"name": r["name"], "base_value": 1} for i, r in by_output.items()}
+        market = {i: dict(buy=p, buyVol=1000, sell=0, sellVol=0, avg=p)
+                  for i, p in ((31, 250), (42, 600), (46, 3391))}
+        for volume in (1, 1000, None):
+            books = {i: {"highestBuyPricesWithVolume": [dict(key=m["buy"], value=volume if i == 31 else 1000)]}
+                     for i, m in market.items() if i != 31 or volume is not None}
+            with (self.subTest(volume=volume), patch.object(_analysis, "fetch_orderbook_depth", books.get)):
+                chain = _analysis.build_chain_variants(variants, market, info, {})
+                row = chain.set_index("ItemID").loc[46]
+                self.assertEqual(bool(row["_side_items"]), volume != 1)
+                if volume is not None:
+                    reason, _ = _analysis.build_reason_df(_analysis.build_recommendation_df(chain), chain)
+                    plan = planner.snapshot(recipes, market, info, {}, books, {})
+                    planned = max(r["gold"] for r in planner.rank(plan)["rows"] if r["id"] == 46)
+                    self.assertEqual(reason.set_index("ItemID").loc[46, "Gold/h realistisch"], round(planned))
+
     def _fish_routes(self, books, basis="instant", measure=True):
         """Ein Fisch, zwei Wege: die gewaehlte Kette und was der Farmplaner sagt."""
         recipes = [_recipe("tuna", "Fishing", 200, 9000),
@@ -3007,6 +3159,7 @@ class MeasurementRankingTest(unittest.TestCase):
             _analysis.export_summary_json(summary, summary, target, ritual_power=power, planner_data=report)
             result = planner.query(dict(action="purchase", counts={"klein": 1}), Path(folder))
             self.assertEqual(result["result"]["buy"][0]["pieces"], 10)
+            planner.query(dict(action="ritual_farm", hours=1), Path(folder))
             rows = planner.query(dict(action="rank", hours=1, mode="instant"), Path(folder))["rows"]
             self.assertIn("oak_log", [r["name"] for r in rows])
             data = json.loads(Path(target).read_text(encoding="utf-8"))

@@ -118,22 +118,21 @@ class BridgeToolsMixin:
 
     def _scan_point_usages(self, point_id: int) -> list[tuple[str, str]]:
         """Verwendungen in Scans als `(wo, wozu)` — Teil von `_point_usages()`."""
+        return [(where, role) for ref, where, role in self._scan_point_references()
+                if ref == point_id]
+
+    def _scan_point_references(self):
+        """Auch verwaiste Verweise reservieren ihre ID beim Import fremder Punkte."""
         self._scan_configs_load()
-        out = []
         for scan, item in self._all_items():
-            if item.confirm_point_id == point_id:
-                out.append((f"Item '{item.name}' in '{scan}'", "Bestätigung"))
+            yield item.confirm_point_id, f"Item '{item.name}' in '{scan}'", "Bestätigung"
         for name, cfg in self.boss_scans.items():
             for boss in cfg.bosses:
-                if boss.action_point_id == point_id:
-                    out.append((f"Boss '{boss.name}' in '{name}'", "Aktion"))
+                yield boss.action_point_id, f"Boss '{boss.name}' in '{name}'", "Aktion"
         for boss in self.boss_library:
-            if boss.action_point_id == point_id:
-                out.append((f"Boss '{boss.name}' aus Bibliothek", "Aktion"))
+            yield boss.action_point_id, f"Boss '{boss.name}' aus Bibliothek", "Aktion"
         for name, cfg in self.icon_scans.items():
-            if cfg.action_point_id == point_id:
-                out.append((f"Icon-Scan '{name}'", "Aktion"))
-        return out
+            yield cfg.action_point_id, f"Icon-Scan '{name}'", "Aktion"
 
     def _point_usage_groups(self, point_id: int, except_step=None) -> dict:
         """Dieselben Verwendungen wie `_point_usages()`, zum LESEN gebündelt.

@@ -93,7 +93,7 @@ def run():
         expect("Raid" in text, f"der Name fehlt im Dialog: {text!r}")
         expect("Item-Scan" in text and "Vorlage" in text,
                f"der Umfang fehlt im Dialog: {text!r}")
-        expect("backups" in text, "der Dialog verschweigt, dass es eine Sicherung gibt")
+        expect("Papierkorb" in text, "der Dialog verschweigt, dass es einen Weg zurück gibt")
         f.image("sequenzen_loeschen_dialog")
 
         # Abbrechen laesst alles stehen — sonst waere die Rueckfrage Dekoration.
@@ -121,7 +121,7 @@ def run():
         backup = Path("backups/sequences") / folder_raid.name
         expect((backup / "templates/erz.png").exists(),
                "die Vorlage fehlt in der Sicherung")
-        expect("backups" in f.status(), f"die Meldung nennt den Ort nicht: {f.status()!r}")
+        expect("Papierkorb" in f.status(), f"die Meldung nennt den Ort nicht: {f.status()!r}")
         f.image("sequenzen_geloescht")
 
         error.extend(f.error)

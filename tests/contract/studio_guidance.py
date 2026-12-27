@@ -94,9 +94,11 @@ check("die Kante nimmt keine Klicks an, nur ihr Knopf",
 check("die Seitenleiste laesst sich wegklappen",
       ".body.left-closed > .page.left{display:none}" in _css
       and "function setLeftClosed(" in _js)
-check("und der Zustand wird gemerkt, aber ohne Speicher trotzdem gezeichnet",
-      'localStorage.setItem("studio.leftClosed"' in _js
-      and "try {" in _body("setLeftClosed"))
+check("und der Zustand wird gemerkt, nicht im Browser",
+      "studio.prefs.left = closed" in _js
+      # Das Fenster läuft im privaten Modus: der Browserspeicher ist beim
+      # nächsten Start leer. Gemerkt wird über `studio_preferences`.
+      and "localStorage." not in _js)
 
 
 # ----------------------------------------------------------------------
@@ -105,11 +107,8 @@ section("Inspektor ohne Block: ein Ueberblick statt einer leeren Spalte")
 _overview = _body("renderOverview", length=5000)
 check("ohne Auswahl steht der Ueberblick da",
       "renderOverview(target);" in _body("renderInspector"))
-check("er nennt, was Aufmerksamkeit braucht — mit Sprung zum Block",
-      "block.warning" in _overview
-      and 'goTo({view: "editor", phase: phase.index, row: block.row})' in _overview)
-check("und ein ELSE, das nie greift",
-      "!block.else_applies" in _overview)
+check("er nennt, was fehlt — mit Sprung dorthin, aus der Liste der Brücke",
+      "for (const issue of S.issues)" in _overview and "goTo(issue.target)" in _overview)
 check("im Ueberblick gibt es keine gesperrten Knoepfe",
       '$("btn-block-delete").hidden = nothing;' in _body("renderInspector"))
 

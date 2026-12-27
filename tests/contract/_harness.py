@@ -143,6 +143,38 @@ def section(title: str) -> None:
     print(f"\n=== {title} ===")
 
 
+def finish(expected_modules: list[str] | None = None) -> int:
+    """Prüft die Sandbox in jedem Prozess, zählt die drei Verträge nur einmal.
+
+    Der Direktaufruf (None) und der Hauptteil ([]) melden die drei Prüfungen.
+    Eine Modulgruppe bricht bei einem Verstoß ab, ohne sie erneut zu zählen.
+    """
+    if expected_modules is not None:
+        prefix = "tests.contract."
+        loaded = {name.removeprefix(prefix) for name in sys.modules
+                  if name.startswith(prefix) and not name.startswith(prefix + "_")}
+        if loaded != set(expected_modules):
+            raise RuntimeError(f"Unerwartete Vertragsimporte: {sorted(loaded ^ set(expected_modules))}")
+
+    if not expected_modules:
+        section("Die Suite hinterlässt im Repo nichts")
+    new_entries = sorted(repo_entries() - REPO_ENTRIES)
+    checks = (
+        ("die Suite arbeitet in ihrem eigenen Ordner, nicht im Repo",
+         Path.cwd().resolve() != REPO.resolve()),
+        (f"und hat im Repo nichts angelegt {new_entries or ''}".rstrip(), not new_entries),
+        ("Temp-Ordner der Testfälle entstehen in der Sandbox",
+         Path(tempfile.mkdtemp(prefix="probe_")).resolve().parent == SANDBOX.resolve()),
+    )
+    for name, ok in checks:
+        if not expected_modules:
+            check(name, ok)
+        elif not ok:
+            raise RuntimeError(name)
+    print(f"\n================  {PASS} PASS / {FAIL} FAIL  ================")
+    return 1 if FAIL else 0
+
+
 def studio_web_source() -> str:
     """Kompletter Studio-Quellvertrag aus HTML, CSS und JavaScript."""
     web = REPO / "autoclicker/editors/sequence_studio/web"

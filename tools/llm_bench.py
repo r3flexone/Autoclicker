@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from autoclicker.config import load_config                          # noqa: E402
 from autoclicker.catalog import load_catalog                        # noqa: E402
 from autoclicker.llm_vision import (                                # noqa: E402
-    TIMEOUT, analyze_image, clean_boss_name, is_timeout,
+    analyze_image,
     suggest_item_name_with_reason, test_endpoint_for,
 )
 
@@ -204,43 +204,29 @@ def samples_from_slots(scan: dict, catalog, config, limit: int) -> list:
 # ---------------------------------------------------------------- Fragen
 
 def ask_single_stage(image, candidates: list, config, model: str) -> tuple:
-    """Ein Aufruf mit der ganzen Namensliste — der Weg, den das Studio geht."""
+    """Eine Frage mit der ganzen Namensliste als Vergleich."""
     return suggest_item_name_with_reason(
         image, provider=config.llm_provider, endpoint=config.llm_endpoint,
-        model=model, timeout=max(config.llm_timeout, 120),
-        candidates=candidates)
+        model=model, timeout=max(config.llm_timeout, 120), candidates=candidates,
+        reasoning=config.llm_reasoning, max_tokens=config.llm_max_tokens)
 
 
-def ask_two_stage(image, catalog, config, model: str) -> tuple:
-    """Erst die Art, dann der Name aus NUR dieser Art.
+def ask_two_stage(image, catalog, config, model: str, reference=None) -> tuple:
+    """Dieselbe Auswahl nach Art und Variante wie im Studio."""
+    return suggest_item_name_with_reason(
+        image, provider=config.llm_provider, endpoint=config.llm_endpoint,
+        model=model, timeout=max(config.llm_timeout, 120), candidates=catalog.names(),
+        reasoning=config.llm_reasoning, max_tokens=config.llm_max_tokens,
+        two_stage=True, catalog=catalog, reference=reference)
 
-    Gegen den Fehler, der uebrig bleibt: die Art trifft das Modell zuverlaessig
-    ("Scimitar"), die Stufe nicht ("Refined" statt "Viperstrike"). Der zweite
-    Aufruf sieht statt tausend Namen nur noch die paar Dutzend seiner Art —
-    und damit ist die Stufe die einzige Frage, die offenbleibt.
-    """
-    categories = sorted({catalog.category(n) for n in catalog.names()
-                         if catalog.category(n)})
-    system = ("You identify items from the game Idle Clans by their inventory "
-              "icon.\nAnswer with exactly one word copied verbatim from the "
-              "CATEGORIES list below. No explanation.\n\nCATEGORIES:\n"
-              + "\n".join(categories))
-    ok, answer, _ms = analyze_image(
-        img=image, provider=config.llm_provider, endpoint=config.llm_endpoint,
-        model=model, prompt="Which category is this item?",
-        system_prompt=system, timeout=max(config.llm_timeout, 120),
-        max_tokens=16)
-    if not ok:
-        return None, (TIMEOUT if is_timeout(answer) else str(answer))
-    kind = clean_boss_name(answer)
-    matching = {k.casefold(): k for k in categories}.get(kind.casefold())
-    if matching is None:
-        # Eine erfundene Art ist kein Ergebnis: die zweite Frage haette dann
-        # gar keine Kandidaten. Lieber sagen, woran es lag.
-        return None, f"unbekannte Art '{kind}'"
-    narrow = [n for n in catalog.names() if catalog.category(n) == matching]
-    return ask_single_stage(image, narrow, config, model)
 
+def _independent_reference(image, truth, catalog, references):
+    """Weder das Prüfitem noch eine seiner Varianten darf seine eigene Antwort liefern."""
+    from autoclicker.item_references import compare
+    from autoclicker.models import ItemProfile
+    others = [row for row in references if catalog.match(row[0]) != truth]
+    _, hint = compare(image, others, ItemProfile(name=""), catalog)
+    return hint
 
 def with_votes(ask_fn, votes: int) -> tuple:
     """Mehrfach fragen und die Mehrheit nehmen.
@@ -267,9 +253,9 @@ def with_votes(ask_fn, votes: int) -> tuple:
 def warm_up(image, config, model: str) -> float:
     """Ein Aufruf vor der Messung — er misst das Laden, nicht die Frage."""
     start = time.time()
-    suggest_item_name_with_reason(
-        image, provider=config.llm_provider, endpoint=config.llm_endpoint,
-        model=model, timeout=300, candidates=["Godlike Bow"])
+    analyze_image(image, provider=config.llm_provider, endpoint=config.llm_endpoint,
+                  model=model, timeout=300, system_prompt="Reply with OK.", prompt="Ready?",
+                  max_tokens=8, warmup=True)
     return time.time() - start
 
 
@@ -281,7 +267,8 @@ def run(samples: list, catalog, config, args, model: str) -> dict:
         start = time.time()
         if args.two_stage:
             def once():
-                return ask_two_stage(image, catalog, config, model)
+                hint = _independent_reference(image, truth, catalog, args.references)
+                return ask_two_stage(image, catalog, config, model, hint)
         else:
             def once():
                 return ask_single_stage(image, candidates, config, model)
@@ -323,7 +310,7 @@ def loaded_models(config) -> list:
     return [m.get("id") for m in raw.get("data", []) if m.get("id")]
 
 
-def main(argv=None) -> int:
+def _options(argv):
     p = argparse.ArgumentParser(
         description="Misst die LLM-Benennung gegen den eigenen Bestand.")
     p.add_argument("--scan", default="", help="Scan-Datei (Standard: die zuletzt bearbeitete)")
@@ -340,7 +327,16 @@ def main(argv=None) -> int:
     p.add_argument("--limit", type=int, default=14, help="wie viele Proben (Standard: 14)")
     p.add_argument("--no-warmup", action="store_true",
                    help="nicht vorheizen — dann misst die erste Zahl das Modell-Laden")
+    p.add_argument("--references", action="store_true",
+                   help="Farb- und Formvergleich mit anderen benannten Items derselben Sequenz")
     args = p.parse_args(argv)
+    if args.references and not args.two_stage:
+        p.error("--references benötigt --two-stage")
+    return args
+
+
+def main(argv=None) -> int:
+    args = _options(argv)
 
     config = load_config()
     if args.reasoning:
@@ -351,6 +347,13 @@ def main(argv=None) -> int:
                          "oder python tools/catalog.py")
 
     scan = load_scan(find_scan(args.scan))
+    if args.references:
+        from autoclicker.item_references import build_references
+        from autoclicker.persistence.serialization import _item_from_dict
+        items = [_item_from_dict(e, n) for n, e in scan["items"].items()]
+        args.references = build_references(items, scan["templates"], catalog)
+    else:
+        args.references = []
     if args.image == "slot":
         samples = samples_from_slots(scan, catalog, config, args.limit)
     else:
@@ -363,7 +366,8 @@ def main(argv=None) -> int:
     print(f"Scan '{scan['name']}' · {len(samples)} Proben · Bild: {args.image}"
           + (" · zweistufig" if args.two_stage else "")
           + (f" · {args.votes} Stimmen" if args.votes > 1 else "")
-          + (" · Reasoning" if args.reasoning else ""))
+          + (" · unabhängige Referenzen" if args.references else "")
+          + (" · Reasoning" if config.llm_reasoning else ""))
     if args.image != "slot":
         print("  \033[90mDer Goldstandard sind die gespeicherten Namen — sie "
               "beweisen nur, dass sie ECHTE Namen sind, nicht dass sie am "

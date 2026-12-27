@@ -106,11 +106,18 @@ def _own_playwright() -> bool:
 def _chromium() -> str:
     """Der Pfad zum vorinstallierten Chromium — oder "" fuer Playwrights eigenen.
 
-    Nur fuer ein Image, das den Browser schon mitbringt (CI). Ist nichts
-    gesetzt, bleibt der Rueckgabewert leer und Playwright nimmt seinen eigenen.
+    Im CI-Image gilt PLAYWRIGHT_BROWSERS_PATH. Auf Windows kann der installierte
+    Edge einspringen, wenn Playwright keinen eigenen Chromium mitbringt.
     """
     raw = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     if not raw:
+        if sys.platform == "win32" and not _own_playwright():
+            for key in ("ProgramFiles(x86)", "ProgramFiles"):
+                folder = os.environ.get(key)
+                if folder:
+                    edge = Path(folder) / "Microsoft/Edge/Application/msedge.exe"
+                    if edge.is_file():
+                        return str(edge)
         return ""
     base_name = Path(raw)
     if not base_name.is_dir():

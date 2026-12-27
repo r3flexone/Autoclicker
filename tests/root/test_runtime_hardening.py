@@ -643,9 +643,63 @@ class RuntimeHardeningTest(unittest.TestCase):
         self.assertEqual([it.name for it in scan_b.items], ["Auto Slot 3"])
         self.assertFalse(scan_b.items[0].enabled, "gelernt heisst geparkt, nicht geklickt")
         self.assertEqual(scan_b.items[0].category, "Auto")
-        save.assert_called_once_with(scan_b)
+        save.assert_called_once_with(scan_b, if_unchanged=True)
         # Die Konsolen-Ansicht zeigt weiter auf A und bleibt unberuehrt.
         self.assertEqual(list(state.scan_items), ["Bogen"])
+
+    def test_auto_lernen_bewahrt_neuere_studio_aenderungen_und_loeschungen(self):
+        from autoclicker.persistence import save_item_scan, load_item_scan_file, sequence_file
+        self._in_sandbox()
+        path = sequence_file("farm").parent / "item_scans/inv.json"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            scan = ItemScanConfig("inv", items=[ItemProfile("Bogen")], owner_sequence="farm")
+            self.assertTrue(save_item_scan(scan))
+            learner = load_item_scan_file(path)
+            # Jeder eigene Schreibvorgang muss den Vergleichsstand nachziehen.
+            for name in ("Auto 1", "Auto 2"):
+                learner.items.append(ItemProfile(name, enabled=False))
+                self.assertTrue(item_scan._save_learned(learner))
+                self.assertEqual(learner.source_digest, load_item_scan_file(path).source_digest)
+            studio = load_item_scan_file(path)
+            studio.items[0].enabled = False
+            self.assertTrue(save_item_scan(studio))
+            previous = path.read_bytes()
+            learner.items.append(ItemProfile("Auto 3", enabled=False))
+            self.assertFalse(item_scan._save_learned(learner))
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertFalse(load_item_scan_file(path).items[0].enabled)
+            path.unlink()
+            self.assertFalse(item_scan._save_learned(studio))
+            self.assertFalse(path.exists())
+        self.assertIn("neu laden", output.getvalue())
+
+    def test_auto_lernen_nimmt_beim_schreibfehler_item_und_variante_zurueck(self):
+        self._in_sandbox()
+        state = AutoClickerState()
+        state.active_sequence = Sequence("farm")
+        state.active_item_scan = "inv"
+        known = ItemProfile("Bogen", enabled=False, template="bogen.png")
+        scan = ItemScanConfig("inv", items=[known], owner_sequence="farm")
+        folder = Path("vorlagen")
+        image = Mock(size=(10, 10))
+        image.save.side_effect = lambda path: path.write_bytes(b"Vorlage")
+        slot = ItemSlot("S", (0, 0, 10, 10), (5, 5))
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(imaging, "OPENCV_AVAILABLE", True), \
+                patch("autoclicker.editors.item_editor.markers._prepare_learning_image",
+                      return_value=(image, [], False)), \
+                patch.object(item_scan, "_learn_against_known", return_value=(False, None)), \
+                patch("autoclicker.persistence.active_templates_dir", return_value=folder), \
+                patch("autoclicker.persistence.save_item_scan", return_value=False):
+            item_scan._learn_unknown_slot_item(state, slot, image, False, scan)
+            item_scan._add_learned_variant(state, scan, known, image, image, folder)
+        self.assertEqual(scan.items, [known])
+        self.assertEqual(state.scan_items, {})
+        self.assertFalse(known.template_variants)
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertEqual(output.getvalue().count("konnte nicht gespeichert werden"), 2)
+        self.assertNotIn("[AUTO-LERNEN]", output.getvalue())
 
     def test_auto_lernen_haelt_die_arbeitsansicht_desselben_scans_aktuell(self):
         """Zeigt die Konsolen-Ansicht auf den laufenden Scan, sieht sie das Item.
@@ -782,6 +836,51 @@ class RuntimeHardeningTest(unittest.TestCase):
         self.assertEqual(state.active_sequence.name, "A")
         self.assertEqual(list(state.item_scans), ["inv"])
 
+    def _scan_state(self, immediate):
+        state = AutoClickerState()
+        state.config.scan_click_immediate = immediate
+        state.config.scan_market_value_file = ""
+        state.config.scan_slot_delay = state.config.scan_item_click_delay = 0
+        state.item_scans["inv"] = ItemScanConfig("inv", slots=[
+            ItemSlot("A", (0, 0, 8, 8), (4, 4)), ItemSlot("B", (20, 0, 28, 8), (24, 4))],
+            items=[ItemProfile("Erstes", priority=5), ItemProfile("Zweites", priority=1)])
+        return state
+
+    def test_scan_fehler_ist_kein_leertreffer_fuer_else(self):
+        from autoclicker.models import ElseConfig
+        step = SequenceStep(item_scan="inv", else_config=ElseConfig(action="key", key="space"))
+        for immediate in (False, True):
+            for case in ("fehlt", "deaktiviert", "kein Fenster", "kein Bild", "leer"):
+                with self.subTest(immediate=immediate, case=case):
+                    state = self._scan_state(immediate)
+                    if case == "fehlt":
+                        state.item_scans.clear()
+                    if case == "deaktiviert":
+                        state.item_scans["inv"].slots.clear()
+                    source = None if case == "kein Fenster" else (None, None)
+                    image = None if case == "kein Bild" else Mock()
+                    with patch.object(item_scan, "_park_mouse_for_scan"), \
+                            patch.object(item_scan, "_window_source", return_value=source), \
+                            patch.object(item_scan, "_scan_frame"), \
+                            patch.object(item_scan, "_slot_image", return_value=image), \
+                            patch.object(item_scan, "_best_item", return_value=None), \
+                            patch.object(steps, "execute_else_action", return_value=True) as otherwise, \
+                            patch("sys.stdout"):
+                        self.assertTrue(steps._item_scan_step(state, step, 1, 1, "INIT", steps._ScanReport()))
+                    self.assertEqual(otherwise.call_count, int(case == "leer"))
+
+    def test_best_vergleicht_auch_mit_sofortklick_alle_slots(self):
+        from autoclicker.models import SCAN_MODE_BEST
+        step = SequenceStep(item_scan="inv", item_scan_mode=SCAN_MODE_BEST)
+        for immediate in (False, True):
+            state = self._scan_state(immediate)
+            with self.subTest(immediate=immediate), patch.object(item_scan, "_park_mouse_for_scan"), \
+                    patch.object(item_scan, "_scan_frame"), patch.object(item_scan, "_slot_image"), \
+                    patch.object(item_scan, "_best_item", side_effect=state.item_scans["inv"].items), \
+                    patch.object(actions, "send_click", return_value=True) as send, patch("sys.stdout"):
+                self.assertTrue(steps._item_scan_step(state, step, 1, 1, "INIT", steps._ScanReport()))
+                self.assertEqual([call.args[:2] for call in send.call_args_list], [(24, 4)])
+
     def test_block_skip_im_immediate_scan_gilt_dem_ganzen_block(self):
         # `execute_item_scan` verbrauchte den Skip selbst — im Immediate-Modus
         # fiel dadurch nur EIN Slot weg, der Rest wurde weiter geklickt.
@@ -848,18 +947,80 @@ class RuntimeHardeningTest(unittest.TestCase):
                 self.assertFalse(state.skip_cycle_event.is_set())
                 self.assertEqual(state.consecutive_timeouts, 3)
 
+    def test_klick_ohne_punkt_bleibt_auch_nach_dem_laden_aus(self):
+        from autoclicker.persistence import load_sequence_file, save_sequence_file, sequence_file
+        from autoclicker.models import WaitCondition
+        self._in_sandbox()
+        seq = Sequence("S", points=[ClickPoint(0, 0, "Ecke", 1)], init_steps=[
+            SequenceStep(), SequenceStep(wait_condition=WaitCondition(point_id=1)),
+            SequenceStep(wait_only=True), SequenceStep(point_id=1)])
+        path = sequence_file(seq.name)
+        path.parent.mkdir(parents=True)
+        with patch("sys.stdout"), patch.object(steps, "check_failsafe", return_value=False), \
+                patch.object(steps, "safe_click", return_value=True) as click:
+            state = AutoClickerState()
+            steps.execute_step(state, seq.init_steps[0], 1, 4, "INIT")
+            click.assert_not_called()
+            save_sequence_file(seq, path)
+            loaded = load_sequence_file(path)
+            self.assertEqual([step.unresolved for step in loaded.init_steps], [True, True, False, False])
+            for number, step in enumerate(loaded.init_steps, 1):
+                steps.execute_step(state, step, number, 4, "INIT")
+        click.assert_called_once_with(state, 0, 0, label="Ecke")
+
+    def test_fokusverlust_zwischen_mausbewegung_und_klick(self):
+        for action in ("stop", "pause"):
+            with self.subTest(action=action):
+                state = AutoClickerState()
+                state.config.window_focus_check = True
+                state.config.window_focus_title = "Spiel"
+                state.config.window_focus_action = action
+                focus = Mock(return_value=True)
+                approvals = []
+
+                def move(x, y, delay, post, allowed):
+                    focus.return_value = bool(approvals)
+                    approvals.append(allowed())
+                    focus.return_value = True
+                    return approvals[-1]
+
+                with patch.object(actions, "is_target_window_active", focus), \
+                        patch.object(actions, "get_foreground_window_title", return_value="Editor"), \
+                        patch.object(actions, "send_click", side_effect=move), patch("sys.stdout"):
+                    sent = actions.safe_click(state, 20, 30)
+                self.assertEqual(approvals, [False] if action == "stop" else [False, True])
+                self.assertEqual(sent, action == "pause")
+                self.assertEqual(state.stop_event.is_set(), action == "stop")
+                self.assertEqual(state.total_clicks, int(sent))
+
+    def test_klicklimit_sperrt_auch_bestaetigung_und_parallele_aktionen(self):
+        state = AutoClickerState()
+        state.config.click_max_total = 1
+        item = ItemProfile("Bogen", confirm_delay=0)
+        item.confirm_point = ClickPoint(5, 6, "Ja", 3)
+        with patch.object(actions, "send_click", side_effect=[False, True, True]) as send, \
+                patch("sys.stdout"):
+            self.assertFalse(actions.safe_click(state, 1, 1))
+            self.assertEqual(state.total_clicks, 0)
+            self.assertFalse(item_scan._click_scan_result(state, (20, 30), item, 1, False))
+            self.assertTrue(state.stop_event.is_set())
+            self.assertFalse(actions.safe_click(state, 3, 4, "boss:X"))
+        self.assertEqual([call.args[:2] for call in send.call_args_list], [(1, 1), (20, 30)])
+        self.assertEqual((state.items_found, state.total_clicks), (1, 1))
+
     def test_klicklimit_stoppt_beim_erreichen_ohne_weiteren_klick(self):
         # click_max_total ist die letzte Sicherung gegen einen Lauf, der nicht
         # mehr aufhört: beim Erreichen der Grenze geht KEIN weiterer Klick raus,
         # auch nicht innerhalb derselben Mehrfach-Klick-Serie eines Blocks.
-        for limit, expected_clicks, stopped in ((5, 2, True), (None, 3, False), (0, 3, False)):
+        for limit, expected_clicks, stopped in ((5, 2, True), (None, 3, False), (0, 0, True),
+                                               (3, 0, True), (6, 3, True)):
             with self.subTest(limit=limit):
                 state = AutoClickerState()
                 state.config.click_per_point = 3
                 state.config.click_max_total = limit
                 state.total_clicks = 3
                 with patch.object(steps, "check_failsafe", return_value=False), \
-                        patch.object(steps, "safe_click", return_value=True) as click, \
+                        patch.object(actions, "send_click", return_value=True) as click, \
                         patch("sys.stdout"):
                     result = steps._execute_click(
                         state, SequenceStep(point_id=1, x=10, y=20), 1, 1, "LOOP")
@@ -1044,7 +1205,10 @@ class RuntimeHardeningTest(unittest.TestCase):
 
                 with patch("autoclicker.runtime.steps.execute_step", side_effect=run), \
                         patch("sys.stdout"):
-                    handlers.command_step_test(state, arguments)
+                    thread = handlers.command_step_test(state, arguments)
+                    self.assertIsNotNone(thread)
+                    thread.join(3)
+                    self.assertFalse(thread.is_alive())
                 self.assertEqual(seen, [(0.0, None, None, 1, 1, "TEST")])
                 self.assertEqual(state.active_sequence.name, "Probe")
                 # Die gespeicherte Sequenz behält Wartezeit und Bedingung.
@@ -1380,10 +1544,10 @@ class RuntimeHardeningTest(unittest.TestCase):
                     return stopped
 
                 state.stop_event.wait = wait
-                with patch.object(item_scan, "safe_click", return_value=True) as click, \
+                with patch.object(actions, "send_click", return_value=True) as click, \
                         patch.object(item_scan, "log_event"):
                     result = item_scan._click_scan_result(state, (100, 200), item, 1, False)
-                positions = [c.args[1:3] for c in click.call_args_list]
+                positions = [c.args[:2] for c in click.call_args_list]
                 self.assertEqual(waits, [0.5])
                 self.assertEqual(positions, [(100, 200)] if stopped else [(100, 200), (5, 6)])
                 self.assertEqual(state.total_clicks, 1 if stopped else 2)

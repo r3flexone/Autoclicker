@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .config import AppConfig, CONFIG_FILE, SEQUENCES_DIR, apply_config
 from .models import AutoClickerState, ClickPoint, GATE_COMMANDS
-from .utils import safe_input, format_duration, parse_time_input, is_cancel, cancel_hint, interactive_select, confirm, col, ok, err, warn, info, header, hint, coord_context, dbg, describe_color, init_logging
+from .utils import safe_input, format_duration, parse_time_input, is_cancel, cancel_hint, interactive_select, confirm, col, ok, err, warn, info, header, hint, coord_context, dbg, refuse, describe_color, init_logging
 from .winapi import get_cursor_pos, set_cursor_pos, get_screen_pixel
 from .persistence import (
     save_points, ensure_sequences_dir, list_available_sequences, sequence_file,
@@ -46,9 +46,17 @@ def _rmtree_robust(path: Path) -> None:
     shutil.rmtree(path, onexc=_on_error)
 
 
-# Serialisiert den gesamten Start/Stop-Pfad von handle_toggle, damit Countdown-Thread
-# und Main-Thread nicht gleichzeitig den is_running-Check passieren und doppelt starten.
+# Serialisiert das Umschalten samt interaktivem Ladedialog. Der Countdown
+# übergibt direkt an launch_worker, der den Wechsel unter state.lock absichert.
 _toggle_lock = threading.Lock()
+_LLM_BUSY = "Die vorherige Boss-Erkennung wird noch beendet — bitte danach erneut versuchen."
+# `locate_step()` sagt den genauen Grund selbst in der Konsole.
+_STEP_GONE = "Der gewählte Block ist in der gespeicherten Datei nicht mehr da"
+
+
+def _llm_active(state: AutoClickerState) -> bool:
+    """Unter state.lock prüfen, auch vor dem Wechsel von Sequenz und Scan-Daten."""
+    return state.llm_thread is not None and state.llm_thread.is_alive()
 
 
 def _block_if_recording(state: AutoClickerState) -> bool:
@@ -63,23 +71,29 @@ def _block_if_recording(state: AutoClickerState) -> bool:
         reclick = state.reclick_active
     if recording or reclick:
         what = "Aufnahme" if recording else "Klick-Runde"
-        print(f"\n{err(what + ' läuft — erst mit CTRL+ALT+J stoppen (sonst gehen Klicks verloren)')}")
+        refuse(state, f"{what} läuft", "CTRL+ALT+J beendet sie")
         return True
     return False
 
 
 def _block_if_running(state: AutoClickerState) -> bool:
-    """Blockiert Handler, solange eine Sequenz läuft. True = Handler soll abbrechen.
+    """Blockiert Handler vom Countdown bis zum Ende der letzten Boss-Antwort.
 
     Das Gegenstück zu _block_if_recording: Editoren mit Konsolen-Eingabe duerfen nicht
     parallel zum Worker laufen, weil beide von stdin lesen und dieselben Daten mutieren
     wuerden. Stand vorher zwölfmal als identischer Vierzeiler in dieser Datei.
     """
     with state.lock:
-        running = state.is_running
-    if running:
-        print(f"\n{err('Stoppe zuerst den Klicker')} {hint('(CTRL+ALT+S)')}")
-    return running
+        if state.countdown_active:
+            refuse(state, "Es läuft bereits ein Countdown", "CTRL+ALT+S bricht ihn ab")
+            return True
+        if state.is_running:
+            refuse(state, "Es läuft bereits eine Sequenz", "CTRL+ALT+S stoppt sie")
+            return True
+        if _llm_active(state):
+            refuse(state, _LLM_BUSY, tag=warn)
+            return True
+    return False
 
 
 def _load_sequence_data(state: AutoClickerState) -> None:
@@ -580,28 +594,25 @@ def handle_toggle(state: AutoClickerState, from_studio: bool | None = False) -> 
 
     `from_studio` sagt, wo ein Haltepunkt spaeter fragen soll: False = Hotkey,
     also Konsole; True = Studio-Knopf, also Tafel im Live-Run; None = so lassen
-    (der Countdown-Thread startet fuer den, der den Zeitplan gestellt hat).
+    (die direkte Folgesequenz behält den Startweg der vorigen Sequenz).
     """
-    # _toggle_lock serialisiert den gesamten Start/Stop-Pfad, damit Countdown-Thread
-    # und Main-Thread nicht beide den is_running-Check passieren und doppelt starten.
     with _toggle_lock:
         # Während einer laufenden Aufnahme nicht starten — sonst zeichnet der
         # Maus-Hook die synthetischen Klicks des Workers mit auf.
         with state.lock:
             if state.recording_active:
-                print(f"\n{err('Aufnahme läuft')} {hint('(CTRL+ALT+J zum Stoppen)')}")
+                refuse(state, "Aufnahme läuft", "CTRL+ALT+J beendet sie")
                 return
 
         # **Und während einer Klick-Runde erst recht nicht.** Die Runde IST
         # ein Lauf (`editors/reclick.py`, gestartet über `launch_worker`); ein
         # zweiter Worker klickte dieselben Punkte, und der Hook könnte keinen
         # von beiden von einem Handgriff unterscheiden. Beendet wird die Runde
-        # mit CTRL+ALT+J. Betrifft ausdrücklich auch den Countdown-Thread, der
-        # hier ebenfalls hereinkommt.
+        # mit CTRL+ALT+J. Diese Sperre prüft auch _countdown_ready().
         with state.lock:
             if state.reclick_active:
-                print(f"\n{err('Punkte werden gerade nachgeklickt — kein Start')} "
-                      f"{hint('(CTRL+ALT+J beendet die Runde)')}")
+                refuse(state, "Punkte werden gerade nachgeklickt",
+                       "CTRL+ALT+J beendet die Runde")
                 return
 
         # Prüfe ob Countdown aktiv → nur abbrechen, nicht starten
@@ -613,6 +624,8 @@ def handle_toggle(state: AutoClickerState, from_studio: bool | None = False) -> 
 
         if _request_stop(state):
             print(f"\n{col('[TOGGLE]', 'yellow')} Stoppe Sequenz...")
+            return
+        if _block_if_running(state):
             return
 
         # Was das Studio während des letzten Laufs gespeichert hat, muss vor
@@ -636,20 +649,25 @@ def handle_toggle(state: AutoClickerState, from_studio: bool | None = False) -> 
 
 
 def launch_worker(state: AutoClickerState, from_studio: bool | None = None,
-                  target=None):
+                  target=None, *, countdown=None):
     """Startet den Worker-Thread für die aktive Sequenz — der Thread oder None.
 
-    Geteilt von `handle_toggle()` und der Klick-Runde (`editors/reclick.py`),
-    die die Sequenz als Lauf abspielt und danach selbst aufräumt (`target`
-    ist dann ihre Hülle um `sequence_worker`). Die Sperren davor (Aufnahme,
-    Runde, Countdown) sind Sache des Aufrufers.
+    Auch der Blocktest und die Klick-Runde starten hier mit eigenem `target`.
+    Beim Zeitplan gehören das Freigeben des Countdowns und die Übernahme
+    durch den Worker in denselben Lock, sonst geht ein Stopp dazwischen verloren.
     """
     with state.lock:
+        if countdown is not None:
+            state.countdown_active = False
+            if not _countdown_ready(state, *countdown):
+                return None
+        if state.is_running or state.countdown_active:
+            return None
         # Ein noch antwortender LLM-Aufruf gehört zum beendeten Lauf.
         # Stop erst freigeben, wenn er wirklich beendet ist; sonst könnte
         # seine verspätete Aktion in den neuen Lauf hineinfeuern.
-        if state.llm_thread is not None and state.llm_thread.is_alive():
-            print(warn("Die vorherige Boss-Erkennung wird noch beendet — bitte danach erneut starten."))
+        if _llm_active(state):
+            refuse(state, _LLM_BUSY, tag=warn)
             return None
         state.is_running = True
         state.run_end = None
@@ -657,6 +675,7 @@ def launch_worker(state: AutoClickerState, from_studio: bool | None = None,
             state.run_from_studio = bool(from_studio)
         state.gate_waiting = False
         state.stop_requested.clear()
+        state.finish_event.clear()
         state.stop_event.clear()
         state.pause_event.clear()
         state.skip_event.clear()
@@ -677,10 +696,7 @@ def command_start(state: AutoClickerState, arguments: dict) -> None:
     blockierendes Konsolen-Menü (`handle_toggle()` öffnet ohne aktive Sequenz
     den Lade-Dialog).
     """
-    with state.lock:
-        running = state.is_running or state.countdown_active
-    if running:
-        print(f"\n{info('Läuft bereits — der Start aus dem Studio wird ignoriert.')}")
+    if _block_if_running(state):
         return
     with state.lock:
         if not arguments.get("manual") and state.step_via_studio:
@@ -693,13 +709,12 @@ def command_start(state: AutoClickerState, arguments: dict) -> None:
 
     raw = str(arguments.get("file") or "").strip()
     if not raw:
-        print(f"\n{err('Start aus dem Studio ohne Datei — ignoriert.')}")
+        refuse(state, "Start ohne Datei")
         return
     path = Path(raw)
     seq = load_sequence_file(path)
     if seq is None:
-        print(f"\n{err(f'{path.name} konnte nicht geladen werden')} "
-              f"{hint('(im Studio gespeichert?)')}")
+        refuse(state, f"{path.name} konnte nicht geladen werden")
         return
 
     activate_sequence(state, seq)
@@ -716,12 +731,11 @@ def command_start_from(state: AutoClickerState, arguments: dict) -> None:
     verbraucht); ein abgelehnter Start darf ihn nicht fuer den naechsten
     Hotkey-Druck liegen lassen.
     """
-    with state.lock:
-        if state.is_running or state.countdown_active:
-            print(f"\n{info('Läuft bereits — der Einstieg wird ignoriert.')}")
-            return
+    if _block_if_running(state):
+        return
     seq, _steps, block = locate_step(arguments)
     if seq is None:
+        state.refusal = _STEP_GONE
         return
     kind = str(arguments.get("phase") or "")
     with state.lock:
@@ -734,10 +748,9 @@ def command_start_from(state: AutoClickerState, arguments: dict) -> None:
 
 def command_start_manual(state: AutoClickerState, arguments: dict) -> None:
     """Lädt und startet wie `start`, hält aber vor jedem Block im Studio."""
+    if _block_if_running(state):
+        return
     with state.lock:
-        if state.is_running or state.countdown_active:
-            print(f"\n{info('Läuft bereits — Schrittstart wird ignoriert.')}")
-            return
         state.step_mode = True
         state.step_via_studio = True
     command_start(state, {**arguments, "manual": True})
@@ -770,7 +783,7 @@ def command_stop(state: AutoClickerState, arguments: dict) -> None:
     if _request_stop(state):
         print(f"\n{col('[STUDIO]', 'cyan')} Stoppe Sequenz...")
     else:
-        print(f"\n{info('Es läuft nichts — nichts zu stoppen.')}")
+        refuse(state, "Es läuft nichts", tag=info)
 
 
 def command_pause(state: AutoClickerState, arguments: dict) -> None:
@@ -819,7 +832,7 @@ def command_manual_action(state: AutoClickerState, arguments: dict) -> None:
         return
     with state.lock:
         if not state.gate_waiting:
-            print(f"\n{info('Es wartet gerade kein Block auf eine Entscheidung.')}")
+            refuse(state, "Es wartet gerade kein Block auf eine Entscheidung", tag=info)
             return
         state.step_command = action
         state.step_command_event.set()
@@ -830,10 +843,10 @@ def _start_schedule(state: AutoClickerState, time_text: str) -> bool:
     try:
         seconds, description, target_stamp = parse_time_input(time_text)
     except ValueError as e:
-        print(err(str(e)))
+        refuse(state, str(e))
         return False
     if seconds < 0:
-        print(err(description))
+        refuse(state, description)
         return False
     if seconds < 1:
         handle_toggle(state, from_studio=None)
@@ -843,8 +856,22 @@ def _start_schedule(state: AutoClickerState, time_text: str) -> bool:
     return _start_countdown(state, target_time, description)
 
 
+def _countdown_ready(state: AutoClickerState, planned, remote: bool) -> bool:
+    """Prüft beim Ablauf unter state.lock noch einmal den geplanten Start."""
+    if state.stop_event.is_set() or state.quit_event.is_set():
+        print(f"\n{col('[ABBRUCH]', 'yellow')} Zeitplan abgebrochen.")
+        return False
+    if state.active_sequence is not planned or state.recording_active or state.reclick_active:
+        print(warn("Zeitplan abgebrochen — die geplante Sequenz ist nicht mehr startbereit."))
+        return False
+    if remote and (reason := _remote_focus(state)):
+        print(warn(f"Fernstart abgebrochen — {reason}."))
+        return False
+    return True
+
+
 def _start_countdown(state: AutoClickerState, target_time: float, description: str,
-                     after: str = "") -> bool:
+                     after: str = "", *, remote: bool = False) -> bool:
     """Der Countdown selbst — für Zeitplan und Folgesequenz derselbe.
 
     `after` nennt die Sequenz, nach der dieser Start kommt; die Live-Ansicht
@@ -852,39 +879,40 @@ def _start_countdown(state: AutoClickerState, target_time: float, description: s
     """
     with state.lock:
         if state.countdown_active or state.is_running:
-            print(f"\n{info('Es läuft bereits eine Sequenz oder ein Countdown.')}")
+            refuse(state, "Es läuft bereits eine Sequenz oder ein Countdown", tag=info)
+            return False
+        if _llm_active(state):
+            # stop_event gehört bis zum Ende der letzten Antwort dem alten Lauf.
+            refuse(state, _LLM_BUSY, tag=warn)
+            return False
+        planned = state.active_sequence
+        if planned is None:
+            print(warn("Keine Sequenz für den Zeitplan geladen."))
             return False
         state.countdown_active = True
         # Ein beendeter Lauf lässt `stop_event` gesetzt (der Worker setzt es in
         # seinem `finally`). Ungeleert brach der Countdown sofort mit
         # „Zeitplan abgebrochen" ab — jeder Zeitplan nach einem Lauf.
         state.stop_event.clear()
-        name = state.active_sequence.name if state.active_sequence else "?"
+        name = planned.name
 
     from .runtime import status as run_status
     run_status.schedule_run(name, target_time, after=after)
 
     def countdown_worker():
-        start_now = False
         try:
             while not state.stop_event.is_set() and not state.quit_event.is_set():
                 remainder = target_time - time.time()
                 if remainder <= 0:
-                    start_now = True
                     break
                 if state.stop_event.wait(min(0.5, max(0.05, remainder))):
                     break
-        finally:
+            run_status.end_schedule()
+        except Exception:
             with state.lock:
                 state.countdown_active = False
-            run_status.end_schedule()
-        if state.stop_event.is_set():
-            state.stop_event.clear()
-            print(f"\n{col('[ABBRUCH]', 'yellow')} Zeitplan abgebrochen.")
-            return
-        if start_now and not state.quit_event.is_set():
-            print(f"\n{col('[START]', 'green')} Zeit erreicht — starte Sequenz!")
-            handle_toggle(state, from_studio=None)
+            raise
+        launch_worker(state, countdown=(planned, remote))
 
     threading.Thread(target=countdown_worker, daemon=True).start()
     print(f"\n{col('[COUNTDOWN]', 'cyan')} '{name}' startet {description}.")
@@ -907,6 +935,9 @@ def start_next_if_pending(state: AutoClickerState) -> None:
         # Hat inzwischen jemand anders gestartet oder einen Zeitplan gestellt,
         # gilt dessen Entscheidung — die Folgesequenz fällt weg.
         if state.is_running or state.countdown_active:
+            return
+        if _llm_active(state):
+            print(warn("Folgesequenz entfällt — die vorherige Boss-Erkennung ist noch aktiv."))
             return
     name, delay, previous = pending
     if state.quit_event.is_set():
@@ -933,13 +964,16 @@ def command_schedule(state: AutoClickerState, arguments: dict) -> None:
         return
     with state.lock:
         if state.is_running or state.countdown_active:
-            print(f"\n{info('Es läuft bereits eine Sequenz oder ein Countdown.')}")
+            refuse(state, "Es läuft bereits eine Sequenz oder ein Countdown", tag=info)
+            return
+        if _llm_active(state):
+            refuse(state, _LLM_BUSY, tag=warn)
             return
     raw = str(arguments.get("file") or "").strip()
     time_text = str(arguments.get("time") or "").strip()
     seq = load_sequence_file(Path(raw)) if raw else None
     if seq is None:
-        print(f"\n{err('Zeitplan ohne lesbare Sequenz — ignoriert.')}")
+        refuse(state, "Die Sequenz für den Zeitplan ist nicht lesbar")
         return
     activate_sequence(state, seq)
     with state.lock:
@@ -982,11 +1016,20 @@ def _remote_busy(state: AutoClickerState) -> str:
             return "hier läuft gerade eine Klick-Runde"
         if state.is_running or state.countdown_active:
             return "hier läuft schon etwas"
+        if _llm_active(state):
+            return _LLM_BUSY
+    return _remote_focus(state)
+
+
+def _remote_focus(state: AutoClickerState) -> str:
     # **Ohne Fensterfokus-Prüfung startet nichts aus der Ferne.** Wer den Start
     # auslöst, sitzt nicht vor diesem Bildschirm; ohne die Prüfung klickte die
     # Sequenz in das Fenster, das der Besitzer gerade benutzt.
     if not state.config.window_focus_check:
         return "Fensterfokus-Prüfung ist aus — ohne sie startet hier nichts aus der Ferne"
+    title = state.config.window_focus_title
+    if not isinstance(title, str) or not title.strip():
+        return "Fensterfokus-Prüfung ohne Fenstertitel — bitte ein Ziel eintragen"
     return ""
 
 
@@ -1047,7 +1090,7 @@ def remote_start(state: AutoClickerState, arguments: dict) -> tuple:
     clock = time.strftime("%H:%M:%S", time.localtime(target))
     print(f"\n{col('[DISCORD]', 'magenta')} {sender} startet '{seq.name}' um {clock} "
           f"{hint('(CTRL+ALT+S bricht ab)')}")
-    if not _start_countdown(state, target, f"um {clock} (Discord: {sender})"):
+    if not _start_countdown(state, target, f"um {clock} (Discord: {sender})", remote=True):
         return False, "❌ hier läuft schon etwas", ""
     return True, f"⏳ `{seq.name}` startet um {discord_time(target)}", seq.name
 
@@ -1079,7 +1122,7 @@ def command_show(state: AutoClickerState, arguments: dict) -> None:
     with state.lock:
         running = state.is_running
     if running:
-        print(f"\n{info('Die Sequenz laeuft — die Maus gehoert gerade dem Worker.')}")
+        refuse(state, "Während eines Laufs lässt sich die Maus nicht setzen", tag=info)
         return
     try:
         x, y = int(arguments.get("x")), int(arguments.get("y"))
@@ -1137,10 +1180,10 @@ def command_data(state: AutoClickerState, arguments: dict) -> None:
     `reload_if_pending()` löst das Versprechen ein.
     """
     with state.lock:
-        running = state.is_running
+        running = state.is_running or state.countdown_active or _llm_active(state)
         state.data_reload_pending = running
     if running:
-        print(f"\n{info('Die Sequenz laeuft — Scan-Daten werden nach dem Stopp geladen.')}")
+        print(f"\n{info('Lauf, Countdown oder Boss-Erkennung aktiv — Scan-Daten werden danach geladen.')}")
         return
 
     # Der aktive Sequenzordner ist eine Besitzeinheit: Punkte, Scans und deren
@@ -1179,7 +1222,8 @@ def reload_if_pending(state: AutoClickerState) -> None:
     250 ms liegen, und ein CTRL+ALT+S genau dort mit dem alten Stand liefe.
     """
     with state.lock:
-        if not state.data_reload_pending or state.is_running:
+        if (not state.data_reload_pending or state.is_running or state.countdown_active
+                or _llm_active(state)):
             return
     command_data(state, {})
 
@@ -1206,14 +1250,13 @@ def command_reclick(state: AutoClickerState, arguments: dict) -> None:
 
     raw = str(arguments.get("file") or "").strip()
     if not raw:
-        print(f"\n{err('Klick-Runde aus dem Studio ohne Datei — ignoriert.')}")
+        refuse(state, "Klick-Runde ohne Datei")
         return
     # Reihenfolge und Punkte kommen aus derselben atomaren Sequenzdatei. Die im
     # Hauptprozess aktive Sequenz bleibt dabei absichtlich unverändert.
     seq = load_sequence_file(Path(raw))
     if seq is None:
-        print(f"\n{err(f'{Path(raw).name} konnte nicht geladen werden')} "
-              f"{hint('(im Studio gespeichert?)')}")
+        refuse(state, f"{Path(raw).name} konnte nicht geladen werden")
         return
 
     start_reclick(state, seq)
@@ -1252,14 +1295,11 @@ def command_record_from(state: AutoClickerState, arguments: dict) -> None:
     (`locate_step`), BEVOR der Hook installiert wird — ein Block, den es nicht
     mehr gibt, soll nicht erst beim Speichern auffallen.
     """
-    with state.lock:
-        if state.is_running or state.countdown_active:
-            print(f"\n{info('Läuft bereits — Einfüge-Aufnahme wird ignoriert.')}")
-            return
     if _block_if_recording(state) or _block_if_running(state):
         return
     seq, _steps, _block = locate_step(arguments)
     if seq is None:
+        state.refusal = _STEP_GONE
         return
     with state.lock:
         state.recording_insert = dict(arguments)
@@ -1294,6 +1334,8 @@ def command_reclick_stop(state: AutoClickerState, arguments: dict) -> None:
 def command_reclick_apply(state: AutoClickerState, arguments: dict) -> None:
     """Nur der ausdrückliche Auftrag aus der Liste darf speichern."""
     from .editors.reclick import apply_review
+    if _block_if_running(state):
+        return
     apply_review(state, arguments.get("off") or (), arguments.get("delays"))
 
 
@@ -1320,12 +1362,15 @@ def command_reclick_edit(state: AutoClickerState, arguments: dict) -> None:
         reclick_add(state)
 
 
-def command_step_test(state: AutoClickerState, arguments: dict) -> None:
-    """Führt genau einen gespeicherten Block ohne Wartezeit/Trigger aus."""
+def command_step_test(state: AutoClickerState, arguments: dict) -> threading.Thread | None:
+    """Testet einen Block im Worker. Die Hauptschleife kann ihn jederzeit stoppen."""
+    from .runtime.worker import run_step_test
+
     if _block_if_recording(state) or _block_if_running(state):
         return
     seq, steps_list, block = locate_step(arguments)
     if seq is None:
+        state.refusal = _STEP_GONE
         return
     step = steps_list[block]
     activate_sequence(state, seq)
@@ -1333,21 +1378,8 @@ def command_step_test(state: AutoClickerState, arguments: dict) -> None:
     probe.delay_before = 0.0
     probe.delay_max = None
     probe.wait_condition = None
-    from .runtime.steps import execute_step
-    state.stop_event.clear()
-    state.skip_event.clear()
-    state.skip_step_event.clear()
-    try:
-        print(f"\n{col('[TEST]', 'cyan')} {step.name or 'Block'} — echter Systembefehl")
-        execute_step(state, probe, block + 1, len(steps_list), "TEST")
-    except Exception as e:                                      # noqa: BLE001
-        print(f"\n{err(f'Block-Test fehlgeschlagen: {e}')}")
-    finally:
-        state.stop_event.clear()
-        state.skip_event.clear()
-        state.skip_step_event.clear()
-        state.skip_cycle_event.clear()
-        state.restart_event.clear()
+    probe.breakpoint = False
+    return launch_worker(state, target=lambda st: run_step_test(st, probe, block + 1, len(steps_list)))
 
 
 # Was das Studio dem Hauptprozess sagen darf. Die Tabelle ist die Grenze: was
@@ -1487,10 +1519,6 @@ def handle_schedule(state: AutoClickerState) -> None:
         return
     if _block_if_running(state):
         return
-    with state.lock:
-        if state.countdown_active:
-            print(f"\n{err('Es läuft bereits ein Countdown')} {hint('(CTRL+ALT+S zum Abbrechen)')}")
-            return
     if not _ensure_sequence_loaded(state):
         return
     with state.lock:
@@ -1600,6 +1628,8 @@ def handle_record_sequence(state: AutoClickerState) -> None:
         reclick = state.reclick_active
     if reclick:
         stop_reclick(state, "beendet")
+        return
+    if _block_if_running(state):
         return
     if review_open(state):
         apply_review(state)

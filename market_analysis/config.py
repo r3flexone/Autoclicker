@@ -24,17 +24,17 @@ OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
 EXPORT_PATH = os.path.join(OUTPUT_DIR, "idle_clans_farming.xlsx")
 PRICE_SENSITIVITY_CHART_PATH = os.path.join(OUTPUT_DIR, "price_sensitivity_chart.png")
 RUN_STATS_PATH = os.path.join(OUTPUT_DIR, "run_stats_history.json")
-# Schlanke Item-Name -> Gold-pro-Stueck-Tabelle. EINZIGE Beruehrung mit dem
+# Schlanke Item-Name -> Gold-pro-Stueck-Tabelle. Verbindung mit dem
 # Autoclicker, und zwar nur als Datei: der Autoclicker LIEST sie (sein
 # `scan_market_value_file` zeigt von Haus aus hierher), diese Analyse weiss nichts
-# von ihm. Kein Import in beide Richtungen, keine gemeinsame Abhaengigkeit - nur
-# eine JSON. Wer diesen Pfad verlegt, zieht den Standard dort mit; die
+# von ihm. Wer diesen Pfad verlegt, zieht den Standard dort mit. Die
 # Vertragssuite prueft, dass beide auf dieselbe Datei zeigen.
 MARKET_VALUE_PATH = os.path.join(OUTPUT_DIR, "marktwert.json")
+ITEM_CATALOG_FILE = "catalog.json"  # Im OUTPUT_DIR, aus demselben Abruf wie die Rezepte
 
 # Zusammenfassung und Verlauf als JSON - dieselben Zeilen wie die Blaetter
 # "Zusammenfassung" und "Verlauf". Gelesen vom Reiter "Markt" des Sequenz-Studios:
-# die zweite Beruehrung mit dem Autoclicker, und wieder eine Datei, kein Import.
+# Auch hier ist die Verbindung eine Datei, kein Import.
 SUMMARY_JSON_PATH = os.path.join(OUTPUT_DIR, "zusammenfassung.json")
 
 

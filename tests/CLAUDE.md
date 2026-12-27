@@ -5,6 +5,51 @@ und die Regeln, die überall gelten. Claude Code lädt diese Datei, sobald eine
 Datei aus `tests/` gelesen wird. Was hier steht, gilt genauso; neue
 Begründungen zu diesem Bereich gehören hierher, nicht in die Wurzel.
 
+## Parallele Ausführung
+
+`python tests/all_tests.py --mutations` verteilt Aufträge aller Schichten
+über einen gemeinsamen Pool. `--jobs N` begrenzt die gleichzeitigen Testprozesse,
+`--jobs 1` führt sie nacheinander aus. Die Zeit einer Schicht reicht vom ersten
+Start bis zum letzten Abschluss. Für Vergleiche zählt die Gesamtzeit.
+
+Die Threads des Runners starten ausschließlich Kindprozesse. Die Testfälle
+selbst verändern Arbeitsverzeichnis, Plattform-Stubs und globale Zustände und
+brauchen daher getrennte Interpreter. Die direkte Ausführung von
+`tests/test_logic.py` und `python -m tests.root_tests` bleibt seriell.
+
+- Die Verträge im Hauptteil von `test_logic.py` teilen sich Variablen und
+  laufen zusammen. `contract_runner.py` verteilt die unabhängig importierbaren
+  Module auf weitere Gruppen. Jede muss ihren eigenen Abschluss melden.
+- `root_tests.py` gruppiert ganze Dateien, damit die Fixtures eines Moduls
+  zusammenbleiben. Der Vertragswrapper läuft nur im reinen Wurzelaufruf.
+- Pro Browseransicht gibt es vor dem ersten Import einen eigenen Startordner.
+  Höchstens drei Ansichten laufen gleichzeitig. Unter Windows kann der
+  installierte Edge einspringen, wenn Playwright kein Chromium mitbringt.
+- Bei den Gegenproben belegen Basis und Mutant nacheinander denselben Platz.
+  Die direkte Ausführung von `mutation_check.py` hat ihren eigenen Pool.
+
+## Fortschritt und Laufzeiten
+
+`python tests/all_tests.py --mutations --timings` listet zum Schluss alle
+gemessenen Module und Gegenproben nach Namen auf. Ohne `--timings` erscheinen
+die fünf längsten Laufzeiten. Die Zeiten überschneiden sich bei paralleler
+Ausführung. Für den Vergleich zweier Gesamtläufe gilt die Gesamtzeit.
+
+- Der Hauptteil von `tests/test_logic.py` umfasst auch die Prüfungen hinter der
+  Importliste. Jedes Vertragsmodul wird während seines Imports gemessen. Diese
+  Zeiten werden auch bei `--jobs 1` getrennt ausgewiesen.
+- Bei den Wurzelmodulen zählen Discovery, Testfälle und das Einrichten und
+  Aufräumen der Fixtures. Eine reine Hilfsdatei ohne Tests bekommt keinen
+  Eintrag. Bei `--only root` umfasst `test_regression.py` seinen Vertragslauf.
+- Für jede Browseransicht zählt der ganze Auftrag samt Browserstart. Bei den
+  Gegenproben gilt die Zeit pro Fall, einschliesslich Basis und Mutant.
+
+Jede Vertrags- und Wurzelgruppe meldet ihre Zeiten separat in einer temporären
+Datei. Der Hauptprozess räumt sie nach dem Einlesen weg. Im Terminal wird die
+Fortschrittszeile aktualisiert. Bei umgeleiteter Ausgabe gibt es ungefähr zehn
+Zwischenstände und nach längeren Wartezeiten ein Lebenszeichen. Die eigentlichen
+Testausgaben folgen weiter in fester Reihenfolge.
+
 ## Aufbau der Testschichten
 
 **Alles Testbare liegt unter `tests/`, und `tools/` enthält nur noch Werkzeuge.**
@@ -55,7 +100,7 @@ Klick-Runde „Grund", die es nie gab), früher ganze Sequenzordner („Studio",
 „Fokus", „Ruhig" …). Gelesen wurde dabei die echte `config.json`, lokal galten
 also andere Werte als in der CI. Gesetzt wird der Ordner an genau vier Stellen
 — `tests/contract/_harness.py` (vor dem ersten `autoclicker`-Import),
-`root_tests.main()`, `smoke()` in `all_tests.py` und je Lauf in
+`root_tests.main()`, `_smoke_test()` in `all_tests.py` und je Lauf in
 `mutation_check.py` —, nicht in jedem Testfall: ein Schutz, an den jeder
 Testfall denken muss, ist einer, den einer vergisst. Daraus folgt auch: **ein
 Wurzelmodul startet man über `python -m tests.root_tests`, nicht mit einem
@@ -170,7 +215,7 @@ Screenshots und Farbmessung gehen, Template-Vergleich aber nicht — und wer nur
 `ohne` und `mit` prüft, sieht genau die Zweige nie, die das eine haben und das
 andere nicht.
 
-**Ein grüner Exitcode ist kein grüner Lauf.** `contract()` verlangt zusätzlich die
+**Ein grüner Exitcode ist kein grüner Lauf.** `_contract_part()` verlangt zusätzlich die
 Schlusszeile im Muster `N PASS / 0 FAIL` mit N > 0: eine Suite, die vor ihrem
 Abschluss stirbt, meldete sonst Erfolg, weil niemand mehr etwas gedruckt hat.
 Dasselbe Muster in der Gegenrichtung ist `--smoke-required` — lokal darf ein

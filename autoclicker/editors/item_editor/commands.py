@@ -144,6 +144,7 @@ def llm_name_items(state: AutoClickerState, targets: list[tuple[str, str]]) -> i
             model=state.config.llm_model,
             timeout=state.config.llm_timeout,
             reasoning=state.config.llm_reasoning,
+            two_stage=state.config.llm_two_stage,
             max_tokens=state.config.llm_max_tokens,
         )
         base = clean_item_name(suggestion) if suggestion else ""

@@ -69,11 +69,11 @@ _st.config.scan_item_click_delay = 0
 _clicks = []
 _item = _IP("Bogen", [], confirm_delay=0)
 _item.confirm_point = _CP(70, 80, "Ja", 3)
-with _patched((_RI, "safe_click", lambda s, x, y, label="": _clicks.append((x, y, label)) or True),
+with _patched((_RA, "send_click", lambda x, y, *a: _clicks.append((x, y)) or True),
               (_RI, "log_event", lambda *a, **k: None)):
     _ok = _RI._click_scan_result(_st, (5, 6), _item, 1, False)
 check("erst das Item, dann die Bestätigung",
-      _ok is True and [(x, y) for x, y, _l in _clicks] == [(5, 6), (70, 80)])
+      _ok is True and _clicks == [(5, 6), (70, 80)])
 check("beide Klicks gezählt", _st.total_clicks == 2 and _st.items_found == 1)
 _clicks.clear()
 with _patched((_RI, "safe_click", lambda s, x, y, label="": _clicks.append((x, y)) or label.startswith("item")),

@@ -93,6 +93,13 @@ SCAN_MODE_ALL = "all"         # Bestes pro Kategorie
 SCAN_MODE_BEST = "best"       # Nur 1 bestes Item total
 SCAN_MODE_EVERY = "every"     # Jedes gefundene Item
 VALID_SCAN_MODES = {SCAN_MODE_ALL, SCAN_MODE_BEST, SCAN_MODE_EVERY}
+# Dieselben drei, wie das Studio sie nennt — am Block und an der Aktion eines
+# Boss-Scans. Der Block zeigte die rohen Werte („all“, „best“, „every“).
+SCAN_MODE_TEXT = {
+    SCAN_MODE_ALL: "bestes je Kategorie",
+    SCAN_MODE_BEST: "nur das beste",
+    SCAN_MODE_EVERY: "alle Treffer",
+}
 
 # BossProfile.action
 BOSS_ACTION_SCAN = ACTION_ITEM_SCAN
@@ -884,6 +891,9 @@ class AutoClickerState:
     # Rueckfrage als Tafel im Live-Run statt in der Konsole — dieselbe Frage wie
     # `step_via_studio`, nur fuer einen Lauf, der sonst gar nicht manuell ist.
     run_from_studio: bool = False
+    # Warum der laufende Befehl aus dem Studio nichts bewirkt (`utils.refuse`).
+    # `_check_commands()` leert es davor und schickt es danach zurück.
+    refusal: str = ""
     # Das beim Start geöffnete Studio (`subprocess.Popen`), solange die Konsole
     # seinetwegen ausgeblendet ist. Endet es, ohne den Hauptprozess zu beenden
     # (Absturz), holt `_check_studio()` in main.py die Konsole zurück — sonst
@@ -936,6 +946,9 @@ class AutoClickerState:
 
     # Laufzeit-Status
     is_running: bool = False
+    # Ein Blocktest hat einen eigenen Worker, aber keine Bestätigungsabfrage
+    # und keine nachlaufende asynchrone Boss-Aktion.
+    block_test_active: bool = False
     total_clicks: int = 0
     # Das Studio hat während eines Laufs gespeichert; nachgeladen wird, sobald
     # der Lauf steht (`reload_if_pending` in handlers.py).
@@ -949,7 +962,7 @@ class AutoClickerState:
     timeouts: int = 0
     consecutive_timeouts: int = 0
     start_time: Optional[float] = None
-    # Wie lange der Lauf bisher pausiert war (CTRL+ALT+H), nur steigend. Die
+    # Wie lange der Lauf bisher pausiert war (CTRL+ALT+G), nur steigend. Die
     # Wartezeiten im Session-Log ziehen die Pause ab, die in sie fiel — sonst
     # stuende eine halbe Stunde Pause als „auf Farbe gewartet" im Bericht.
     paused_seconds: float = 0.0

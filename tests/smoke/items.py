@@ -482,9 +482,85 @@ def run():
         expect(dup["chipsAuto"] == 0 and dup["chipsHelme"] == 1,
                f"die Rangübersicht markiert anders als die Maske: {dup}")
 
-        expect(f.count("#ux-scan-end") == 1, "Test- und Speicherschritt fehlen")
+        _tidy_columns(f, b, expect)
         error.extend(f.error)
+    _first_scan(error, expect)
     return error
+
+
+def _tidy_columns(f, b, expect):
+    """Über jeder Liste steht nur, was sie betrifft, und „Items erkennen“ nicht dreimal."""
+    head = "#scan-insp .scan-header"
+    f.click_text(head + " .tab", "Scans")
+    text = f.text(head)
+    expect("Items erkennen" not in text and "Alle aus" not in text and "Sortieren" not in text,
+           f"über den Scans stehen Knöpfe für die Items: {text!r}")
+    f.click_text(head + " .tab", "Items")
+    expect("Items erkennen" in f.text(head), "über den Items fehlt „Items erkennen“")
+    f.click('[data-scan-step="4"]')
+    seen = f.page.evaluate("[...document.querySelectorAll('#view-scans button')]"
+                           ".filter(k => k.offsetParent && k.textContent.trim() === 'Items erkennen').length")
+    expect(seen == 2, f"„Items erkennen“ steht {seen}-mal da")
+    expect("erkannt" in f.text("#scan-step-4-status"), "der letzte Schritt nennt kein Ergebnis")
+
+    # Ausgeschaltetes hinter das, was der Scan benutzt, auch wenn es „Auto“ heisst.
+    names = list(b.items)
+    for name in names:
+        b.items[name].category = "Zange"
+    b.items[names[0]].category, b.items[names[0]].enabled = "Auto", False
+    f.page.evaluate("(async () => { await callScan('scan_data'); scanOrderForget(); await renderScans(); })()")
+    f.settle()
+    groups = f.page.eval_on_selector_all("#scan-insp .scan-category-field", "els => els.map(e => e.value)")
+    expect(groups == ["Zange", "Auto"], f"ausgeschaltete Gruppe steht vorn: {groups}")
+
+    # Übernehmen bleibt sichtbar, egal wie lang die Liste ist.
+    f.page.set_viewport_size({"width": 1280, "height": 600})
+    b.scan_learn_preview({"scope": "all"})
+    f.page.evaluate("(async () => { await callScan('scan_data'); await renderScans(); })()")
+    f.settle()
+    spot = f.page.evaluate("""() => {
+      const button = [...document.querySelectorAll('#scan-insp button')].find(b => b.textContent === 'Übernehmen');
+      const r = button.getBoundingClientRect(), pane = document.getElementById('scan-insp');
+      return [pane.scrollHeight > pane.clientHeight + 100, r.bottom <= innerHeight, pane.scrollTop];
+    }""")
+    expect(spot == [True, True, 0], f"„Übernehmen“ liegt ausserhalb des Fensters: {spot}")
+    narrow = f.page.eval_on_selector(".scan-review-row .scan-review-category",
+                                     "e => Math.round(e.getBoundingClientRect().width)")
+    expect(narrow >= 90, f"die Kategorie ist nur {narrow}px breit")
+    f.image("items_lernvorschau")
+
+    # **Was im Feld steht, kommt an.** Die Seite las das Label statt des Felds: jede
+    # getippte Priorität ging verloren, und erkannte Items fielen auf P1 zurück.
+    known = [r["existing"] for r in b._learn_review if r["existing"]]
+    expect(len(known) >= 2, f"die Vorschau erkennt nichts wieder: {known}")
+    for name in known:
+        b.items[name].priority = 5
+    b.scan_learn_preview({"scope": "all"})
+    f.page.evaluate("(async () => { await callScan('scan_data'); await renderScans(); })()")
+    f.settle()
+    f.page.locator(f'.scan-review-row[data-existing="{known[0]}"] input.scan-review-prio').first.fill("7")
+    f.click_text("#scan-insp button", "Übernehmen")
+    ranks = [b.items[name].priority for name in known]
+    expect(ranks == [7] + [5] * (len(known) - 1), f"Prioritäten nach dem Übernehmen: {ranks}")
+
+
+def _first_scan(error, expect):
+    """Ohne Scan: ein Knopf auf der leeren Fläche, kein hervorgehobener, gesperrter Schritt."""
+    from autoclicker.editors.sequence_studio.bridge import StudioBridge
+    from autoclicker.models import Sequence
+    b = StudioBridge(Sequence(name="Neuling"), Path("sequences/neuling/sequence.json"), "sequences")
+    with Window(b) as f:
+        f.tab("scans")
+        expect(f.count(".scan-wizard-step.open") == 0, "ein gesperrter Schritt ist hervorgehoben")
+        expect(f.page.is_hidden("#scan-name"), "Namensfeld ohne Scan")
+        f.image("scans_leer")
+        f.click_text("#scan-empty button", "Neuen Scan anlegen")
+        expect(len(b.scans) == 1 and f.page.is_visible("#scan-step-1-body"),
+               "der Knopf legt keinen Scan an oder öffnet Schritt 1 nicht")
+        f.click('[data-scan-kind="icon"]')
+        f.click_text("#scan-empty button", "Neuen Scan anlegen")
+        expect(len(b.icon_scans) == 1, "bei den Icons legt derselbe Knopf nichts an")
+        error.extend(f.error)
 
 
 if __name__ == "__main__":

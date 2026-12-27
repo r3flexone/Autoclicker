@@ -378,6 +378,82 @@ class ImportExportSecurityTest(unittest.TestCase):
             for name, content in entries:
                 zf.writestr(name, content)
 
+    def test_ersetzender_import_sichert_den_bisherigen_ordner_vollstaendig(self):
+        from autoclicker.persistence.transactions import backup_folder, list_backups
+        original = _write_sequence("farm")
+        (original / "item_scans").mkdir()
+        (original / "item_scans/beutel.json").write_bytes(b'{"name": "Beutel"}')
+        (original / "templates").mkdir()
+        (original / "templates/alt.png").write_bytes(b"\x00\xffaltes Bild")
+
+        def contents(folder):
+            return {p.relative_to(folder).as_posix(): p.read_bytes()
+                    for p in folder.rglob("*") if p.is_file()}
+
+        before = contents(original)
+        self._folder_bundle([
+            ("sequences/a/sequence.json", json.dumps(dict(_sequence_data("farm"), total_cycles=7))),
+            ("sequences/a/templates/neu.png", b"neues Bild"),
+            ("sequences/b/sequence.json", json.dumps(_sequence_data("neu"))),
+        ])
+
+        ok, message = import_bundle(AutoClickerState(), "bundle.zip", merge=False)
+
+        self.assertTrue(ok, message)
+        self.assertEqual((original / "templates/neu.png").read_bytes(), b"neues Bild")
+        self.assertFalse((original / "templates/alt.png").exists())
+        backups = list_backups(original.parent)
+        self.assertEqual([item["name"] for item in backups], ["farm"])
+        saved = backup_folder(original.parent, backups[0]["id"])
+        self.assertEqual(contents(saved), before)
+
+    def test_import_sperrt_fremde_schreiber_bis_zum_ordnerwechsel(self):
+        from autoclicker.persistence import save_item_scan
+        original = _write_sequence("farm")
+        self._folder_bundle([("sequences/a/sequence.json", json.dumps(_sequence_data("farm")))])
+        scan = ItemScanConfig("Beutel", owner_sequence="farm")
+        rename = Path.rename
+        writes = []
+
+        def rename_with_writer(path, target):
+            if path.resolve() == original.resolve():
+                writes.append(save_item_scan(scan))
+            return rename(path, target)
+
+        with patch.object(Path, "rename", rename_with_writer):
+            ok, message = import_bundle(AutoClickerState(), "bundle.zip", merge=False)
+        self.assertTrue(ok, message)
+        self.assertEqual(writes, [False])
+        self.assertTrue(save_item_scan(scan))
+
+    def test_sicherungsfehler_stoppt_import_vor_dem_ersetzen(self):
+        from autoclicker.persistence import transactions
+        original = _write_sequence("farm")
+        marker = original / "alt.png"
+        marker.write_bytes(b"Bestand")
+        self._folder_bundle([
+            ("sequences/a/sequence.json", json.dumps(_sequence_data("neu"))),
+            ("sequences/b/sequence.json", json.dumps(_sequence_data("farm"))),
+            ("sequences/b/neu.png", b"neues Bild"),
+        ])
+
+        def fail_backup(target):
+            self.assertEqual(target.resolve(), original.resolve())
+            self.assertEqual(marker.read_bytes(), b"Bestand")
+            self.assertTrue(Path("sequences/neu/sequence.json").is_file())
+            raise OSError("Datenträger voll")
+
+        with patch.object(transactions, "backup_sequence", side_effect=fail_backup) as backup:
+            ok, message = import_bundle(AutoClickerState(), "bundle.zip", merge=False)
+
+        backup.assert_called_once()
+        self.assertFalse(ok)
+        self.assertIn("Sicherung", message)
+        self.assertIn("Datenträger voll", message)
+        self.assertEqual(marker.read_bytes(), b"Bestand")
+        self.assertFalse((original / "neu.png").exists())
+        self.assertEqual(list(original.parent.iterdir()), [original])
+
     def test_zwei_namen_die_sich_nur_in_der_schreibweise_unterscheiden_werden_abgelehnt(self):
         # Unter Windows wären es dieselbe Datei — welcher Inhalt gewinnt,
         # entschiede die Reihenfolge im Archiv.

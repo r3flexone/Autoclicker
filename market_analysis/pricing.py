@@ -208,6 +208,12 @@ def export_market_values(market_map: dict, item_info_map: dict, path: str) -> in
     values = sale_values(market_map, item_info_map)
     if not values:
         return 0
+    write_json_atomic(path, values, sort_keys=True)
+    return len(values)
+
+
+def write_json_atomic(path: str, data: dict, *, sort_keys: bool = False) -> None:
+    """Marktwerte und Item-Katalog jeweils als vollständige Datei veröffentlichen."""
     # **Erst ganz schreiben, dann ersetzen.** Die Datei wurde direkt zum
     # Überschreiben geöffnet: brach das Schreiben ab, lag ein JSON-Fragment da,
     # der Autoclicker las eine leere Tabelle und sortierte wieder nach der
@@ -220,7 +226,7 @@ def export_market_values(market_map: dict, item_info_map: dict, path: str) -> in
     partial = path + ".part"
     try:
         with open(partial, "w", encoding="utf-8") as f:
-            json.dump(values, f, ensure_ascii=False, indent=1, sort_keys=True)
+            json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=sort_keys)
             f.flush()
             os.fsync(f.fileno())
         os.replace(partial, path)
@@ -230,7 +236,6 @@ def export_market_values(market_map: dict, item_info_map: dict, path: str) -> in
         except OSError:
             pass
         raise
-    return len(values)
 
 
 # ---------------------------------------------------------------
@@ -489,14 +494,16 @@ def resolve_chain(item_id, market_map: dict, recipe_by_output: dict, fish_to_coo
 
 
 def use_own_drops(chain: Chain, item_id, market_map: dict, recipe_by_output: dict,
-                  item_info_map: dict) -> Chain:
+                  item_info_map: dict, *, measure=None) -> Chain:
     """Nebenprodukte, die die Kette selbst braucht, zuerst verbrauchen - wenn es lohnt.
 
     titanium_bar baut Kohle ab und bekommt beim Erz welche aus der Lampe. Sie wurde
     verkauft und daneben neu abgebaut. Verbraucht spart sie Abbauzeit, und die ist nur
     in einer guten Kette mehr wert als der Verkauf; deshalb gewinnt der bessere Weg.
     Gilt fuer Zutaten, die man direkt sammelt (Rezept ohne eigene Zutaten und Drops).
-    Der Farmplaner rechnet dasselbe in `planner._use_own_drops`.
+    Der Farmplaner rechnet dasselbe in `planner._use_own_drops`. Wenn die Analyse
+    beide Wege messen kann, entscheidet die verfügbare Menge im Buch. Andernfalls
+    werden beide zum Listenpreis verglichen.
     """
     steps, sides = list(chain.steps_list), []
     time_ms, side_yield, gold = chain.time_ms, chain.side_yield, chain.gathering_gold
@@ -521,6 +528,12 @@ def use_own_drops(chain: Chain, item_id, market_map: dict, recipe_by_output: dic
         return chain
     own = chain._replace(time_ms=time_ms, steps_list=steps, side_items=tuple(sides),
                          side_yield=side_yield if sides else 0.0, gathering_gold=gold)
+    if measure is not None:
+        sold_value = measure(chain)
+        if sold_value is not None:
+            own_value = measure(own)
+            if own_value is not None:
+                return own if own_value > sold_value else chain
 
     def gold_per_hour(c: Chain) -> float:
         units = 3_600_000.0 / c.time_ms

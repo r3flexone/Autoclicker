@@ -13,7 +13,7 @@ from typing import Optional
 
 from ..config import SEQUENCES_DIR
 from ..models import (
-    POSITIONLESS_BLOCKS, ClickPoint, LoopPhase, Sequence, AutoClickerState,
+    BLOCK_CLICK, BLOCK_WAIT_CLICK, POSITIONLESS_BLOCKS, ClickPoint, LoopPhase, Sequence, AutoClickerState,
     block_type, drop_position,
 )
 from .schema import SCHEMA_VERSION, VERSION_KEY, from_newer_version, stamp
@@ -94,7 +94,9 @@ def save_sequence_file(seq: Sequence, filepath: Path) -> bool:
     """Speichert eine einzelne Sequenz direkt in die angegebene Datei."""
     filepath = Path(filepath)
     try:
-        atomic_write(filepath, compact_json(stamp(_sequence_to_dict(seq))))
+        from .transactions import sequence_write_lock
+        with sequence_write_lock(filepath.parent.parent):
+            atomic_write(filepath, compact_json(stamp(_sequence_to_dict(seq))))
         return True
     except (IOError, OSError) as e:
         print(err(f"Sequenz konnte nicht gespeichert werden: {e}"))
@@ -577,16 +579,16 @@ def _followed(old, new, quiet: bool) -> bool:
 
 
 def _resolve_click(points: dict, step, location: str, quiet: bool, messages: list) -> None:
-    if step.point_id is None:
+    if step.point_id is None and block_type(step) not in (BLOCK_CLICK, BLOCK_WAIT_CLICK):
         return
     point = points.get(step.point_id)
     if point is None:
         # Kein Rueckfall auf alte Koordinaten - die gibt es nicht mehr.
         # Der Schritt wird zur Laufzeit uebersprungen (siehe step_gate).
         step.unresolved = True
-        messages.append(
-            f"{location} '{step.name or 'Klick'}' zeigt auf Punkt "
-            f"#{step.point_id}, den es nicht mehr gibt - wird uebersprungen")
+        why = ("hat keinen Punkt" if step.point_id is None
+               else f"zeigt auf Punkt #{step.point_id}, den es nicht mehr gibt")
+        messages.append(f"{location} '{step.name or 'Klick'}' {why} - wird uebersprungen")
         return
     old = (step.x, step.y)
     step.x, step.y, step.name = point.x, point.y, point.name

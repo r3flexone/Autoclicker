@@ -121,8 +121,9 @@ def run():
         Path(RUN_STATUS_FILE).write_text(json.dumps(_status(False)), encoding="utf-8")
         f.page.wait_for_function("!" + lamp, timeout=5000)
         f.click("#btn-run")
-        expect("Scan fehlt: Inventar" in f.text("#bench"), "Startprüfung erkennt fehlenden Scan nicht")
-        f.click_text("#bench button", "Trotzdem starten")
+        expect("A · Block 1 — Scan „Inventar“ fehlt" in f.text("#dialog-text"),
+               f"Startprüfung nennt den fehlenden Scan nicht: {f.text('#dialog-text')!r}")
+        f.click("#dialog-discard")
         own = _status(True)
         own["start"] = time.time()
         Path(RUN_STATUS_FILE).write_text(json.dumps(own), encoding="utf-8")
@@ -206,6 +207,13 @@ def run():
         }""")
         expect(seen["bottom"] <= seen["bar"],
                f"die Haltepunkt-Tafel liegt bei 960×510 unter der Steuerleiste: {seen}")
+        # „Block überspringen“ und „Stoppen“ standen dabei doppelt da, und das
+        # Überspringen der Leiste griff erst nach „Weiter“.
+        shown = f.page.eval_on_selector_all("#view-run button:not([hidden])",
+                                            "ks => ks.map(k => k.textContent.trim())")
+        expect(shown.count("Stoppen") == 1 and "Überspringen" in shown
+               and not {"Pause", "Block überspringen", "Warten überspringen"} & set(shown),
+               f"am Haltepunkt stehen Knöpfe doppelt oder ohne Wirkung: {shown}")
         Path(RUN_STATUS_FILE).write_text(json.dumps(_status(True)), encoding="utf-8")
         f.page.wait_for_selector(".manual-panel", state="detached", timeout=5000)
         f.page.set_viewport_size({"width": 1500, "height": 900})
@@ -218,7 +226,61 @@ def run():
         expect(f.count(".last-scan-item") == 3,
                "nach dem Ende ist die Karte weg")
         error.extend(f.error)
+    _start_questions(error, expect)
     return error
+
+
+def _start_questions(error, expect):
+    """Vor dem Start: leer geht nicht, eine Lücke springt dorthin, der Rest fragt nach.
+
+    „Trotzdem starten“ stand als Knopf auch über einer fehlenden Stelle, und die
+    Brücke lehnte danach ab. Eine leere Sequenz meldete „gestartet“.
+    """
+    from autoclicker.config import RUN_STATUS_FILE
+    from autoclicker.editors.sequence_studio.bridge import StudioBridge
+    from autoclicker.mailbox import discard_command, fetch_command
+    from autoclicker.models import ClickPoint, LoopPhase, Sequence, SequenceStep
+    from autoclicker.persistence import save_sequence_file
+    Path(RUN_STATUS_FILE).unlink(missing_ok=True)
+    discard_command()                   # was die Knöpfe oben abgelegt haben
+    path = Path("sequences/start/sequence.json")
+
+    def window(*steps):
+        seq = Sequence(name="Start", points=[ClickPoint(5, 6, "Bank", 1, (1, 2, 3))],
+                       loop_phases=[LoopPhase(name="Weg", steps=list(steps))])
+        if steps:
+            save_sequence_file(seq, path)
+        return Window(StudioBridge(seq, path, "sequences"))
+
+    with window() as f:
+        f.tab("run")
+        f.click_text("#view-run button", "Starten")
+        expect(f.status().endswith("Noch keine Blöcke zum Starten.") and f.page.is_visible(".start-card"),
+               f"eine leere Sequenz führt nicht dorthin, wo man anfängt: {f.status()!r}")
+        expect(fetch_command() is None and not path.exists(),
+               "eine leere Sequenz wurde gespeichert oder abgeschickt")
+        error.extend(f.error)
+    with window(SequenceStep(point_id=1), SequenceStep()) as f:
+        f.tab("run")
+        f.click_text("#view-run button", "Starten")
+        expect(f.status().endswith("Weg · Block 2: Stelle fehlt."), f"fehlende Stelle: {f.status()!r}")
+        expect(f.page.is_visible("#editor-body") and not f.page.is_visible("#veil")
+               and [b["row"] for p in f.page.evaluate("S.phases") for b in p["blocks"] if b["selected"]] == [1],
+               "der Start führt nicht zur Lücke")
+        expect(fetch_command() is None, "trotz fehlender Stelle abgeschickt")
+        error.extend(f.error)
+    with window(SequenceStep(point_id=1), SequenceStep(item_scan="Weg")) as f:
+        f.click("#btn-run")
+        text = f.text("#dialog-text")
+        expect("Scan „Weg“ fehlt" in text and "Block 2" in text, f"die Rückfrage nennt die Lücke nicht: {text!r}")
+        f.image("start_rueckfrage")
+        f.click("#dialog-save")
+        expect(f.page.evaluate("S.block && S.block.item_scan") == "Weg" and fetch_command() is None,
+               "„Dorthin“ führt nicht zum Block")
+        f.click("#btn-run")
+        f.click("#dialog-discard")
+        expect((fetch_command() or {}).get("command") == "start", "„Trotzdem starten“ startet nicht")
+        error.extend(f.error)
 
 
 if __name__ == "__main__":

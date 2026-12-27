@@ -1,7 +1,8 @@
 """Der Item-Katalog aus der offiziellen Idle-Clans-API.
 
-Geschrieben wird die Datei von `tools/catalog.py`, gelesen hier — die Items; die
-Gegnernamen, die das Werkzeug mit ablegt, liest nur das Studio fuer seine Anzeige.
+Die Marktanalyse schreibt den Katalog aus den bereits geladenen Spieldaten.
+`tools/catalog.py` ermöglicht den Einzelabruf. Die Gegnernamen in den Dateien
+liest nur das Studio für seine Anzeige.
 Wie bei `marktwert.json` ist die Verbindung **eine Datei, kein Import**: das
 Werkzeug weiss nichts vom Autoclicker, der Autoclicker nichts vom Werkzeug. Fehlt
 die Datei, laeuft alles wie vorher — der Katalog ist Zusatz, nie Voraussetzung.
@@ -28,9 +29,14 @@ import logging
 import os
 from typing import Optional
 
+from .catalog_names import aliases_for, key
+
 logger = logging.getLogger("autoclicker")
 
-# Pfad -> {"signature": (mtime, Groesse), "catalog": Catalog}. Wie beim Marktwert
+MARKET_CATALOG = "market_analysis/output/catalog.json"
+_GAME_URL = "https://query.idleclans.com/api/Configuration/game-data"
+
+# Der Cache hängt an beiden Dateien. Wie beim Marktwert
 # ohne Lock: Dict-Zugriffe sind unter dem GIL atomar, und die Datei wird nur
 # gelesen. Der Schluessel haengt am Dateistand, ein neu geschriebener Katalog
 # greift also ohne Neustart.
@@ -49,6 +55,16 @@ class Catalog:
     def __init__(self, items: Optional[dict] = None) -> None:
         self.items: dict = items or {}
         self._index = {name.casefold(): name for name in self.items}
+        self._aliases = {}
+        self._german = {}
+        for name, data in self.items.items():
+            for alias in aliases_for(name, data):
+                if not alias.strip():
+                    continue
+                self._german.setdefault(name, alias)
+                normalized = key(alias)
+                if self._aliases.setdefault(normalized, name) != name:
+                    self._aliases[normalized] = None
 
     def __bool__(self) -> bool:
         return bool(self.items)
@@ -58,7 +74,13 @@ class Catalog:
 
     def match(self, name: str) -> Optional[str]:
         """Die Katalog-Schreibweise zu einem Namen, oder None."""
-        return self._index.get(str(name or "").strip().casefold())
+        return self._index.get(str(name or "").strip().casefold()) or self._aliases.get(key(name))
+
+    def german_name(self, name: str) -> Optional[str]:
+        """Deutsche Bezeichnung, sofern sie eindeutig zugeordnet werden kann."""
+        canonical = self.match(name)
+        translated = self._german.get(canonical)
+        return translated if translated and self.match(translated) == canonical else None
 
     def category(self, name: str) -> Optional[str]:
         """Die Gruppe, in der dieses Item mit anderen konkurriert."""
@@ -85,43 +107,79 @@ class Catalog:
 EMPTY = Catalog()
 
 
-def load_catalog(path: str) -> Catalog:
-    """Katalog aus `path`. Leerer Katalog, wenn aus oder nicht lesbar.
+def catalog_path(path: str) -> str:
+    """Ein eigener Pfad hat Vorrang. Ohne Eintrag genügt die letzte Marktanalyse."""
+    return str(path or "").strip() or (MARKET_CATALOG if os.path.isfile(MARKET_CATALOG) else "")
 
-    Nicht lesbar ist kein Abbruchgrund: der Katalog verbessert das Benennen und
-    Einordnen, er traegt keinen Lauf. Gemeldet wird es trotzdem — still zu
-    scheitern hiesse, dass man die Wirkung sucht, die nie eintritt.
-    """
-    if not path:
-        return EMPTY
+
+def _signature(path):
     try:
         st = os.stat(path)
     except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
+def load_catalog(path: str) -> Catalog:
+    """Ein neuer Marktstand wird auch bei laufendem Studio sichtbar."""
+    path = catalog_path(path)
+    if not path:
         return EMPTY
-    signature = (st.st_mtime, st.st_size)
+    path = os.path.abspath(path)
+    signature = (_signature(path), _signature(MARKET_CATALOG))
+    if signature[0] is None:
+        return EMPTY
     entry = _cache.get(path)
     if entry is not None and entry["signature"] == signature:
         return entry["catalog"]
-    raw = _read_catalog_file(path)
-    if raw is None:
+    try:
+        raw, _ = catalog_data(path)
+    except (ValueError, OSError) as exc:
+        logger.error("Katalog-Datei nicht lesbar (%s): %s", path, exc)
         return EMPTY
     catalog = _catalog_from_dict(raw)
     _cache[path] = {"signature": signature, "catalog": catalog}
     return catalog
 
 
-def _read_catalog_file(path: str) -> Optional[dict]:
-    """Der Inhalt der Datei als Objekt — None, wenn unlesbar (gemeldet)."""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-    except (json.JSONDecodeError, IOError, OSError, UnicodeDecodeError) as e:
-        logger.error(f"Katalog-Datei nicht lesbar ({path}): {e}")
-        return None
-    if not isinstance(raw, dict):
-        logger.error(f"Katalog-Datei ist kein Objekt: {path}")
-        return None
+def _read_catalog_file(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    if not isinstance(raw, dict) or not isinstance(raw.get("items", {}), dict):
+        raise ValueError("ungültiges Katalogformat")
+    if not isinstance(raw.get("gegner", []), list):
+        raw["gegner"] = []
     return raw
+
+
+def _from_game(raw: dict) -> bool:
+    # Auch ältere Kataloge mit dem deutschen Feldnamen gehören zu Idle Clans.
+    return (raw.get("_source") or raw.get("_quelle")) == _GAME_URL
+
+
+def catalog_data(path: str) -> tuple[dict, bool]:
+    """Gemeinsamer Stand für Scan und Einstellungen, samt Herkunft aus der Marktanalyse."""
+    local = _read_catalog_file(path)
+    if os.path.abspath(path) == os.path.abspath(MARKET_CATALOG):
+        return local, True
+    if not _from_game(local) or not os.path.isfile(MARKET_CATALOG):
+        return local, False
+    try:
+        market = _read_catalog_file(MARKET_CATALOG)
+    except (OSError, ValueError) as exc:
+        logger.warning("Marktkatalog nicht lesbar: %s", exc)
+        return local, False
+    # Beide Exporte verwenden ISO-Zeitstempel in UTC. Eine neuere manuelle
+    # Abfrage und Kataloge anderer Spiele bleiben eigenständig.
+    if (not _from_game(market) or not market.get("items")
+            or str(market.get("_erzeugt") or "") <= str(local.get("_erzeugt") or "")):
+        return local, False
+    items = dict(local.get("items", {}))
+    for name, data in market["items"].items():
+        if isinstance(data, dict):
+            previous = items.get(name)
+            items[name] = {**previous, **data} if isinstance(previous, dict) else data
+    return {**market, "items": items}, True
 
 
 def _catalog_from_dict(raw: dict) -> Catalog:
@@ -136,7 +194,7 @@ def _catalog_from_dict(raw: dict) -> Catalog:
         except (TypeError, ValueError):
             value = 0.0
         items[str(name)] = {"kategorie": str(category) if category else None,
-                            "wert": value}
+                            "wert": value, "de": entries.get("de"), "aliases": entries.get("aliases")}
     return Catalog(items)
 
 

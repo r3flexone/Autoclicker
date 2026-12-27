@@ -23,7 +23,8 @@ from autoclicker.editors.sequence_studio.scan_detect import _BOSS_ACTIONS
 from autoclicker.models import ACTION_SHORT, ACTION_TEXT, Sequence as _SEQ
 
 _STUDIO = REPO / "autoclicker" / "editors" / "sequence_studio"
-_APP = (_STUDIO / "web" / "app.js").read_text("utf-8")
+_WEB = {p.name: p.read_text("utf-8") for p in sorted((_STUDIO / "web").glob("*.js"))}
+_APP = _WEB["app.js"]
 
 
 def _js_strings(text):
@@ -136,8 +137,34 @@ _STEMS = re.compile(
     r"fuehr|aehnlich|staerk|haeuf|ungefaehr|naeher|enthaelt|faehig|raeum|"
     r"tatsaech|zusaetz|uebrig|kuerz|schlaeg|laeuf|traeg|naemlich|aelter)",
     re.IGNORECASE)
-_hits = [f"app.js:{nr}" for nr, s in _js_strings(_APP) if _STEMS.search(s)]
-for _path in sorted(_STUDIO.glob("*.py")):
-    _hits += [f"{_path.name}:{nr}" for nr, s in _py_strings(_path) if _STEMS.search(s)]
+# Alles, was das Fenster zeigen kann: Seite, Dokument, Brücke, Einstellungstexte.
+_SHOWN = [(f"{name}:{nr}", s) for name, text in _WEB.items() for nr, s in _js_strings(text)]
+for _path in [*sorted(_STUDIO.glob("*.py")), REPO / "autoclicker" / "config_meta.py"]:
+    _SHOWN += [(f"{_path.name}:{nr}", s) for nr, s in _py_strings(_path)]
+_html = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"),
+               (_STUDIO / "web" / "index.html").read_text("utf-8"), flags=re.S)
+_SHOWN += [(f"index.html:{nr}", line) for nr, line in enumerate(_html.splitlines(), 1)]
+
+
+def _found(pattern):
+    return [where for where, s in _SHOWN if re.search(pattern, s)]
+
+
+_hits = [where for where, s in _SHOWN if _STEMS.search(s)]
 check(f"keine umgeschriebenen Umlaute in Seite und Brücke {_hits[:4] or ''}".rstrip(),
       not _hits)
+
+# ----------------------------------------------------------------------
+section("Ein Wort je Sache: Schreibweise und Namen der Ansichten")
+
+# Beides stand nebeneinander: „Schliessen“ und „Schließen“, „Strg+K“ und „STRG+K“,
+# START im Editor und INIT im Bericht, „Dashboard“ im Menü über „Übersicht“ als Titel.
+_sharp = _found("ß")
+check(f"durchgehend „ss“ {_sharp[:4] or ''}".rstrip(), not _sharp)
+_keys = _found(r"\bStrg\b|\bCtrl\b")
+check(f"Tasten gross wie auf der Seite überall {_keys[:4] or ''}".rstrip(), not _keys)
+_old = _found(r"\b(?:Dashboard|Werkbank|Einsteigermodus|Expertenmodus)\b")
+check(f"keine Namen von Ansichten, die es nicht gibt {_old[:4] or ''}".rstrip(), not _old)
+_phases = [where for name, text in _WEB.items() for nr, s in _js_strings(text)
+           for where in [f"{name}:{nr}"] if re.search(r"\b(?:INIT|END)\b", s)]
+check(f"die Seite sagt START und ABSCHLUSS {_phases[:4] or ''}".rstrip(), not _phases)

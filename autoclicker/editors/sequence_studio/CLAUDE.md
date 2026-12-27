@@ -18,6 +18,8 @@ Begründungen zu diesem Bereich gehören hierher, nicht in die Wurzel.
   - `bridge_report.py`: Session-Logs und Ertrag im Reiter „Bericht".
   - `bridge_market.py`: Zusammenfassung, Verlauf und Start der Marktanalyse im Reiter „Markt".
   - `bridge_remote.py`: Discord-Freigaben im Reiter „Fernstart" (schreibt `remote.json`).
+  - `bridge_workbench.py`: Versionen, Vorlagen, offene Reiter, Ersetzen und Simulation;
+    dazu Papierkorb und Ordnersicherungen für den Reiter „Sequenzen".
   - `scans.py`: `ScanPart` fügt die Scan-Mixins zusammen.
   - `scan_contract.py`, `scan_state.py`, `scan_interaction.py`,
     `scan_learning.py`, `scan_library.py`: Scan-Protokoll und getrennte
@@ -28,15 +30,22 @@ Begründungen zu diesem Bereich gehören hierher, nicht in die Wurzel.
     Erkennungs-Scan **ein** Ding in **einer**.
   - `scan_capture.py`: Screenshot-/Fensteraufnahme; `scan_model.py`:
     GUI-freies Laden/Speichern; `model.py`: Board und Farbhelfer.
-  - `web/`: HTML, CSS, JavaScript und Logo.
+  - `web/`: HTML, CSS, Logo und drei Skripte: `app.js` (die Ansichten),
+    `workspace.js` (Übersicht, Suche, Ansichts-Einstellungen), `workbench.js`
+    (die Dialoge am Entwurf, das kleine Menü, offene Reiter).
 
 ## Gemeinsame Studio-Ansichten
 
 `web/workspace.js` steht vor `web/app.js` im Dokument. Es stellt Funktionen
-für Dashboard, Suche, Phasennavigation, Mini-Monitor und Berichtsvergleich
+für Übersicht, Suche, Blocksuche, Mini-Monitor und Berichtsvergleich
 bereit. Erst nach dem ersten Snapshot ruft `studioInit()` die Brücke auf.
-`studio_preferences` speichert die Ansicht atomar außerhalb der exportierten
-Sequenzen. `studio_market` liest den jüngsten Bericht ohne Änderung der
+`studio_preferences` speichert die Ansicht atomar ausserhalb der exportierten
+Sequenzen (`sequences/.studio-view.json`). **Gemerkt wird nur dort, nie in
+`localStorage`**: das Fenster läuft im privaten Modus von pywebview, und der
+Browserspeicher ist beim nächsten Start leer. Kompakt, Seitenleiste und
+Markt-Legende galten bis zum 27.12.2026 als „gemerkt“ und standen jedes Mal auf
+Anfang; der Test dazu lud nur neu, statt ein neues Fenster zu öffnen.
+`studio_market` liest den jüngsten Bericht ohne Änderung der
 historischen Auswahl. `studio_trends` verwendet den vorhandenen Log-Leser
 mit optionaler Aufteilung pro Sitzung, bewertet alle mit demselben Preisstand
 und lässt unbekannte Werte leer. Der Start aus einer Karte läuft über
@@ -103,8 +112,9 @@ deshalb die kompakte Fassung (Abschnitt „Kleines Fenster“ am Ende von
   zusammen, damit er in einer Zeile bleibt.
 - **Blöcke zeigen nur ihre Kopfzeile, Phasen Name, Zusammenfassung und
   Blockzahl** — man sieht, wie die Sequenz *aussieht*. Der Phasenkopf bricht
-  dafür in zwei Zeilen: der Name bekommt die ganze Breite, darunter „×2“ und
-  „26 Blöcke“ (bei voller Breite steht dort nur die Zahl). Was wegfällt, steht
+  dafür in zwei Zeilen: der Name bekommt die ganze Breite, darunter „×2“ (bei
+  START und ABSCHLUSS „einmal“) und „26 Blöcke“ (bei voller Breite steht bei
+  Loop-Phasen nur die Zahl). Was wegfällt, steht
   rechts, sobald man den Block oder die Phase anklickt. Name, Läufe, Startzeit
   und Sammel-Aktionen stehen in jeder Breite im Phasen-Menü (s. „Der
   Phasenkopf ist EINE Zeile“); bis zum 06.12.2026 standen sie bei voller
@@ -149,12 +159,15 @@ Lauf mit `learn_unknown` legt in derselben Zeit neue Items an und **speichert**
 sie. Die Konsole meldete „gelernt", im Reiter waren sie nicht da, und man sucht
 den Fehler beim Lernen statt bei der Ansicht. `_disk_state()` merkt sich die
 Änderungszeiten beim Laden, `_disk_changed_externally()` vergleicht sie bei jeder
-Momentaufnahme, und die Ansicht bietet „Neu laden" an. Zwei Regeln dazu:
+Momentaufnahme, und die Ansicht bietet „Neu laden" an.
 
-- **Eigene Änderungen werden pro Datei nachgezogen** (`_disk_track()`).
-  Erfolgreiche Schreibvorgänge zählen dadurch auch nach einem Teilschreibfehler
-  zum bekannten Stand. Die Liste der Scan-Dateien erfasst neu angelegte und
-  gelöschte Scans. Gemerkte Bilder und temporäre Dateien gehören nicht dazu.
+- **Gemeinsam speichern** (`_save_document()`, `sequence_transaction()`).
+  Sobald Scans geändert sind, schreiben beide Speicherknöpfe Punkte, Sequenz,
+  Scans und Bibliothek in denselben vorbereiteten Ordner. Umbenennungen und
+  Löschungen von Scan-Dateien und Bildern erfolgen dort. Erst nach dem
+  Ordnerwechsel werden Dateistände, Entwurfsmarkierungen und Briefkasten
+  aktualisiert. Die vollständigen Sicherungen unter `backups/automatisch/`
+  holt „Papierkorb & Sicherungen“ im Reiter „Sequenzen“ als eigene Sequenz zurück.
 - **Bei einer Fremdänderung wartet das Speichern auf eine Entscheidung.**
   Der Reiter behält offene Änderungen. Er bietet an, den Plattenstand mit
   dem Studio-Stand zu überschreiben oder die Änderungen zu verwerfen und neu
@@ -252,11 +265,10 @@ Zwei Dinge hängen daran, und ohne sie wäre es ein Rückschritt:
   Punkte der **vorigen** Sequenz unter dem Namen der neuen. Nicht bei einer
   Rückfrage (`S.question`): dann ist noch gar nichts geladen.
 - **Offene Scan-Änderungen werden vorher weggeschrieben** (`switchSequence()`).
-  Die Rückfrage nach ungespeicherten Änderungen kennt nur die Sequenz
-  (`_dirty`); die Scans haben ihren eigenen Merker (`_scan_dirty`), und `load`
-  wirft sie über `_scan_init()` wortlos weg. Gefragt wird trotzdem nicht — der
-  Reiter speichert ohnehin von selbst, ein Verwerfen-Modell gibt es dort gar
-  nicht. Scheitert das Schreiben, bleibt es beim bisherigen Stand.
+  Der Wechsel wartet auch auf laufende automatische Speicherungen. Solange
+  `_scan_dirty` gesetzt ist, sperrt die Brücke Laden, Anlegen und Starten.
+  Bei einer Umbenennung bleibt die bisherige Scan-Datei erhalten, bis der
+  neue Stand mit den zugehörigen Verweisen geschrieben ist.
 
 Speichern und Starten bleiben dagegen bei der Sequenz: sie meinen die Sequenz,
 nicht den Reiter.
@@ -442,10 +454,11 @@ Sechs Regeln, an denen der Reiter hängt:
     derselbe bleibt, legt nichts auf den Stapel; deshalb steht `_remember()` in den
     einzelnen Zweigen und nicht oben am Eingang. Ein STRG+Z, das einmal
     scheinbar gar nichts tut, ist ein Rückgängig, dem man nicht mehr traut.
-  - **Was auf Platte passiert ist, kommt nicht zurück.** Ein gelöschter Scan
-    kehrt als Konfiguration wieder (und wird beim nächsten Speichern neu
-    geschrieben), sein gemerkter Screenshot ist weg. Das steht in der Meldung,
-    statt ein vollständiges Zurück zu versprechen, das es nicht gibt.
+  - **Rückgängig setzt immer `_scan_dirty`.** Der letzte Stand kann bereits
+    automatisch gespeichert sein. Eine Umbenennung zieht die Verweise in der
+    Sequenz auch beim Rückgängigmachen mit. Bis zum Speichern bleibt das
+    Bild eines gelöschten Scans erhalten. Nach dem Speichern stellt STRG+Z
+    die Konfiguration wieder her. Das alte Bild liegt in der Ordnersicherung.
     `scan_reload()` leert den Stapel — er beschreibt Stände, die es nach dem
     Neulesen nicht mehr gibt.
 - **Was man nicht treffen kann, kann man nicht löschen.** Ein Slot von 2×2 px
@@ -1114,8 +1127,8 @@ sie ebenso weg. Und weil gespeichert wird, was **im Scan** steht
 nächsten Speichern noch im Scan. Ein Test pinnt genau das fest.
 
 **Der Weg steht als Weg da, nicht als Wand aus Knöpfen** (`_steps()`).
-Bereich → Slots → Items, mit dem Stand aus den Daten abgeleitet; nur der aktuelle
-Schritt trägt einen Knopf. Ein mitgeschriebener Fortschritt könnte von den Daten
+Aufnahme → Slots → Items lernen → Items erkennen, mit dem Stand aus den Daten
+abgeleitet; nur der aktuelle Schritt ist offen. Ein mitgeschriebener Fortschritt könnte von den Daten
 abweichen, deshalb heisst „erledigt" schlicht: es ist da.
 
 **Zwischen Schritt 2 und 3 liegt das Spiel.** Slots nimmt man oft an einem
@@ -1128,7 +1141,7 @@ und die Modus-Kacheln sind zusammenklappbare Abschnitte (`collapse-header` /
 `collapse-body`); untereinander waren sie länger als die Spalte hoch ist, und die
 Listen ganz unten — also das, womit man dauernd arbeitet — erreichte man nur
 über die Bildlaufleiste. „So entsteht ein Scan" klappt sich von selbst zu,
-sobald alle drei Schritte erledigt sind: beim ersten Mal ist es das Wichtigste
+sobald alle Schritte erledigt sind: beim ersten Mal ist es das Wichtigste
 auf der Seite, beim zwanzigsten sind es drei Zeilen im Weg.
 
 Zwei Regeln, ohne die es ein Rückschritt wäre:
@@ -1401,9 +1414,10 @@ man gerade arbeitet: ein Lauf legt per LLM entdeckte Bosse in der Bibliothek ab.
 **Was fehlt:** der Boss-Watcher hat keine eigene Ansicht (er benutzt denselben
 Scan, nur ein anderer Block-Typ), und OCR/LLM lassen sich hier ein- und
 ausschalten, aber nicht *ausprobieren* — der Testknopf misst Template und Marker.
-Für das LLM gibt es nur die Erreichbarkeitslampe (`llm_check`); ein echter
-Probelauf kostet bis `llm_timeout` und hat im Zeichnen einer Momentaufnahme
-nichts verloren.
+Die Erreichbarkeitslampe verwendet `llm_check`. In den Einstellungen liest
+`llm_statistics` die lokalen Summen für Anbieter und Modell aus der
+gespeicherten Config. Das Zeichnen der Ansicht startet keine Inferenz.
+Nur der Programmstart darf das optionale Vorwärmen auslösen.
 
 **Der Reiter „Teilen" arbeitet auf dem GESPEICHERTEN Stand** (`bridge_share.py`).
 Export und Import bauen sich dafür einen frischen `AutoClickerState` aus den
@@ -1675,6 +1689,11 @@ dieselbe Regel wie bei `marktwert.json`, und dieselben zwei Tests halten den
 Import-Baum getrennt. Zusätzlich enthält die Datei die Preisstufen und Rezepte
 für die Planung. Für ältere Daten erscheint die bisherige Bonusansicht.
 
+- **Der Marktlauf schreibt auch `output/catalog.json`** aus den vorhandenen
+  Spieldaten. Der Markt-Reiter zeigt die Zahl der Items und Gegner bei Erfolg
+  und einen Hinweis bei einem fehlgeschlagenen Katalogexport. Die Einstellungen
+  zeigen denselben Katalogstand wie die Benennung. Der Schalter am Scan bleibt
+  unabhängig vom Marktlauf.
 - **Der Planer läuft separat** (`python -m market_analysis.planner`). Über
   `market_query()` bekommt er Dauer und Verkaufsart, Ritualmengen oder bis zu zwei
   Produkt-IDs für den Vergleich. Das Studio filtert die sortierten Alternativen
@@ -1758,7 +1777,7 @@ ohne diese Felder verwendet sie den Wert zum aktuellen Gebot. Der Trank bringt d
 ein Stück in allen Balken aus, ein zweiter holt es zurück; aus heisst ausgegraut
 (durchgestrichen war gewünscht weg). Reihenfolge und Achse bleiben stehen —
 sonst wären die Längen nach dem Umschalten nicht mehr mit denen davor vergleichbar.
-Gemerkt wird es in `localStorage` (reine Ansicht, wie das kompakte Board).
+Gemerkt wird es in `studio_preferences` (reine Ansicht, wie das kompakte Board).
 **Der Standard ist immer da, alles andere fällt aus weg** (so festgelegt am
 03.12.2026, nach zwei verworfenen Fassungen): er ist der Sockel und sein Eintrag kein
 Schalter (`MKT_FIXED`); Ausrüstung, Werkzeuge, Lager und Trank sind Zuschläge, und
@@ -1776,7 +1795,10 @@ nicht an der gewählten** — sonst skaliert sie beim Umschalten mit, und ein Ba
 **Ritual Power ist ein zweites Thema im selben Reiter, kein eigener**
 (09.12.2026): ein Umschalter „Farmen | Ritual Power" ganz oben in der Mitte, dieselbe
 Dreiteilung darunter — Mitte die Rangliste „RP pro Gold", rechts statt des Verlaufs der
-Einkauf für ein Ritual. Beides kommt aus demselben Lauf und derselben Datei; ein eigener
+Einkauf für Rituale. Dort steht jedes Ritual **genau einmal**, die Anzahl daneben
+(`marketRenderPurchase()`, 27.12.2026): vorher gab es Zahlenfelder in einem Aufklapper und
+dieselben Rituale darunter noch einmal als Karten, mit zwei Ergebnissen. Das Feld
+„Zusätzliche RP" ist weg: es wurde für das unterste Ritual gehalten. Beides kommt aus demselben Lauf und derselben Datei; ein eigener
 Reiter bräuchte den Startknopf und die Lauf-Liste ein zweites Mal.
 Gezeigt wird es nur beim **letzten** Lauf: der Verlauf hebt es nicht auf, und unter dem
 Datum eines alten Laufs stünden sonst die Preise von heute (`ritual` ist dann leer, der
@@ -1787,6 +1809,32 @@ besser, wie beim Gold/h nebenan. Standard ist „Sofort", also was gerade wirkli
 Angebot steht; „Kaufgebot" ist der Zusatz dahinter. Grün ist ein Preis unter dem, was der
 NPC zahlt. Unter 1100 px fällt ihre Mengenspalte weg und steht nur noch im Tooltip der
 Zeile: mit allen fünf Spalten blieb bei 960 px für den Itemnamen **keine** Breite übrig.
+
+**Das Marktvolumen steht neben der eigenen Menge** (27.12.2026). Als blosse Zahl unter den
+Preisen sagte es nichts; jetzt trägt jede Zeile in „Planen" den eigenen Anteil, und rechts stehen
+Menge, Tageshandel, Gebote und Angebote als Balken auf einer Skala (`farmVolume()`).
+**Gemessen wird an dem, was die Ware aufnimmt** (`farmAbsorb()`): sofort an den offenen Geboten,
+mit Geduld am Tageshandel, beim NPC gar nicht. Zuerst stand überall der Tageshandel da, und
+`cooked_perch` zeigte „1.587 %", obwohl die Gebote das Fünffache abnahmen.
+
+**„Selbst farmen" ist der dritte Knopf daneben** (26.12.2026: „dass ich weiss was sich lohnt").
+**Im Fokus stehen RP, nicht Gold, und jeder Weg zeigt seine Schritte.** Zuerst standen dort
+Kacheln „Verkaufen / Opfern / Beides", eine Goldspalte und der RP-Preis; daraus war nicht zu
+lesen, ob man nun kauft, farmt oder verkauft (Rückfrage vom 27.12.2026). Jetzt sind es zwei
+Karten mit nummerierten Schritten, „Direkt opfern" und „Über den Markt" (`ritual_farm` im
+Planer liefert sie als `give` und `trade`), beide in RP/h; ein Klick sortiert die Tabelle nach
+diesem Weg, ohne Klick gilt der bessere. Gold steht nur als Zwischenschritt da.
+Gekauft werden höchstens drei verschiedene Items: 27 billigste brachten 0,5 % mehr RP und waren
+„zu mühsam", und je Schritt steht nur, was zu tun ist, kein Satz dazu. Dauer und
+„Max. Level" teilt sich die Ansicht mit „Planen"; das Level steht sichtbar da, ein verborgener
+Filter wirkte wie ein Fehler.
+Beim Umstellen bleiben Zahlen und Eingabefeld stehen, bis neu gerechnet ist (27.12.2026: die
+Kachel war bei jedem Schritt kurz leer): getauscht wird nur der Inhalt (`ritualFarmFill()`), und
+es läuft immer nur eine Rechnung, denn jede startet einen eigenen Prozess. „Planen“ macht es
+ebenso (`farmFill()`); das Ergebnis trägt dort seine eigene Dauer, damit alte Zahlen nicht unter
+der neuen Stundenzahl stehen. „Selbst farmen“ wird schon beim Öffnen von „Ritual Power“
+gerechnet: der erste Wechsel baute sich sonst sichtbar zweimal auf. Der Umschalter selbst steht
+über Kacheln und Karte, damit er beim Wechsel nicht unter der Maus wegspringt.
 
 Mit dem zehnten Reiter lief der Kopf bei 960 px in eine zweite Zeile; die
 Reiter rücken dort deshalb auf 3 px Rand zusammen.
@@ -1916,6 +1964,17 @@ genau diesem Zeitfenster ankam. `Path.replace()` auf einen privaten Namen ist
 atomar: was entnommen ist, ist entnommen, und was danach geschrieben wird, liegt
 beim nächsten Durchgang noch da. Dieselbe Überlegung wie bei `atomic_write()`,
 nur in die andere Richtung.
+
+**Lehnt der Hauptprozess ab, erfährt es das Studio** (`.command-answer.json`,
+seit 27.12.2026). Eine leere Sequenz meldete „gestartet“, und dass nichts lief,
+stand nur in der Konsole, die mit offenem Studio ausgeblendet ist. Jede Absage
+geht deshalb über `refuse(state, grund, tipp)` (`utils/console.py`): sie druckt wie
+bisher und legt den Grund in `state.refusal` ab; `_check_commands()` schickt ihn
+mit `refuse_command()` zurück. Die Seite fragt nach jedem Befehl
+`command_answer()` — `pending` heisst „niemand hört zu“, `refused` ist der Grund.
+Zugeordnet wird über den Sendezeitpunkt, eine alte Absage trifft also nie den
+nächsten Befehl. Nur Absagen: dass etwas läuft, zeigt der Laufstatus. Deshalb
+heisst die erste Meldung „wird gestartet“, nicht „gestartet“.
 
 Über denselben Weg läuft **„Stelle zeigen"**: der Knopf unter einem Klick-Block
 setzt die Maus im Hauptprozess auf dessen Punkt. Das Fenster kann das nicht selbst
@@ -2065,7 +2124,7 @@ Rauchtest `usability`.
   —, und lag auf Panel und Grund bei 3,7 bzw. 4,0 : 1. Jetzt 4,8 bis 5,9 auf
   Grund, Panel und `--sub`; der Rauchtest rechnet es nach.
 - **Kompakt ist eine Wahl, nicht nur eine Folge der Fensterbreite**
-  (`setBoardCompact()`, Knopf in der Phasenleiste, gemerkt in `localStorage`).
+  (`setBoardCompact()`, Symbol in der Phasenleiste, gemerkt in `studio_preferences`).
   Bei 1399 px standen sechs Phasen nebeneinander, bei 1400 px zwei: wer das
   Fenster vergrösserte, um mehr zu sehen, sah weniger. Die Regeln stehen in
   `styles.css` ein zweites Mal unter `#editor-body.board-compact` — nur das
@@ -2076,9 +2135,10 @@ Rauchtest `usability`.
   unter dem Vorschlag statt unter dem getippten Namen.
 - **Zwei Schritte, zwei Namen**: „Vorschau öffnen" (folgenlos) und „Jetzt
   importieren" (schreibt Dateien) statt „einlesen" und „Bündel einlesen".
-- **Ein Hinweis setzt nichts voraus, was es noch nicht gibt.** Bei 0 Slots sagt
-  die Bildleiste, wie der erste entsteht, statt „Slot anklicken zum
-  Bearbeiten", und die leere Item-Liste schickt zuerst zu den Slots.
+- **Ein Hinweis setzt nichts voraus, was es noch nicht gibt.** Bei 0 Slots
+  schickt die Bildleiste zu Schritt 2, statt „Slot anklicken zum Bearbeiten"
+  zu sagen, ohne Bild schweigt sie, und die leere Item-Liste schickt zuerst zu
+  den Slots.
 - Der Bericht sagt bei ausgeschaltetem Log „neue Läufe werden nicht
   protokolliert" und lässt vorhandene Sitzungen stehen, statt „dieser Reiter
   bleibt leer" über zwei Sitzungen zu schreiben. Im Fernstart steht die
@@ -2209,6 +2269,86 @@ keine gekürzten Namen in der Leiste, kompakt fest 128 px. Bei sieben Phasen
 im Standardfenster bleiben sie bei 210 px, und das Board scrollt.
 Gegenproben von Hand: feste 210 px, keine Untergrenze, Kompakt ohne `flex:none`
 und Leiste ohne die 240 px — jede macht ihn rot.
+
+## Aus der Bediendurchsicht vom 27.12.2026
+
+Durchgesehen auf Bedienbarkeit, logischen Aufbau und Verständlichkeit; dazu die
+Vorgabe des Nutzers für Texte: **so wenig wie möglich, so viel wie nötig.** Ein
+Hinweis fällt weg, wenn der Knopf daneben dasselbe sagt; was immer gilt, steht im
+ⓘ; ein Name steht an einer Stelle.
+
+**Falsche Auskünfte:**
+
+- **Was einem Block fehlt, entscheidet EINE Regel** (`_step_issues()` in
+  `bridge_view.py`, in der Momentaufnahme als `issues`). Karte, Überblick,
+  Simulation und Start prüften je etwas anderes: der Überblick meldete „alle
+  Blöcke sind vollständig“ über einem Klick ohne Stelle, der Start fragte
+  „Trotzdem starten?“, und die Brücke lehnte danach ab. Drei Stufen: `STOP` (der
+  Start springt zur Lücke), `ASK` (er fragt nach, mit „Dorthin“), `NOTE` (steht nur
+  im Überblick). Wer eine neue Lücke kennt, trägt sie dort ein.
+- **Der Ertrag kennt deutsche Item-Namen** (`market_value(…, catalog)`). Die
+  Wertetabelle ist englisch; an einem echten Bestand traf keines von 69 Items, und
+  der Bericht nannte 69 Gold für 14 Stunden. Dieselbe Funktion sortiert die Klicks
+  im Lauf, also gilt der Marktwert jetzt auch dort.
+- **Zwei „beste Farmen“ sagen, worin sie sich unterscheiden** (`farmRoute()`): der
+  Planer rechnet „mit Zukauf“, die Rangliste links „selbst gefarmt“.
+- **Die Priorität der Lernvorschau kommt an.** Label und Feld trugen dieselbe
+  Klasse, das Auslesen fand das Label zuerst: jede getippte Zahl ging verloren, und
+  erkannte Items fielen beim Übernehmen auf P1. Ein leeres Feld ändert seither
+  nichts (`_priority_place()`).
+- **Ein Punkt aus dem Studio heisst `P<ID>`**, wie bei Aufnahme und Hotkey. Er
+  hiess „Sequenz-Studio“, und der Block las sich auf Karte, Live-Run und Bericht,
+  als klickte er ins Studio.
+- **Am Haltepunkt steht jeder Knopf einmal** (`manualControls()`, `going` in
+  `controls()`). „Stoppen“ stand in Tafel und Leiste, und „Block überspringen“ der
+  Leiste wirkte erst nach „Weiter“, dann aber auf diesen Block.
+
+**Aufbau:**
+
+- **Es gibt keine „Werkbank“ mehr.** Sieben Seiten in einem Dialog, darunter vier,
+  die mit dem Entwurf nichts zu tun hatten. Geblieben sind vier Dialoge mit eigenem
+  Namen: Simulation, Versionen, Vorlagen, Suchen und ersetzen (`benchPages`). Der
+  Papierkorb liegt bei den Sequenzen (dort wird gelöscht), der Vergleich zweier
+  Versionen im Bericht, die Ansicht in den Einstellungen. Ersatzlos weg sind die
+  Assistent-Seite (dieselben Einstiege stehen auf dem leeren Board) und die Stufen
+  Einsteiger/Experte.
+- **Über dem Board steht EINE Leiste** statt drei: Phasen, Lupe, „Mehr“. Bei
+  960×510 bekommt das Board damit 74 % der Höhe statt 58 %. Reiter erscheinen erst
+  ab zwei offenen Sequenzen.
+- **Rechtsklick öffnet ein kleines Menü an der Maus** (`openMenu()`), keinen
+  Dialog. `popover=manual`, nicht `auto`: unter Linux nähme `auto` schon das
+  Loslassen der Taste, die es geöffnet hat, als Klick daneben.
+- **Die Suche findet, was man TUN kann** (`studioActions()`, `words` an `TOOLS`),
+  nicht nur Ansichten, Sequenzen und Einstellungen.
+- **Der letzte Scan-Schritt ist „Items erkennen“**, eine Karte wie die anderen.
+  Darunter stand der Knopf ein drittes Mal, dazu ein Schritt „Speichern“, den das
+  Auto-Speichern längst erledigt. Ohne offenen Scan sind die Karten zu und blass,
+  und die leere Bühne trägt den Knopf „Neuen Scan anlegen“ (`scanCreate()`).
+- **Über einer Liste steht nur, was sie betrifft.** „Alle aus“ und „Alle benennen“
+  standen auch über den Scans und meinten Items, die man dort nicht sah.
+- **Item-Gruppen, in denen nichts eingeschaltet ist, stehen hinten.** Selbst
+  gelernte Items kommen ausgeschaltet in „Auto“: 48 davon lagen alphabetisch vor
+  den 21, die der Scan benutzt. In der Lernvorschau zählen bei den vergebenen
+  Prioritäten nur eingeschaltete.
+- **Dasselbe Item in mehreren Slots ist eine Zeile** der Lernvorschau
+  (`same_item()` in `imaging.py`, Feld `also`). Verglichen wurde nur mit dem
+  Bestand, und der ist beim ersten Lernen leer.
+- **„Übernehmen“ klebt unten** (`.scan-review-footer`); bei fünfzehn Items lag es
+  1200 px tiefer.
+- **Ungespeicherte Einstellungen markieren ihren Reiter** (`.tab.pending`): der
+  Entwurf überlebt den Wechsel, gilt aber noch nicht.
+
+**Namen:** START und ABSCHLUSS überall im Studio, auch im Live-Run und im Bericht.
+Im Session-Log und in der Konsole heissen sie INIT und END; `PHASE_LOG_NAMES`
+übersetzt. „Übersicht“ statt „Dashboard“, „ss“ statt „ß“, Fensterkürzel als `STRG+K`.
+Der Test in `studio_wording.py` liest dafür Seite, Dokument, Brücke und
+Einstellungstexte.
+
+Die Sicherungen in der Seite sieht `mutation_check.py` nicht (es ändert nur Python).
+Geprüft wurden sie an Kopien des Arbeitsbaums: je eine Stelle entschärft, der
+zuständige Rauchtest musste rot werden. Zwei Lücken kamen so heraus, die
+Start-Rückfrage und die Klick-Reihenfolge deutscher Namen; beide haben jetzt einen
+Test. Gegen das laufende Spiel lief nichts davon.
 
 ## Stellen anfahren; Regeln beim Erweitern der Oberfläche
 
@@ -2452,6 +2592,11 @@ Regeln beim Erweitern:
   `toggle()`, `numberField()`, `color_swatch()`, `selection()` und `heading()`
   nehmen dafür alle `help, key` entgegen — ein Erklärungsabsatz **unter**
   einem dieser Bedienelemente ist deshalb fast immer ein Fehler.
+- **So wenig Text wie möglich, so viel wie nötig** (Wunsch des Nutzers, 27.12.2026).
+  Höchstens zwei, drei kurze Sätze: was es tut und wann man es ändert. Begründung,
+  Entstehungsgeschichte und Feldnamen der `config.json` gehören nicht in die Oberfläche,
+  sondern in den Kommentar daneben. Für die Einstellungen misst ein Test die Länge
+  (`META`, höchstens 160 Zeichen), denn dort steht der Text immer offen da.
 - **Feste kurze Auswahl als Kacheln, alles Wachsende als Liste.** Block-Typ (neun)
   und ELSE-Aktion (fünf) sind Kacheln: die Menge ist im Code festgelegt und ändert
   sich nicht, und ein Klappmenü versteckte vier von fünf Möglichkeiten hinter
@@ -2578,11 +2723,12 @@ Regeln beim Erweitern:
   Sequenz, über `step.name` oder `Phase[n]`) und die Warnmarke auf der Karte
   tragen ein Ziel; `goTo(target)` in `app.js` ist die EINE Funktion, die alle
   kennt: `{"view":"scans","kind","name"}`, `{"view":"editor","phase","row"}`
-  (Lane-Index wie im Board, 0 = INIT), `{"view":"editor","point"}`. Ein Ziel in
+  (Lane-Index wie im Board, 0 = START), `{"view":"editor","point"}`. Ein Ziel in
   einer anderen Sequenz lädt sie erst — mit derselben Rückfrage. Ein Befund
   ohne Ziel (unlesbare Datei) bekommt keinen Knopf statt eines, der nirgendwohin
   führt. `selection()` schreibt seinen `key` als `data-key` ans Feld, damit
-  die Warnmarke „Name fehlt" den Fokus in die Scan-Auswahl stellen kann.
+  eine Warnmarke wie „Scan fehlt" den Fokus dorthin stellt (`focus` aus
+  `_step_issues()`).
 - **Die Übersicht kennt den letzten Lauf** (`_last_run()`: neueste
   `logs/<stamp>_<sanitize(name)>.csv`, gerechnet mit `evaluate()` aus dem
   Werkzeug, gemerkt am Dateistand), **kann duplizieren**
@@ -2713,7 +2859,7 @@ Regeln beim Erweitern:
   sind es 240 px: dort ist die Leiste lang genug, und über einer 480 px
   breiten Phase stand sonst ein gekürzter Name. Ganz links in
   der Leiste klappt die Seitenleiste weg (`.left-closed`, gemerkt in
-  `localStorage` — mit `try`, ohne Speicher bleibt sie einfach offen).
+  `studio_preferences`).
 - **Ohne gewählten Block zeigt der Inspektor einen Überblick**
   (`renderOverview()`): die Blocktypen der Sequenz mit Anzahl (zugleich die
   Legende), was Aufmerksamkeit braucht (Block mit Warnung, ELSE das nie greift,

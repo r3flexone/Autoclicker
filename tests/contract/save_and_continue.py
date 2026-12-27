@@ -103,7 +103,8 @@ _web = studio_web_source()
 _proceed = _web[_web.index("async function proceed("):]
 _proceed = _proceed[:_proceed.index("\n}\n")]
 check("„Speichern & weiter“ ruft save_and_continue",
-      'call("save_and_continue", {then: open.kind' in _proceed)
+      'switchSequence("save_and_continue", {then: open.kind' in _proceed
+      and 'return call(command, data)' in _web[_web.index("async function switchSequence("):])
 check("und nicht mehr save gefolgt von load/new mit discard",
       'await call("save");' not in _proceed)
 check("„Trotzdem speichern“ trägt den Wechsel weiter",

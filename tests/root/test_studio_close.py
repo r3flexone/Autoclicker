@@ -39,6 +39,167 @@ class StudioCloseTest(unittest.TestCase):
         self.assertTrue(save_sequence_file(seq, path))
         return StudioBridge(seq, path, "sequences")
 
+    def test_scan_umbenennen_bis_zum_erfolg_behalten_und_wechsel_sperren(self):
+        b = self._bridge()
+        save_sequence_file(Sequence("zwei"), Path("sequences/zwei/sequence.json"))
+        b.scan_new({"name": "Alt"})
+        b.scan_save()
+        alt = b.filepath.parent / "item_scans/alt.json"
+        neu = alt.with_name("neu.json")
+        b.scan_set({"name": "Alt", "field": "name", "value": "Neu"})
+        self.assertTrue(alt.is_file())
+        with patch("autoclicker.persistence.save_item_scan", return_value=False):
+            self.assertTrue(b.scan_save()["dirty"])
+        for action in (b.load, b.new, b.work_tab):
+            action({"name": "zwei", "discard": True})
+            self.assertEqual(b.board.name, "test")
+        self.assertTrue(alt.is_file())
+        self.assertFalse(b.scan_save()["dirty"])
+        self.assertTrue(neu.is_file())
+        self.assertFalse(alt.exists())
+
+    def test_scan_undo_nach_automatischem_speichern_und_loeschen(self):
+        b = self._bridge()
+        b.scan_new({"name": "Beutel"})
+        b.scan_save()
+        vorher = b.scans["Beutel"].color_tolerance
+        b.scan_set({"name": "Beutel", "field": "tolerance", "value": vorher + 1})
+        b.scan_save()
+        self.assertTrue(b.scan_undo()["dirty"])
+        b.scan_save()
+        b.scan_reload()
+        self.assertEqual(b.scans["Beutel"].color_tolerance, vorher)
+        b.scan_delete({"name": "Beutel"})
+        self.assertTrue(b.scan_undo()["dirty"])
+        b.scan_save()
+        b.scan_reload()
+        self.assertIn("Beutel", b.scans)
+
+    def test_boss_und_icon_rename_undo_und_verwerfen(self):
+        for kind in ("boss", "icon"):
+            with self.subTest(kind=kind):
+                b = self._bridge()
+                field = kind + "_scan"
+                b.board.lanes[0].steps = [SequenceStep(**{field: "Alt"})]
+                getattr(b, field + "_new")({"name": "Alt"})
+                b.scan_save()
+                rename = b.boss_scan_set if kind == "boss" else b.icon_set
+                folder = b.filepath.parent / (field + "s")
+                for discard in (True, False):
+                    rename({"name": "Alt", "field": "name", "value": "Neu"})
+                    self.assertTrue((folder / "alt.json").exists())
+                    self.assertEqual(getattr(b.board.lanes[0].steps[0], field), "Neu")
+                    if discard:
+                        b.scan_reload({"discard": True})
+                    else:
+                        self.assertFalse(b.scan_save()["dirty"])
+                        self.assertTrue((folder / "neu.json").exists())
+                        self.assertTrue(b.scan_undo()["dirty"])
+                        self.assertFalse(b.scan_save()["dirty"])
+                    self.assertEqual(getattr(b.board.lanes[0].steps[0], field), "Alt")
+                    self.assertTrue((folder / "alt.json").exists())
+                    self.assertFalse((folder / "neu.json").exists())
+
+    def test_undo_angelegten_scan_auch_von_platte_entfernen(self):
+        b = self._bridge()
+        b.scan_new({"name": "Neu"})
+        b.scan_save()
+        b.scan_undo()
+        b.scan_save()
+        b.scan_reload()
+        self.assertEqual(b.scans, {})
+
+    def test_scan_rename_und_undo_auch_in_boss_aktionen(self):
+        b = self._bridge()
+        b.board.lanes[0].steps = [SequenceStep(item_scan="Alt", name="Scan:Alt")]
+        b.scan_new({"name": "Alt"})
+        b.boss_scan_new({"name": "Wache"})
+        b.boss_scans["Wache"].default_scan = "Alt"
+        for library in (False, True):
+            b.boss_new({"name": "Boss" + str(library), "in_library": library})
+            b.boss_set({"field": "action", "value": "item_scan"})
+            b.boss_set({"field": "scan", "value": "Alt"})
+        b.scan_save()
+        b.scan_set({"name": "Alt", "field": "name", "value": "Neu"})
+        for expected in ("Neu", "Alt"):
+            if expected == "Alt":
+                self.assertTrue(b.scan_undo()["dirty"])
+            self.assertFalse(b.scan_save()["dirty"])
+            seq = load_sequence_file(b.filepath)
+            step = seq.init_steps[0]
+            self.assertEqual((step.item_scan, step.name), (expected, "Scan:" + expected))
+            fresh = StudioBridge(seq, b.filepath, "sequences")
+            fresh.scan_data()
+            self.assertEqual(list(fresh.scans), [expected])
+            cfg = fresh.boss_scans["Wache"]
+            self.assertEqual(cfg.default_scan, expected)
+            self.assertEqual(cfg.bosses[0].action_scan, expected)
+            self.assertEqual(fresh.boss_library[0].action_scan, expected)
+
+    def test_start_und_blocktest_bei_veralteter_datei_gesperrt(self):
+        b = self._bridge()
+        b.select({"phase": 0, "row": 0})
+        changed = load_sequence_file(b.filepath)
+        changed.points[0].x = 500
+        save_sequence_file(changed, b.filepath)
+        os.utime(b.filepath, (1000, 1000))
+        with patch("autoclicker.mailbox.send_command") as send:
+            for command in ("start", "start_manual", "schedule"):
+                b.run_command({"command": command, "time": "12:00"})
+            b.block_start()
+            b.block_test()
+            b.block_record_start()
+            send.assert_not_called()
+
+    def test_scan_loeschen_und_diagnose_melden_boss_verweise(self):
+        from autoclicker.diagnostics import CheckReport, _check_detection
+        from autoclicker.models import AutoClickerState, BossProfile
+        b = self._bridge()
+        b.scan_new({"name": "Beutel"})
+        b.boss_scan_new({"name": "Wache"})
+        b.boss_scans["Wache"].bosses.append(BossProfile("Lokal", action_scan="Beutel"))
+        b.boss_library.append(BossProfile("Global", action_scan="Beutel"))
+        warning = b.scan_delete({"name": "Beutel"})["status"]["text"]
+        self.assertIn("Lokal", warning)
+        self.assertIn("Global", warning)
+        state = AutoClickerState()
+        state.boss_scans, state.boss_library = b.boss_scans, b.boss_library
+        report = CheckReport()
+        _check_detection(state, report)
+        self.assertEqual(len([h for h in report.hints if "Beutel" in h.text]), 2)
+
+    def test_start_und_blocktest_ohne_klickpunkt_gesperrt(self):
+        from autoclicker.models import WaitCondition
+        b = self._bridge()
+        b.select({"phase": 0, "row": 0})
+        step = b.board.lanes[0].steps[0]
+        step.point_id = None
+        with patch("autoclicker.mailbox.send_command") as send:
+            for condition in (None, WaitCondition(point_id=7)):
+                step.wait_condition = condition
+                b.run_command({"command": "start"})
+                b.block_test()
+            send.assert_not_called()
+
+    def test_fremder_entwurf_behaelt_lokales_scan_ziel(self):
+        from autoclicker.models import WaitCondition, IconScanConfig
+        b = self._bridge()
+        b.board.lanes[0].steps[0].wait_condition = WaitCondition(point_id=7)
+        b.work_move({"point": 7, "x": 222, "y": 333})
+        seq = Sequence("zwei", points=[ClickPoint(42, 50, "Lokal", 7)])
+        save_sequence_file(seq, Path("sequences/zwei/sequence.json"))
+        b.work_tab({"name": "zwei"})
+        b.icon_scans["Icon"] = IconScanConfig(name="Icon", action_point_id=7)
+        key = next(v["id"] for v in b.work_list()["items"] if v["kind"] == "draft")
+        b.work_restore({"id": key})
+        step = b.board.lanes[0].steps[0]
+        self.assertNotEqual(step.point_id, 7)
+        self.assertEqual(step.wait_condition.point_id, step.point_id)
+        self.assertEqual(b._point(step.point_id).x, 222)
+        self.assertEqual(b._point(b.icon_scans["Icon"].action_point_id).x, 42)
+        b.undo()
+        self.assertEqual([(p.id, p.x) for p in b.points], [(7, 42)])
+
     def test_werkbank_stand_vergleich_markierung_und_undo(self):
         b = self._bridge()
         key = b.work_checkpoint({"title": "Vorher"})["id"]
@@ -413,6 +574,7 @@ class StudioCloseTest(unittest.TestCase):
             answer = bridge.save({})
         self.assertEqual(answer["status"]["kind"], "err")
         self.assertEqual(existing.read_bytes(), original)
+        self.assertFalse(bridge.work_list()["items"], "Kollision muss vor der Archivierung auffallen")
 
 
 class StudioStartGeometryTest(unittest.TestCase):

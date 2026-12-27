@@ -9,17 +9,20 @@ from ...models import (
     ACTION_SHORT,
     BLOCK_BOSS_SCAN,
     BLOCK_BOSS_WATCHER,
+    BLOCK_CLICK,
     BLOCK_ICON_SCAN,
     BLOCK_ITEM_SCAN,
     BLOCK_KEY,
     BLOCK_SCREENSHOT,
     BLOCK_WAIT,
+    BLOCK_WAIT_CLICK,
     ELSE_CLICK,
     ELSE_KEY,
     ELSE_RESTART,
     ELSE_SKIP,
     ELSE_SKIP_CYCLE,
     SCAN_MODE_ALL,
+    SCAN_MODE_TEXT,
     TIMEOUT_TEXT,
     SequenceStep,
     WaitCondition,
@@ -31,10 +34,10 @@ from ...persistence import (
     list_available_item_scans,
     list_available_sequences,
 )
+from ...utils import sanitize_filename
 from .bridge_contract import (
     ELSE_ACTIONS,
     SCAN_FIELD,
-    SCAN_MODES,
     TYPE_ORDER,
     WAIT_TIMEOUT,
     _position,
@@ -66,6 +69,10 @@ def _mouse_return_target() -> str:
     """
     value = CONFIG.scan_mouse_after
     return dict(META["scan_mouse_after"].options).get(value, value)
+
+
+def _issue(level: str, focus: str, text: str, short: str = "") -> dict:
+    return {"level": level, "focus": focus, "text": text, "short": short or text}
 
 
 class BridgeViewMixin:
@@ -109,7 +116,7 @@ class BridgeViewMixin:
             "types": [{"key": t, "label": BLOCK_LABELS[t],
                        "color": hex_color(BLOCK_COLORS[t]),
                        "ink": ink_color(BLOCK_COLORS[t])} for t in TYPE_ORDER],
-            "scan_modes": SCAN_MODES,
+            "scan_modes": [{"value": w, "text": t} for w, t in SCAN_MODE_TEXT.items()],
             # Die Auswahl „Art" im Phasenkopf — Reihenfolge des Ablaufs.
             "phase_kinds": [{"key": k, "label": PHASE_KIND_NAMES[k],
                              "when": PHASE_KIND_WHEN[k]}
@@ -123,7 +130,87 @@ class BridgeViewMixin:
             "points": [self._point_json(p) for p in self.points],
             "selection": self._selection_json(),
             "block": self._block_detail(),
+            "issues": self._issues(),
         }
+
+    # Wie schwer eine Lücke wiegt: damit startet nichts · der Start fragt nach ·
+    # steht nur im Überblick.
+    STOP, ASK, NOTE = "stop", "ask", "note"
+
+    def _step_issues(self, step: SequenceStep) -> list[dict]:
+        """Was diesem Block fehlt, das Wichtigste zuerst.
+
+        **Eine Regel für Karte, Überblick und Start.** Die Karte kannte nur den
+        Scan ohne Namen, der Start nur die fehlende Stelle, die Simulation
+        beides: der Überblick meldete „alle Blöcke sind vollständig“ über einem
+        Block, den der Start gleich danach ablehnte.
+
+        `short` steht auf der Karte, `text` überall sonst; `focus` nennt das Feld
+        im Inspektor (`data-key`), das die Lücke schliesst.
+        """
+        found = self._action_issues(step)
+        for what, cond, focus in (("Trigger", step.wait_condition, "trigger"),
+                                  ("Nachprüfung", step.verify_condition, "verify")):
+            if cond is None:
+                continue
+            point = self._point(cond.point_id)
+            if point is None and found and cond.point_id == step.point_id:
+                continue                    # dieselbe Lücke, nicht zwei
+            if point is None or point.color is None:
+                found.append(_issue(self.ASK, focus,
+                                    f"{what} ohne {'Stelle' if point is None else 'Farbe'}"))
+        ec = step.else_config
+        if ec is not None and ec.action == ELSE_CLICK and self._point(ec.point_id) is None:
+            found.append(_issue(self.ASK, "else", "ELSE ohne Stelle"))
+        if ec is not None and not else_applies(step):
+            found.append(_issue(self.NOTE, "else", "ELSE greift nie"))
+        return found
+
+    def _action_issues(self, step: SequenceStep) -> list[dict]:
+        """Fehlt dem Block, was er zum Handeln braucht: Stelle, Taste oder Scan?"""
+        type_value = block_type(step)
+        if type_value in (BLOCK_CLICK, BLOCK_WAIT_CLICK):
+            return [] if self._point(step.point_id) else [_issue(self.STOP, "position", "Stelle fehlt")]
+        if type_value == BLOCK_KEY:
+            return [] if (step.key_press or "").strip() else [_issue(self.ASK, "key", "Taste fehlt")]
+        if type_value not in SCAN_FIELD:
+            return []
+        name = scan_name(step)
+        if name and self._scan_file(SCAN_FIELD[type_value], name).is_file():
+            return []
+        return [_issue(self.ASK, "scan", f"Scan „{name}“ fehlt" if name else "Scan fehlt",
+                       "Scan fehlt")]
+
+    def _scan_file(self, field: str, name: str) -> Path:
+        """Wo die Konfiguration eines Scan-Blocks liegen muss."""
+        return self.filepath.parent / dict(self._SCAN_DIRS)[field] / f"{sanitize_filename(name)}.json"
+
+    def _issues(self) -> list[dict]:
+        """Alle Lücken der offenen Sequenz, mit Ort und Sprungziel."""
+        found = []
+        for index, lane in enumerate(self.board.lanes):
+            for row, step in enumerate(lane.steps):
+                found += [dict(issue, where=f"{lane.name} · Block {row + 1}",
+                               target={"view": "editor", "phase": index, "row": row,
+                                       "focus": issue["focus"]})
+                          for issue in self._step_issues(step)]
+        following = self.board.next_sequence
+        if following and following != self.board.name and not self._sequence_folder(following):
+            found.append({"level": self.ASK, "focus": "", "where": "Danach starten",
+                          "text": f"„{following}“ fehlt", "short": "",
+                          "target": {"view": "editor", "field": "seq-next"}})
+        return found
+
+    def _stops_start(self, steps) -> str:
+        """Welcher dieser Blöcke einen Start verhindert, mit Ort — oder ""."""
+        wanted = {id(step) for step in steps}
+        for lane in self.board.lanes:
+            for row, step in enumerate(lane.steps):
+                if id(step) in wanted:
+                    for issue in self._step_issues(step):
+                        if issue["level"] == self.STOP:
+                            return f"{lane.name} · Block {row + 1}: {issue['text']}."
+        return ""
 
     def _without_else(self) -> dict:
         """Was ohne ELSE nach dem Timeout passiert — laut `config.json`.
@@ -262,6 +349,7 @@ class BridgeViewMixin:
         wc = step.wait_condition
         point = self._point(step.point_id)
         rows = self._lines(step, type_value)
+        gap = next((i for i in self._step_issues(step) if i["level"] != self.NOTE), None)
         block = {
             "row": row,
             "delay_seconds": step.delay_before or 0,
@@ -305,10 +393,10 @@ class BridgeViewMixin:
             "else_text": self._else_text(step),
             # Ein ELSE, das nie feuern kann, steht sonst als Zusage auf der Karte.
             "else_applies": else_applies(step),
-            # Ein Scan ohne Namen wird beim Speichern abgelehnt — die Karte sagt
-            # das schon vorher, sonst sucht man den Block hinterher in vier Phasen.
-            "warning": ("Name fehlt" if type_value in SCAN_FIELD and not scan_name(step)
-                        else None),
+            # Was fehlt, steht auf der Karte — sonst sucht man den Block nach
+            # einem abgelehnten Start in vier Phasen. `focus` ist das Feld dazu.
+            "warning": gap["short"] if gap else None,
+            "focus": gap["focus"] if gap else None,
         }
         return block
 
@@ -336,15 +424,17 @@ class BridgeViewMixin:
             r = step.screenshot_region
             return [row("BEREICH", f"{r[0]},{r[1]} → {r[2]},{r[3]}" if r else "Vollbild")]
         if type_value in SCAN_FIELD:
-            name = scan_name(step) or "(kein Name)"
-            mode = f" · {step.item_scan_mode}" if type_value == BLOCK_ITEM_SCAN else ""
-            lines = [row("SCAN", f"{name}{mode}")]
+            # Den Modus nennt die Karte nur, wenn er vom Normalfall abweicht.
+            mode = step.item_scan_mode if type_value == BLOCK_ITEM_SCAN else SCAN_MODE_ALL
+            other = "" if mode == SCAN_MODE_ALL else f" · {SCAN_MODE_TEXT.get(mode, mode)}"
+            lines = [row("SCAN", (scan_name(step) or "—") + other)]
         elif type_value == BLOCK_KEY:
             lines = [row("TASTE", f"„{step.key_press}“")]
         elif type_value == BLOCK_WAIT:
             lines = []
         else:
-            lines = [row("STELLE", _position(step))]
+            # Ohne Punkt keine Koordinate: „(0,0)“ las sich wie eine Stelle.
+            lines = [row("STELLE", _position(step) if self._point(step.point_id) else "—")]
         if step.delay_before or step.delay_max or not lines:
             lines.append(row("WARTE", _wait_text(step)))
         return lines

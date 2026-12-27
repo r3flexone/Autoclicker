@@ -22,6 +22,8 @@ from .bridge_contract import (
 from .model import (
     BLOCK_COLORS,
     BLOCK_LABELS,
+    PHASE_KIND_NAMES,
+    PHASE_LOG_NAMES,
     board_to_sequence,
     hex_color,
     ink_color,
@@ -74,7 +76,7 @@ class BridgeServicesMixin:
 
         path = Path(self.sequences_dir) / ".studio-view.json"
         keys = {"favorites", "folders", "links", "scale", "compact", "home", "expert", "collapsed",
-                "layout", "mode", "positions", "reports"}
+                "layout", "positions", "reports", "board", "left", "legend"}
         try:
             if data is not None:
                 if not isinstance(data, dict):
@@ -342,7 +344,7 @@ class BridgeServicesMixin:
             shutil.move(str(folder), str(target))
         except (OSError, shutil.Error) as error:
             return {"ok": False, "message": f"Konnte nicht wegräumen: {error}"}
-        return {"ok": True, "message": f"'{name}' liegt jetzt unter {target}."}
+        return {"ok": True, "message": f"„{name}“ liegt im Papierkorb, unten auf dieser Seite."}
 
     def run_status(self, data: Optional[dict] = None) -> dict:
         """Was gerade läuft — gelesen aus der Statusdatei des Hauptprozesses.
@@ -360,6 +362,7 @@ class BridgeServicesMixin:
         if not isinstance(state_value, dict):
             return {"active": False}
         self._last_scan_images(state_value.get("last_scan"))
+        self._name_phases(state_value)
         # Ein abgeschlossener Lauf (`end`) darf beliebig alt sein — er IST
         # Vergangenheit. Die Altersregel gilt nur für einen, der sich noch für
         # laufend hält.
@@ -382,6 +385,17 @@ class BridgeServicesMixin:
             state_value["block_badge"] = BLOCK_LABELS[type_value]
         state_value["own"] = self._own_run(state_value.get("start"))
         return state_value
+
+    @staticmethod
+    def _name_phases(state_value: dict) -> None:
+        """START und ABSCHLUSS heissen im Live-Run wie im Editor, nicht INIT und END."""
+        for phase in state_value.get("phases") or []:
+            if isinstance(phase, dict) and phase.get("kind") in PHASE_LOG_NAMES:
+                phase["name"] = PHASE_KIND_NAMES[phase["kind"]]
+        started = str(state_value.get("started_from") or "")
+        for kind, name in PHASE_LOG_NAMES.items():
+            if started.startswith(name + " "):
+                state_value["started_from"] = PHASE_KIND_NAMES[kind] + started[len(name):]
 
     # Wann dieses Fenster zuletzt einen Start abgeschickt hat (time.time()).
     _start_sent: Optional[float] = None
@@ -553,8 +567,10 @@ class BridgeServicesMixin:
             # Ein Zeitplan zählt nicht: er startet Stunden später, und dann
             # gilt dasselbe wie für jeden Start, den man nicht gerade gedrückt hat.
             self._start_sent = time.time()
-        text = {"start": f"'{self.board.name}' gestartet.",
-                "start_manual": f"'{self.board.name}' im Schrittmodus gestartet.",
+        # „wird“: ob drüben wirklich etwas anläuft, sagt erst der Laufstatus —
+        # oder die Absage (`command_answer`).
+        text = {"start": f"„{self.board.name}“ wird gestartet.",
+                "start_manual": f"„{self.board.name}“ wird im Schrittmodus gestartet.",
                 "stop": "Stopp geschickt.",
                 "pause": "Pause umgeschaltet.",
                 "skip": "Aktuelle Wartezeit wird übersprungen.",
@@ -562,28 +578,36 @@ class BridgeServicesMixin:
                 "finish": "Zyklus wird sauber abgeschlossen.",
                 "manual": "Manueller Modus umgeschaltet.",
                 "manual_action": "Entscheidung geschickt.",
-                "schedule": f"Start für '{self.board.name}' geplant."}[command]
-        return self._report(text)
+                "schedule": f"Start für „{self.board.name}“ wird geplant."}[command]
+        return self._report(text, "info")
+
+    def _prepare_execution(self, steps) -> Optional[dict]:
+        """Der Hauptprozess lädt von Platte. Der geprüfte Stand muss noch derselbe sein."""
+        if self._scan_dirty:
+            return self._report("Zuerst die Scans speichern.", "warn")
+        if gap := self._stops_start(steps):
+            return self._report(gap, "warn")
+        if self._dirty:
+            answer = self.save()
+            # Auch eine offene Rückfrage zum Überschreiben verhindert den Start.
+            if self._dirty:
+                return answer
+        if not self.filepath.is_file():
+            return self._report("Erst speichern — die Datei gibt es noch nicht.", "warn")
+        if self._changed_externally(self.filepath):
+            return self._report("Sequenz wurde ausserhalb geändert. Bitte zuerst neu laden.", "warn")
+        return None
 
     def _run_arguments(self, command: str, data: dict) -> tuple[dict, Optional[dict]]:
         """Was ein Lauf-Befehl mitbekommt — oder die Antwort, warum er nicht geht."""
         arguments: dict = {}
         if command in ("start", "start_manual", "schedule"):
-            if self._dirty:
-                state_value = self.save()
-                # Gestartet wird nur, was auch auf der Platte steht. Hier stand
-                # `kind == "err"` — und die Rueckfrage „Ausserhalb geaendert" ist
-                # kein Fehler: `save()` gab die Momentaufnahme mit der Frage
-                # zurueck, der Start lief trotzdem los (mit der Datei von der
-                # Platte, also der ALTEN Fassung), und weil `snapshot()` die
-                # Frage dabei verbraucht hat, sah die Seite den Dialog nie.
-                # Massstab ist deshalb `_dirty`: solange es gesetzt ist, wurde
-                # nicht geschrieben, und die Antwort traegt Fehler oder Frage.
-                if self._dirty:
-                    return arguments, state_value
-            if not self.filepath.exists():
-                return arguments, self._report(
-                    "Erst speichern — die Datei gibt es noch nicht.", "warn")
+            steps = [s for lane in self.board.lanes for s in lane.steps]
+            if not steps:
+                return arguments, self._report("Noch keine Blöcke zum Starten.", "warn")
+            refusal = self._prepare_execution(steps)
+            if refusal is not None:
+                return arguments, refusal
             arguments = {"file": str(self.filepath), "sequence": self.board.name}
         if command == "schedule":
             time_value = str(data.get("time") or "").strip()
@@ -630,7 +654,7 @@ class BridgeServicesMixin:
             return self._report("Befehl konnte nicht abgelegt werden.", "err")
         return self._report(f"Maus zu #{point.id} ({point.x},{point.y}) — im Spiel nachsehen.")
 
-    def _selected_position(self) -> Optional[dict]:
+    def _selected_position(self, command: str) -> Optional[dict]:
         """Datei und Position des einen gewählten Blocks — nach dem Speichern.
 
         Gesendet werden nur Datei und Position, nicht ein frei konstruierter
@@ -642,10 +666,13 @@ class BridgeServicesMixin:
         lane, row, step = self._single()
         if step is None or lane is None or row is None:
             return None
-        if self._dirty:
-            state_value = self.save()
-            if self._dirty:
-                return {"snapshot": state_value}
+        steps = [step] if command == "block_test" else []
+        if command == "start_from":
+            lanes = self.board.lanes[self.board.position(lane):]
+            steps = lane.steps[row:] + [s for other in lanes[1:] for s in other.steps]
+        refusal = self._prepare_execution(steps)
+        if refusal is not None:
+            return {"snapshot": refusal}
         loop_index = ([ln for ln in self.board.lanes if ln.kind == "loop"].index(lane)
                       if lane.kind == "loop" else -1)
         return {"file": str(self.filepath), "phase": lane.kind,
@@ -653,7 +680,7 @@ class BridgeServicesMixin:
 
     def block_test(self, data: Optional[dict] = None) -> dict:
         """Führt den gewählten Block einmal im Hauptprozess aus."""
-        position = self._selected_position()
+        position = self._selected_position("block_test")
         if position is None:
             return self._report("Bitte genau einen Block wählen.", "warn")
         if "snapshot" in position:
@@ -671,7 +698,7 @@ class BridgeServicesMixin:
         übersprungen, wenn der Block in einer Loop-Phase liegt. Der Einstieg
         gilt für diesen einen Start.
         """
-        position = self._selected_position()
+        position = self._selected_position("start_from")
         if position is None:
             return self._report("Bitte genau einen Block wählen.", "warn")
         if "snapshot" in position:
@@ -681,8 +708,8 @@ class BridgeServicesMixin:
             return self._report("Start konnte nicht gesendet werden.", "err")
         self._start_sent = time.time()
         lane, row, _step = self._single()
-        return self._report(f"'{self.board.name}' gestartet ab {lane.name} · Block {row + 1} "
-                            f"— alles davor wird übersprungen.")
+        return self._report(f"„{self.board.name}“ wird ab {lane.name} · Block {row + 1} "
+                            f"gestartet.", "info")
 
     def block_record_start(self, data: Optional[dict] = None) -> dict:
         """Startet eine Aufnahme, die genau HINTER dem gewählten Block landet.
@@ -694,7 +721,7 @@ class BridgeServicesMixin:
         Sinn und wird im Hauptprozess abgelehnt, denn eingefügt wird immer in
         genau eine bestehende Phase.
         """
-        position = self._selected_position()
+        position = self._selected_position("record_from")
         if position is None:
             return self._report("Bitte genau einen Block wählen.", "warn")
         if "snapshot" in position:
@@ -735,6 +762,13 @@ class BridgeServicesMixin:
             return {}, "config.json enthält kein Objekt."
         return raw, ""
 
+    def llm_statistics(self, data: Optional[dict] = None) -> dict:
+        """Gespeicherte Einstellungen und Zähler beider Prozesse."""
+        from ...config import CONFIG
+        from ...llm_stats import read
+        from ...llm_vision import _DEFAULT_MODELS
+        return read(CONFIG.llm_provider, CONFIG.llm_model or _DEFAULT_MODELS.get(CONFIG.llm_provider))
+
     def config_read(self, data: Optional[dict] = None) -> dict:
         """Werte, Standardwerte, Abschnitte und Beschreibungen in einem Rutsch.
 
@@ -767,27 +801,27 @@ class BridgeServicesMixin:
     def _catalog_state(path: str) -> str:
         """Umfang und Alter der Katalog-Datei — als ein Satz fuer die Ansicht.
 
-        Gelesen wird die Datei selbst und nicht `load_catalog()`: der Zeitpunkt
-        steht als `_erzeugt` drin, und der `Catalog` traegt nur Items und
-        Gegner. Ein Fehler ist hier kein Fehlerfall, sondern eine Auskunft —
-        „Datei fehlt" ist genau das, was man wissen will, wenn der Knopf
-        scheinbar nichts bewirkt hat.
+        `catalog_data` wählt dieselben Quellen wie die Benennung im Scan und
+        liefert außerdem den Zeitstempel und die Anzahl der Gegner.
         """
-        import json
         from datetime import datetime, timezone
+        from ...catalog import catalog_data, catalog_path
+        path = catalog_path(path)
         if not path:
             return ""
         file = Path(path)
         if not file.exists():
             return "Datei fehlt — noch nicht geholt?"
         try:
-            raw = json.loads(file.read_text(encoding="utf-8"))
+            raw, from_market = catalog_data(path)
         except (OSError, ValueError) as e:
             return f"nicht lesbar ({e})"
         count = len(raw.get("items") or {})
         enemy = len(raw.get("gegner") or [])
         when = str(raw.get("_erzeugt") or "")
         parts = [f"{count} Items", f"{enemy} Gegner"]
+        if from_market:
+            parts.append("aus der Marktanalyse")
         try:
             # `_erzeugt` steht in UTC (…Z). Angezeigt wird Ortszeit — ein
             # Zeitstempel, den man mit der eigenen Uhr vergleichen soll, darf
@@ -958,20 +992,24 @@ class BridgeServicesMixin:
         return {"ok": True, "kind": kind, "message": f"{message}. Eingetragen: {target}",
                 "path": str(target)}
 
-    def command_pending(self, data: Optional[dict] = None) -> bool:
-        """Liegt der letzte Befehl noch im Briefkasten?
+    def command_answer(self, data: Optional[dict] = None) -> dict:
+        """Was aus dem letzten Befehl wurde: liegt er noch, wurde er abgelehnt?
 
-        Die einzige Rückmeldung über den Hauptprozess: er leert den Kasten beim Lesen.
-        Liegt der Befehl später noch da, hört niemand zu. Fragt nur, ändert nichts.
+        `pending`: der Hauptprozess leert den Briefkasten beim Lesen; liegt der
+        Befehl später noch da, hört niemand zu. `refused` ist seine Begründung.
+        Fragt nur, ändert nichts.
         """
-        from ...mailbox import COMMAND_PATH
+        from ...mailbox import COMMAND_PATH, read_refusal
         try:
-            return COMMAND_PATH.exists()
+            pending = COMMAND_PATH.exists()
         except OSError:
-            return False
+            pending = False
+        return {"pending": pending, "refused": read_refusal()}
 
     def load(self, data: dict) -> dict:
         """Öffnet eine gespeicherte Sequenz. Fragt bei ungespeicherten Änderungen."""
+        if self._scan_dirty:
+            return self._report("Zuerst die Scans speichern.", "warn")
         name = (data or {}).get("name") or ""
         if not name:
             return self._report("Keine Sequenz gewählt.", "warn")
@@ -1004,6 +1042,8 @@ class BridgeServicesMixin:
 
     def new(self, data: Optional[dict] = None) -> dict:
         """Legt eine leere Sequenz an (noch ohne Datei auf Platte)."""
+        if self._scan_dirty:
+            return self._report("Zuerst die Scans speichern.", "warn")
         if self._dirty and not (data or {}).get("discard"):
             self._ask = {"kind": "new", "target": "",
                            "title": "Ungespeicherte Änderungen",
@@ -1108,10 +1148,11 @@ class BridgeServicesMixin:
         Repariert ist der Fall dort, wo er kaputt war — `execute_step` überspringt so
         einen Block mit Ansage. Gemeldet wird er hier trotzdem.
 
-        Stufen: Rückfrage bei einer Fremdänderung → Ordner umbenennen
-        (`_save_move_folder`) → schreiben (bei Fehler zurückbenennen) → Stand
-        merken.
+        Geänderte Scans und ihre Punkte gehören immer in denselben Speicherstand.
         """
+        return self._save_document(data or {}, include_scans=self._scan_dirty)
+
+    def _save_document(self, data, *, include_scans):
         if not (self.board.name or "").strip():
             # Der Name ist etwas anderes: er IST der Dateiname. Ohne ihn gibt es
             # kein Ziel, das Speichern ist nicht unvollstaendig, sondern unmoeglich.
@@ -1140,56 +1181,54 @@ class BridgeServicesMixin:
         if any(t.filepath.resolve() == new.resolve() or t.board.name == self.board.name
                for t in self._tabs.values()):
             return self._report("Ziel ist in einem anderen Reiter geöffnet.", "err")
+        if include_scans:
+            self._scan_configs_load()
         try:
-            self._archive_before_save(old)
+            moved = self._write_document(old, new, data, include_scans)
         except (OSError, ValueError, TypeError) as exc:
-            return self._report(f"Nicht gespeichert. Sicherung fehlgeschlagen. {exc}", "err")
-        moved = self._save_move_folder(old, new)
-        if isinstance(moved, dict):
-            return moved
+            return self._report(f"Nicht gespeichert. {exc}", "err")
+        return self._save_done(new, moved)
+
+    def _write_document(self, old, new, data, include_scans):
+        from ...persistence.transactions import sequence_transaction
+        new_folder = new.parent
+        if old != new and new_folder.exists():
+            raise FileExistsError(f"Ordner '{new_folder.name}' existiert bereits.")
+        self._archive_before_save(old)
 
         sequence = board_to_sequence(self.board)
         sequence.points = palette_to_points(self.points)
-        if not save_sequence_file(sequence, new):
-            if moved:
-                try:
-                    new.parent.rename(old.parent)
-                except OSError:
-                    pass
-            return self._report("Speichern fehlgeschlagen!", "err")
-        return self._save_done(new, moved)
-
-    def _save_move_folder(self, old: Path, new: Path):
-        """Beim Umbenennen den Sequenzordner mitnehmen. True = verschoben,
-        False = nichts zu verschieben, sonst die Absage als Meldung.
-
-        Der Ordner ist die Besitzeinheit. Beim Umbenennen wandern deshalb
-        Scans, Vorlagen und Bilder gemeinsam mit der Sequenz.
-        """
-        if new == old:
+        if not include_scans and old == new:
+            if not save_sequence_file(sequence, new):
+                raise OSError("Speichern fehlgeschlagen!")
             return False
-        old_folder, new_folder = old.parent, new.parent
-        # **Die Pruefung gilt fuer JEDES Umbenennen, nicht nur fuer eines mit
-        # alter Datei.** Sie stand im Zweig `old.exists()` — eine frisch
-        # angelegte, nie gespeicherte Sequenz kam daran vorbei: „Neu", den Namen
-        # einer vorhandenen eintippen, Speichern, und deren sequence.json war
-        # ueberschrieben (Schritte und Punkte weg, gemeldet als „Gespeichert").
-        if new_folder.exists():
-            return self._report(
-                f"Nicht gespeichert: Ordner '{new_folder.name}' existiert bereits.", "err")
-        # Verschoben wird, sobald es den alten ORDNER gibt: auch eine nie
-        # gespeicherte Sequenz kann dort schon gemerkte Bildschirme haben. Aber
-        # nur ein eigener Unterordner von `sequences/` — bei einem flachen Pfad
-        # (`sequences/x.json`) waere der „alte Ordner" der Sequenzordner selbst.
-        own_folder = (old_folder.is_dir() and old_folder.resolve().parent
-                      == Path(self.sequences_dir).resolve())
-        if not own_folder:
-            return False
-        try:
-            old_folder.rename(new_folder)
-        except OSError as error:
-            return self._report(f"Sequenzordner konnte nicht umbenannt werden: {error}", "err")
-        return True
+
+        with sequence_transaction(old.parent, new_folder) as staged:
+            moved = old != new and old.parent.is_dir() and old.parent.parent.resolve() == new_folder.parent.resolve()
+            # Erneut unter der Schreibsperre prüfen. Während der Sicherung
+            # kann der Hauptprozess noch Punkte oder gelernte Scans ablegen.
+            foreign = self._disk_changed_externally()
+            self._check_save_conflict(old, data, include_scans and foreign)
+            if not save_sequence_file(sequence, staged / "sequence.json"):
+                raise OSError("Speichern fehlgeschlagen!")
+            if include_scans:
+                self._write_scans(staged)
+
+        if include_scans:
+            self._scans_saved()
+        if include_scans or not foreign:
+            # Die Arbeitskopie hat neue Datei-IDs. Bei einem bereits erkannten
+            # Konflikt behalten wir dagegen den geladenen Vergleichsstand.
+            self.filepath = new
+            self._disk = self._disk_state()
+        return moved
+
+    def _check_save_conflict(self, old, data, foreign_scans):
+        if foreign_scans and not data.get("force_scans"):
+            raise ValueError("Scans wurden ausserhalb geändert. Wähle im Scans-Reiter, "
+                             "welchen Stand du behalten willst.")
+        if self._changed_externally(old) and not data.get("force"):
+            raise ValueError("Sequenz wurde ausserhalb geändert.")
 
     def _save_done(self, new: Path, moved: bool) -> dict:
         """Nach dem Schreiben: Pfad, gemerkter Stand, „zuletzt benutzt“, Meldung."""
@@ -1208,8 +1247,7 @@ class BridgeServicesMixin:
             else f"Gespeichert: {new.name}"
         empty = self._scan_without_name()
         if empty:
-            return self._report(f"{text} — {empty} hat noch keine Konfiguration "
-                               f"und wird übersprungen.", "warn")
+            return self._report(f"{text}. Scan fehlt: {empty}", "warn")
         return self._report(text)
 
     def _changed_externally(self, target) -> str:

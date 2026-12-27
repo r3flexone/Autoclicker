@@ -273,13 +273,19 @@ def run_ctx(conn: sqlite3.Connection, timestamp: datetime | None = None, *,
 # ---------------------------------------------------------------
 
 def write_items(conn: sqlite3.Connection, run_id: int, lines: list) -> int:
-    """Eine Zeile je Item: Preise, Volumen, NPC-Preis, Kosten, Gold/h, Weg, Rang, Warnungen."""
+    """Eine Zeile je Item: Preise, Volumen, NPC-Preis, Kosten, Gold/h, Weg, Rang, Warnungen.
+
+    Die Analyse rechnet ohne Gebot oder Angebot mit 0. In der Historie steht dort
+    nichts: eine 0 zoege den Tageswert herunter und saehe im Vergleich wie ein
+    Preissturz aus.
+    """
     if not lines:
         return 0
     tag = _day_of_run(conn, run_id)
     data = [
-        (run_id, tag) + tuple(_number(z.get(s)) if s not in ("item", "skill", "verkaufsweg", "warnungen")
-                              else _text_value(z.get(s)) for s in ITEM_COLUMNS)
+        (run_id, tag) + tuple(_text_value(z.get(s)) if s in ("item", "skill", "verkaufsweg", "warnungen")
+                              else (_number(z.get(s)) or None) if s in ("bid", "ask")
+                              else _number(z.get(s)) for s in ITEM_COLUMNS)
         for z in lines
     ]
     placeholder = ",".join("?" * (len(ITEM_COLUMNS) + 2))

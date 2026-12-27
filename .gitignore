@@ -60,6 +60,7 @@ config.json
 # Sekundenbruchteile, wird beim Lesen geleert. Aus denselben Gruenden hier oben
 # wie .run.json.
 .command.json
+.command-answer.json
 
 # Fernstart ueber Discord (autoclicker/remote/): die Freigaben samt Bot-Token
 # gehoeren nur diesem PC - nie ins Repo, nie in ein Export-Buendel. Daneben

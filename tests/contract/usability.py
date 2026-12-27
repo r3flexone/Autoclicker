@@ -168,7 +168,7 @@ try:
     check("die Rangzeile oeffnet den Block", 'jumpButton(target, "Block öffnen")' in _web
           and "(B.targets || {})[name]" in _web)
     check("die Warnmarke auf der Karte ist eine Sprungmarke",
-          'class: "badge-small warn jump"' in _web and "focus: 'select[data-key=\"scan\"]'" in _web
+          'class: "badge-small warn jump"' in _web and "focus: block.focus" in _web
           and "if (key) s.dataset.key = key;" in _web)
 
     # ------------------------------------------------------------------
@@ -287,8 +287,8 @@ try:
     _table = _web[_web.index("function shortcutTable"):_web.index("function toggleShortcuts")]
     _keyboard = _web[_web.index("function keyboard(e)"):]
     _used = set(re.findall(r'e\.key(?:\.toLowerCase\(\))? === "(\w+)"', _keyboard))
-    _named = {"s": "STRG S", "z": "STRG Z", "y": "STRG Y", "d": "STRG D", "t": "T",
-              "Delete": "ENTF", "Escape": "ESC", "ArrowUp": "ALT ↑", "ArrowDown": "ALT ↓"}
+    _named = {"s": "STRG+S", "z": "STRG+Z", "y": "STRG+Y", "d": "STRG+D", "t": "T",
+              "Delete": "ENTF", "Escape": "ESC", "ArrowUp": "ALT+↑", "ArrowDown": "ALT+↓"}
     _missing = [k for k in _used if k in _named and _named[k] not in _table]
     check(f"jedes Kuerzel aus keyboard() steht in der Tafel ({_missing or 'alle'})",
           not _missing)

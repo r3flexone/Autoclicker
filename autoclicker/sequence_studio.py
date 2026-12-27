@@ -119,7 +119,8 @@ def _resolve_sequence(name: str) -> tuple[Sequence, Path]:
     Sequenz auf der vollen Datei. Ohne Namen kommt die zuletzt geöffnete oder
     gespeicherte — ein leeres Fenster ist fast nie das, was man wollte.
     """
-    ensure_sequences_dir()
+    from .persistence.transactions import recover_pending
+    recover_pending(ensure_sequences_dir())
     if name:
         for seq_name, path in list_available_sequences():
             if seq_name == name or path.parent.name == sanitize_filename(name):

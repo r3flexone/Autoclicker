@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Optional, TYPE_CHECKING
@@ -17,7 +18,7 @@ from typing import Optional, TYPE_CHECKING
 if TYPE_CHECKING:
     from .models import AutoClickerState
 
-from .persistence import save_item_scan, save_boss_scan, save_icon_scan
+from .persistence import save_item_scan, save_boss_scan, save_icon_scan, transactions
 from .utils import atomic_write, compact_json, sanitize_filename
 
 logger = logging.getLogger("autoclicker")
@@ -652,6 +653,12 @@ class _ImportTransaction:
         if target.exists():
             if merge:
                 raise FileExistsError(f"Sequenzordner inzwischen belegt: {target}")
+            # Die Rücktauschkopie unter „vorher“ entfällt nach dem Import.
+            # Erst nach der dauerhaften Sicherung darf der alte Ordner weichen.
+            try:
+                transactions.backup_sequence(target)
+            except (OSError, ValueError) as exc:
+                raise OSError(f"Sicherung von '{target.name}' fehlgeschlagen: {exc}") from exc
             target.rename(previous)
         self.moves.append((target, staged, previous, identity))
         staged.rename(target)
@@ -1004,7 +1011,9 @@ def import_bundle(state: 'AutoClickerState', filepath: str,
                     "Bundle aus einer aelteren Fassung (vor den Sequenzordnern) — "
                     "es laesst sich nicht mehr einlesen. Die Sequenz im Studio neu "
                     "bauen; das ist inzwischen billiger als der Umweg.")
-            with _ImportTransaction() as transaction:
+            from .persistence import ensure_sequences_dir
+            lock = transactions.sequence_write_lock(ensure_sequences_dir()) if import_sequences else nullcontext()
+            with lock, _ImportTransaction() as transaction:
                 return _import_sequence_bundle(
                     state, zf, names, transform, import_sequences, import_config, merge, transaction)
 

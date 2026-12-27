@@ -151,6 +151,18 @@ def run():
         groups = f.count(".cfg-group")
         expect(groups >= 10, f"die Einstellungen stehen nicht auf einer Seite: {groups} Abschnitte")
 
+        # Ein Entwurf gilt noch nicht: der Reiter sagt es auch von anderswo.
+        tab = '.tab[data-view="settings"]'
+        expect(f.count(tab + ".pending") == 0, "der Reiter meldet Änderungen, die es nicht gibt")
+        f.page.evaluate("cfgSet('click_move_delay', 0.5)")
+        f.tab("editor")
+        expect(f.count(tab + ".pending") == 1, "ein ungespeicherter Entwurf ist von aussen unsichtbar")
+        expect(f.page.get_attribute(tab, "title") == "1 Änderung nicht gespeichert",
+               f"und der Hinweis fehlt: {f.page.get_attribute(tab, 'title')!r}")
+        f.tab("settings")
+        f.click_text("#cfg-right button", "Änderungen verwerfen")
+        expect(f.count(tab + ".pending") == 0, "nach dem Verwerfen bleibt die Marke stehen")
+
         error.extend(f.error)
     return error
 

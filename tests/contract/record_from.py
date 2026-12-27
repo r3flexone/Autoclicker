@@ -174,7 +174,7 @@ _watch_s = _web_s[_web_s.index("function watchInsertRecording"):]
 _watch_s = _watch_s[:_watch_s.index("\nfunction ", 1)]
 check("der Waechter laedt erst neu, wenn 'busy' weg ist",
       "status.busy" in _watch_s
-      and _watch_s.index("status.busy") < _watch_s.index('call("load"'))
+      and _watch_s.index("status.busy") < _watch_s.index('switchSequence("load"'))
 
 # =============================================================================
 section("mark_phase lehnt eine neue Grenze waehrend der Einfuegung ab")
@@ -215,7 +215,7 @@ try:
     with _cl.redirect_stdout(_buf5):
         _hnd.command_record_from(_st5, _args)
     check("laeuft der Klicker, wird die Einfuege-Aufnahme abgelehnt",
-          _st5.recording_insert is None and "Läuft bereits" in _buf5.getvalue())
+          _st5.recording_insert is None and "Es läuft bereits" in _buf5.getvalue())
 
     _st6 = _ST()
     _st6.recording_active = True

@@ -1,5 +1,6 @@
 """Öffnen, Pflegen und Speichern von Item-Scan-Konfigurationen."""
 
+from copy import copy
 import time
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -8,7 +9,7 @@ from ...models import ItemScanConfig
 from ...utils import sanitize_filename
 from .scan_contract import (
     KIND_ITEM, KIND_SCAN, KIND_SLOT, clean_scan_name, free_scan_name,
-    rename_references, scan_name_taken,
+    scan_name_taken, scan_users,
 )
 
 
@@ -125,43 +126,29 @@ class ScanLibraryMixin:
         clash = scan_name_taken(new, self.scans, old=cfg.name)
         if clash:
             return self._scan_report(f"'{clash}' gibt es schon.", "warn")
-        self._remember(f"Scan '{cfg.name}' umbenannt")
         old = cfg.name
+        self._remember(f"Scan '{old}' umbenannt", rename=("item", old, new))
         self.scans = {(new if k == old else k): v for k, v in self.scans.items()}
         cfg.name = new
         self.scan_name = new
         if self.open_scan == old:
             self.open_scan = new
-        # Der Name IST die Referenz, und sie steht an ZWEI Stellen: im
-        # Schritt und als Fallback-Scan eines Boss-Scans, den
-        # `runtime/steps.py` bei „kein Boss erkannt" wirklich ausfuehrt.
-        # Ohne die zweite lief der Fallback nach dem Umbenennen ins Leere.
-        rename_references(self.board, "item", old, new)
-        for boss_cfg in getattr(self, "boss_scans", {}).values():
-            if boss_cfg.default_scan == old:
-                boss_cfg.default_scan = new
-        return self._scan_rename_files(old, new)
-
-    def _scan_rename_files(self, old: str, new: str) -> dict:
-        """Erinnerungsbild mitnehmen, alte Datei weg — ausser es ist dieselbe."""
-        # **Nur Schreibweise geändert = dieselbe Datei.** Aus `item_scan_raid`
-        # wird „Item Scan Raid", und beide heissen `item_scan_raid.json`:
-        # die alte Datei zu löschen hiesse, die einzige zu löschen.
-        if sanitize_filename(old) == sanitize_filename(new):
-            return self._scan_changed(f"'{old}' heisst jetzt '{new}'.")
-        # Das Erinnerungsbild gehört zum Scan, nicht zum Dateinamen.
-        try:
-            self._photo_path(old).replace(self._photo_path(new))
-        except OSError:
-            pass
-        old_path = self.filepath.parent / "item_scans" / f"{sanitize_filename(old)}.json"
-        try:
-            old_path.unlink(missing_ok=True)
-        except OSError:
-            return self._scan_report(
-                f"'{old}' wurde umbenannt, die alte Datei blieb liegen.", "warn")
-        self._disk_track(old_path)
+        self._scan_rename("item", old, new)
+        for owner, field, _ in self._boss_scan_references(old):
+            setattr(owner, field, new)
         return self._scan_changed(f"'{old}' heisst jetzt '{new}'.")
+
+    def _boss_scan_references(self, name):
+        """Ein Boss kann einen Item-Scan als Aktion oder als Fallback aufrufen."""
+        for cfg in self.boss_scans.values():
+            if cfg.default_scan == name:
+                yield cfg, "default_scan", f"Boss-Scan '{cfg.name}'"
+            for boss in cfg.bosses:
+                if boss.action_scan == name:
+                    yield boss, "action_scan", f"Boss '{boss.name}' in '{cfg.name}'"
+        for boss in self.boss_library:
+            if boss.action_scan == name:
+                yield boss, "action_scan", f"Boss '{boss.name}' in der Bibliothek"
 
     def _scan_set_tolerance(self, cfg, name: str, value) -> dict:
         try:
@@ -255,24 +242,16 @@ class ScanLibraryMixin:
         name = str((data or {}).get("name") or "")
         if name not in self.scans:
             return self._scan_report("Kein Scan gewählt.", "warn")
-        # STRG+Z holt die Konfiguration zurück, nicht die Dateien: die JSON
-        # schreibt das nächste Speichern neu, der gemerkte Screenshot ist weg.
-        self._remember(f"Scan '{name}' gelöscht (Bild bleibt weg)")
+        self._remember(f"Scan '{name}' gelöscht")
         del self.scans[name]
         self.scan_name = ""
         if self.open_scan == name:
             self.open_scan = ""
-        try:
-            self._photo_path(name).unlink(missing_ok=True)
-        except OSError:
-            pass
+            self._scan_working_set("")
         path = self.filepath.parent / "item_scans" / f"{sanitize_filename(name)}.json"
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            return self._scan_report(f"'{name}' entfernt, die Datei blieb liegen.", "warn")
-        self._disk_track(path)
-        return self._scan_report(f"Scan '{name}' gelöscht.", "warn")
+        users = scan_users(self.board, "item", name)
+        users.extend(who for _, _, who in self._boss_scan_references(name))
+        return self._file_gone(path, f"Scan '{name}'", users)
 
     # --------------------------------------------------------------- Sichern
 
@@ -292,19 +271,7 @@ class ScanLibraryMixin:
         Danach erfährt der Hauptprozess davon (Briefkasten-Befehl `data`) —
         sonst arbeitete er bis zum nächsten `CTRL+ALT+L` mit dem alten Stand.
         """
-        from ...persistence import save_item_scan
-
-        self._scan_configs_load()
-        if self._disk_changed_externally() and not (data or {}).get("force_scans"):
-            return self._scan_report(
-                "Scans wurden ausserhalb geändert. Wähle im Scans-Reiter, "
-                "welchen Stand du behalten willst.", "err")
-
-        # Scan-Aktionen können neue Sequenzpunkte anlegen, ohne einen Ablaufblock
-        # zu verändern. Darum muss derselbe Knopf zuerst auch `sequence.json`
-        # schreiben. Beim Umbenennen verschiebt `save()` den Ordner und laesst
-        # die Scan-Objekte im Speicher stehen — sie landen unten im neuen.
-        sequence_answer = self.save(data)
+        sequence_answer = self._save_document(data or {}, include_scans=True)
         if sequence_answer.get("question"):
             return self._scan_report(
                 "Sequenz wurde ausserhalb geändert — zuerst im Sequenz-Reiter entscheiden.",
@@ -315,34 +282,62 @@ class ScanLibraryMixin:
                 sequence_status.get("text") or "Sequenz konnte nicht gespeichert werden.",
                 "err")
 
-        self._sync_objects()
-        error = self._save_scan_files(self.scans, save_item_scan, "item_scans")
-        error.extend(self._detection_save())
-        if error:
-            return self._scan_report("Nicht geschrieben: " + ", ".join(error), "err")
-
-        self._scan_dirty = False
-        from ...mailbox import send_command
-        send_command("data_reload")
+        if self._scan_dirty:
+            return self._scan_report("Slots oder Items ohne offenen Scan sind noch ungespeichert.", "warn")
         return self._scan_report(
             f"{len(self.slots)} Slot(s), {len(self.items)} Item(s), "
             f"{len(self.scans)} Item-Scan(s), {len(self.boss_scans)} Boss-Scan(s), "
             f"{len(self.icon_scans)} Icon-Scan(s) gespeichert.")
 
-    def _save_scan_files(self, configs: dict, saver, folder: str) -> list:
-        """Schreibt jede Scan-Datei und aktualisiert nur erfolgreiche Schreibstände."""
+    def _write_scans(self, staged: Path) -> None:
+        """Keine Änderung an den geladenen Dateiständen vor dem Ordnerwechsel."""
+        from ...persistence import save_item_scan
+        self._sync_objects()
+        errors = self._save_scan_files(self.scans, save_item_scan, staged / "item_scans")
+        errors.extend(self._detection_save(staged))
+        if errors:
+            raise OSError("Nicht geschrieben: " + ", ".join(errors))
+        self._remove_retired_scans(staged)
+
+    def _scans_saved(self):
+        from ...mailbox import send_command
+        self._retired_scans.clear()
+        self._scan_renames.clear()
+        for configs in (self.scans, self.boss_scans, self.icon_scans):
+            for cfg in configs.values():
+                cfg.owner_sequence = self.board.name
+        # Ein freier Arbeitsbestand hat noch keine Datei. Beim Umbenennen
+        # der Sequenz muss er als ungespeicherter Entwurf erhalten bleiben.
+        self._scan_dirty = self.open_scan not in self.scans and bool(self.slots or self.items)
+        send_command("data_reload")
+
+    def _remove_retired_scans(self, staged: Path) -> None:
+        """Fotos mitnehmen und nur bekannte, nicht mehr benutzte Dateien entfernen."""
+        images = staged / "bilder"
+        for kind, old, new in self._scan_renames:
+            if kind == "item" and sanitize_filename(old) != sanitize_filename(new):
+                source = images / f"{sanitize_filename(old)}.png"
+                if source.is_file():
+                    source.replace(images / f"{sanitize_filename(new)}.png")
+        for kind, stem in self._retired_scans - self._scan_files():
+            relative = Path(f"{kind}_scans") / f"{stem}.json"
+            if str(self.filepath.parent / relative) in self._disk:
+                (staged / relative).unlink(missing_ok=True)
+            if kind == "item":
+                (images / f"{stem}.png").unlink(missing_ok=True)
+
+    def _save_scan_files(self, configs: dict, saver, folder: Path) -> list:
+        """Der Schreiber darf Besitzer und Prüfsumme nur in der Kopie ändern."""
         errors = []
-        for cfg in configs.values():
-            path = self.filepath.parent / folder / f"{sanitize_filename(cfg.name)}.json"
-            label = f"{folder}/{cfg.name}.json"
+        for original in configs.values():
+            cfg = copy(original)
             cfg.owner_sequence = self.board.name
             try:
-                if saver(cfg):
-                    self._disk_track(path)
-                else:
-                    errors.append(label)
+                if saver(cfg, folder=folder):
+                    continue
             except (OSError, ValueError):
-                errors.append(label)
+                pass
+            errors.append(f"{folder.name}/{cfg.name}.json")
         return errors
 
     def scan_rescue_write(self) -> Optional["ScanRescue"]:

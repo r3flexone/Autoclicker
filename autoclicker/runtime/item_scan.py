@@ -26,8 +26,9 @@ from ..models import (
 from ..editors.scan_services import (
     crop_screen_region, map_point_between_rects, map_region_between_rects,
 )
+from ..catalog import load_catalog
 from ..session_log import log_event
-from ..utils import col, err, dbg, info, warn
+from ..utils import col, err, dbg, info, warn, without_counter
 from ..winapi import set_cursor_pos, get_screen_center, resolve_window
 from .actions import safe_click, wait_while_paused
 from .debug import is_log_debug
@@ -214,6 +215,13 @@ class ScanSession:
         self.window = None
 
 
+def _scan_failed(report) -> list:
+    """Die Trefferliste bleibt leer, aber der Block darf kein ELSE auslösen."""
+    if report is not None:
+        report.failed = True
+    return []
+
+
 def execute_item_scan(state: AutoClickerState, scan_name: str, mode: str = SCAN_MODE_ALL,
                       slots_override: list = None, session: ScanSession = None,
                       report=None) -> list:
@@ -235,20 +243,20 @@ def execute_item_scan(state: AutoClickerState, scan_name: str, mode: str = SCAN_
     zurück — hier steht nur noch die Reihenfolge."""
     plan = _plan_scan(state, scan_name)
     if plan is None:
-        return []
+        return _scan_failed(report)
     slots_to_scan = _slot_order(plan, slots_override)
     debug = is_log_debug(state)
     _park_once(state, session)
 
     source = _window_source(state, scan_name, plan, session, debug)
     if source is None:
-        return []
+        return _scan_failed(report)
     window_image, window_rect = source
     if window_image is not None:
         slots_to_scan = _slots_in_window(
             scan_name, slots_to_scan, plan.window_reference or window_rect, window_rect)
         if slots_to_scan is None:
-            return []
+            return _scan_failed(report)
 
     if report is not None and report.frame is None:
         # EINMAL je Block und VOR dem ersten Slot: im Immediate-Modus ruft der
@@ -284,6 +292,7 @@ def _scan_slots(state: AutoClickerState, scan_name: str, plan: '_ScanPlan',
 
         img = _slot_image(slot, window_image, window_rect, debug)
         if img is None:
+            _scan_failed(report)
             continue
         item = _best_item(state, plan.items, img, plan.color_tolerance, debug)
         if item is not None:
@@ -579,7 +588,10 @@ def _learn_unknown_slot_item(state: AutoClickerState, slot, img, debug: bool,
     if not _store_learned_template(state, config, item, masked, templates_folder):
         return
 
-    _save_learned(config)
+    if not _save_learned(config):
+        _discard_learned_item(state, config, item)
+        _discard_learned_template(templates_folder / item.template)
+        return
     print(col(f"[AUTO-LERNEN] Neues Item '{item.name}' aus {slot.name} in Scan "
               f"'{config.name}' geparkt (Kategorie 'Auto', aus — im Studio "
               "einschalten)", "green"))
@@ -641,7 +653,12 @@ def _add_learned_variant(state: AutoClickerState, config, known_item, img, maske
     with state.lock:
         if template_file not in known_item.template_variants:
             known_item.template_variants.append(template_file)
-    _save_learned(config)
+    if not _save_learned(config):
+        with state.lock:
+            if template_file in known_item.template_variants:
+                known_item.template_variants.remove(template_file)
+        _discard_learned_template(template_path)
+        return
     print(col(f"[AUTO-LERNEN] '{known_item.name}' (geparkt) kann jetzt auch in "
               f"{width}×{height}-Slots erkannt werden", "green"))
 
@@ -695,15 +712,26 @@ def _store_learned_template(state: AutoClickerState, config, item, masked,
         masked.save(template_path)
         return True
     except (OSError, ValueError) as e:
-        with state.lock:
-            config.items = [it for it in config.items if it is not item]
-            if state.active_item_scan == config.name:
-                state.scan_items.pop(item.name, None)
+        _discard_learned_item(state, config, item)
         print(warn(f"Auto-Lernen: Template für '{item.name}' konnte nicht gespeichert werden: {e}"))
         return False
 
 
-def _save_learned(config) -> None:
+def _discard_learned_item(state, config, item) -> None:
+    with state.lock:
+        config.items = [it for it in config.items if it is not item]
+        if state.active_item_scan == config.name and state.scan_items.get(item.name) is item:
+            state.scan_items.pop(item.name)
+
+
+def _discard_learned_template(path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        print(warn(f"Auto-Lernen: Vorlage '{path.name}' konnte nicht entfernt werden: {exc}"))
+
+
+def _save_learned(config) -> bool:
     """Schreibt den Scan nach dem Lernen — ein Fehler bremst den Lauf nicht.
 
     `save_item_scan` wirft ohne Besitzer-Sequenz; im Worker riss das sonst den
@@ -711,9 +739,12 @@ def _save_learned(config) -> None:
     """
     from ..persistence import save_item_scan
     try:
-        save_item_scan(config)
+        if save_item_scan(config, if_unchanged=True):
+            return True
+        print(warn(f"Auto-Lernen: Scan '{config.name}' konnte nicht gespeichert werden."))
     except (ValueError, OSError) as e:
         print(warn(f"Auto-Lernen: Scan '{config.name}' konnte nicht gespeichert werden: {e}"))
+    return False
 
 
 def _park_mouse_for_scan(park_pos) -> None:
@@ -747,9 +778,23 @@ def market_key(name) -> str:
     return " ".join(str(name or "").replace("_", " ").split()).casefold()
 
 
-def market_value(values: dict, name) -> Optional[float]:
-    """Der Wert eines Items aus `load_market_values()` - None, wenn es keinen hat."""
-    return values.get(market_key(name))
+def market_value(values: dict, name, catalog=None) -> Optional[float]:
+    """Der Wert eines Items aus `load_market_values()` - None, wenn es keinen hat.
+
+    **Mit Katalog zaehlt auch der deutsche Name.** Die Tabelle ist englisch wie die
+    Spiel-API; ein deutsch benannter Bestand traf damit keine einzige Zeile: von 69
+    Items eines echten Scans keines, der Bericht nannte 69 Gold fuer 14 Stunden, und
+    sortiert wurde still nach der getippten Prioritaet. Der Zaehler am Namen
+    („Bogen 2") faellt erst weg, wenn der volle Name nichts ergibt - dieselbe
+    Reihenfolge wie bei der Kategorie.
+    """
+    for candidate in (name, without_counter(name)):
+        value = values.get(market_key(candidate))
+        if value is None and catalog:
+            value = values.get(market_key(catalog.match(candidate)))
+        if value is not None:
+            return value
+    return None
 
 
 def load_market_values(path: str) -> dict:
@@ -793,7 +838,7 @@ def load_market_values(path: str) -> dict:
     return values
 
 
-def _effective_priority(item, saved: int, values: dict) -> float:
+def _effective_priority(item, saved: int, values: dict, catalog=None) -> float:
     """Wonach sortiert wird - kleiner gewinnt, wie bei der gespeicherten Prioritaet.
 
     Hat das Item einen Marktwert, zaehlt der (negiert, damit "wertvoller" = "kleiner").
@@ -809,7 +854,7 @@ def _effective_priority(item, saved: int, values: dict) -> float:
     Die gespeicherte `item.priority` wird dabei NICHT ueberschrieben: die
     Item-Scan-Datei bleibt unberuehrt, die Sortierung gilt nur fuer diesen Lauf.
     """
-    value = market_value(values, item.name)
+    value = market_value(values, item.name, catalog)
     return -value if value is not None else float(saved)
 
 
@@ -818,7 +863,8 @@ def _filter_scan_results(state: AutoClickerState, found_items: list, mode: str, 
     values = load_market_values(state.config.scan_market_value_file)
     if values:
         # Prioritaet fuer diesen Lauf ersetzen - die Liste traegt sie als drittes Element.
-        found_items = [(slot, item, _effective_priority(item, prio, values))
+        catalog = load_catalog(state.config.scan_catalog_file)
+        found_items = [(slot, item, _effective_priority(item, prio, values, catalog))
                        for slot, item, prio in found_items]
         if debug:
             print(dbg(f"  → Sortierung nach Marktwert ({len(values)} Items bekannt)"))
@@ -875,7 +921,6 @@ def _click_scan_result(state: AutoClickerState, pos, item, priority, debug: bool
     if not safe_click(state, pos[0], pos[1], label=f"item:{item.name}"):
         return False
     with state.lock:
-        state.total_clicks += 1
         state.items_found += 1
         cat = item.category or item.name
         if cat not in state.clicked_categories or priority < state.clicked_categories[cat]:
@@ -888,6 +933,8 @@ def _click_scan_result(state: AutoClickerState, pos, item, priority, debug: bool
               x=pos[0], y=pos[1],
               extra=f"kategorie={item.category or ''},prio={priority}")
 
+    if state.stop_event.is_set():
+        return False
     if item.confirm_point is not None and not _confirm_click(state, item, debug):
         return False
     click_delay = state.config.scan_item_click_delay
@@ -903,9 +950,5 @@ def _confirm_click(state: AutoClickerState, item, debug: bool) -> bool:
             return False
     if debug:
         print(dbg(f"Confirm-Klick @ ({item.confirm_point.x}, {item.confirm_point.y})"))
-    if not safe_click(state, item.confirm_point.x, item.confirm_point.y,
-                      label=f"confirm:{item.name}"):
-        return False
-    with state.lock:
-        state.total_clicks += 1
-    return True
+    return safe_click(state, item.confirm_point.x, item.confirm_point.y,
+                      label=f"confirm:{item.name}")

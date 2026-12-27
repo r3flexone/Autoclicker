@@ -309,6 +309,18 @@ try:
     check("ein ungesehenes Item taucht nicht auf",
           all(z[0] != "Silber" for z in _e["rows"]))
 
+    # Das Log traegt den Namen, den das Item im Scan hat - oft den deutschen. Die
+    # Wertetabelle ist englisch, die Uebersetzung steht im Katalog.
+    _old_catalog = CONFIG.scan_catalog_file
+    Path("katalog.json").write_text(
+        '{"items": {"Oak Log": {"wert": 1, "aliases": ["Holz"]}}}', encoding="utf-8")
+    Path("marktwert2.json").write_text('{"Erz": 100, "oak_log": 7}', encoding="utf-8")
+    CONFIG.scan_catalog_file, CONFIG.scan_market_value_file = "katalog.json", "marktwert2.json"
+    _e = _b.report_data({"file": ""})["yield_value"]
+    check("ein deutscher Name im Log findet seinen Wert ueber den Katalog",
+          _e["gold"] == 307.0 and _e["without_value"] == [])
+    CONFIG.scan_catalog_file, CONFIG.scan_market_value_file = _old_catalog, "marktwert.json"
+
     _stamp = _SB._market_state("marktwert.json")
     check("und mit Datei: Umfang und wann gerechnet wurde",
           "2 Items" in _stamp and "gerechnet am" in _stamp)

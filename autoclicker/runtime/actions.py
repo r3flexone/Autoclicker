@@ -20,7 +20,7 @@ from ..models import (
 )
 from ..imaging import take_screenshot, color_distance
 from ..session_log import log_event
-from ..utils import status_line, col, dbg
+from ..utils import status_line, col, dbg, info
 from ..winapi import (
     send_click, send_key,
     is_target_window_active, get_foreground_window_title,
@@ -95,6 +95,23 @@ def net_seconds(state: AutoClickerState, began: float, paused_before: float) -> 
 # WINDOW-FOKUS-CHECK
 # =============================================================================
 
+def _target_active(state: AutoClickerState) -> bool:
+    """Fragt auch unmittelbar vor dem Drücken. Ein leeres Ziel gibt nie frei."""
+    cfg = state.config
+    if not cfg.window_focus_check:
+        return True
+    title = (cfg.window_focus_title or "").strip()
+    if title and is_target_window_active(title):
+        return True
+    if not title or cfg.window_focus_action == "stop":
+        current = get_foreground_window_title()
+        reason = f"Ziel-Fenster '{title}' nicht aktiv" if title else "Kein Ziel-Fenster eingestellt"
+        print(col(f"\n[FOKUS-CHECK] {reason} (aktuell: '{current}') - STOP!", "red"))
+        state.stop_event.set()
+        log_event(state, "focus_lost_stop", detail=current)
+    return False
+
+
 def _wait_for_target_window(state: AutoClickerState) -> bool:
     """Wartet bis das Ziel-Fenster den Fokus hat. Respektiert stop/pause.
 
@@ -103,27 +120,20 @@ def _wait_for_target_window(state: AutoClickerState) -> bool:
         False wenn gestoppt oder Fokus-Action=stop ausgelöst.
     """
     cfg = state.config
-    if not cfg.window_focus_check or not cfg.window_focus_title:
+    if _target_active(state):
         return True
-
-    if is_target_window_active(cfg.window_focus_title):
-        return True
-
-    if cfg.window_focus_action == "stop":
-        current = get_foreground_window_title()
-        print(col(f"\n[FOKUS-CHECK] Ziel-Fenster '{cfg.window_focus_title}' nicht aktiv (aktuell: '{current}') - STOP!", "red"))
-        log_event(state, "focus_lost_stop", detail=current)
-        state.stop_event.set()
+    if state.stop_event.is_set():
         return False
 
     # Pause-Modus: warten bis Fenster wieder aktiv
     log_event(state, "focus_lost_pause", detail=get_foreground_window_title())
     print(col(f"\n[FOKUS-CHECK] Ziel-Fenster '{cfg.window_focus_title}' nicht aktiv - pausiert bis Re-Fokus...", "yellow"))
-    while not state.stop_event.is_set():
-        if is_target_window_active(cfg.window_focus_title):
+    while not state.stop_event.is_set() and not state.skip_step_event.is_set():
+        if _target_active(state):
             log_event(state, "focus_restored")
             print(col("[FOKUS-CHECK] Fenster wieder aktiv - weiter.", "green"))
             return True
+        status.heartbeat(state)
         if state.stop_event.wait(cfg.timing_pause_interval):
             return False
     return False
@@ -209,15 +219,30 @@ def _input_allowed(state: AutoClickerState, label: str) -> bool:
     return False
 
 
-def _input_free(state: AutoClickerState) -> bool:
-    """Darf JETZT gedrückt werden — ohne zu warten? (Kein Stopp, kein Skip, keine Pause.)
+def _click_limit_reached(state: AutoClickerState, *, sent: bool = False) -> bool:
+    """Unter input_lock: vor dem Klick prüfen, nur angenommene Klicks zählen."""
+    with state.lock:
+        if sent:
+            state.total_clicks += 1
+        limit = state.config.click_max_total
+        if limit is None or state.total_clicks < limit:
+            return False
+        state.stop_event.set()
+    print(f"\n{info(f'Maximum von {limit} Klicks erreicht.')}")
+    return True
 
-    Die nicht-wartende Hälfte von `_input_allowed`, für die Pause in
-    `send_click`. Der Fokus fehlt bewusst: zwischen Hinsetzen und Drücken
-    wechselt kein Fenster von selbst, und die Abfrage kostete jedes Mal.
-    """
-    return not (state.stop_event.is_set() or state.skip_step_event.is_set()
-                or state.pause_event.is_set())
+
+def _send_guarded_click(state: AutoClickerState, x: int, y: int) -> Optional[bool]:
+    """None bei abgebrochener Bewegung. Nach einer Pause neu positionieren."""
+    refused = False
+
+    def allowed() -> bool:
+        nonlocal refused
+        refused = input_refused(state) or state.pause_event.is_set() or not _target_active(state)
+        return not refused
+
+    sent = send_click(x, y, state.config.click_move_delay, state.config.click_post_delay, allowed)
+    return None if refused else sent
 
 
 def input_refused(state: AutoClickerState) -> bool:
@@ -244,7 +269,7 @@ def safe_click(state: AutoClickerState, x: int, y: int, label: str = "") -> bool
     # falscher Position mehr. input_lock NIEMALS unter state.lock nehmen
     # (Reihenfolge: input_lock zuerst, state.lock danach).
     with state.input_lock:
-        if not _input_allowed(state, label):
+        if _click_limit_reached(state) or not _input_allowed(state, label):
             return False
         _humanize_check_break(state)
         if state.stop_event.is_set():
@@ -254,18 +279,13 @@ def safe_click(state: AutoClickerState, x: int, y: int, label: str = "") -> bool
             if not _input_allowed(state, label):
                 return False
             jx, jy = _humanize_jitter(x, y, state)
-            # **Auch die Pause NACH dem Hinsetzen fragt** (`_input_free`): dort
-            # stand ein blinder Schlaf, und ein Stopp darin kam erst nach dem
-            # Klick an. Positional, weil Testersatz `lambda x, y, *a` heisst.
-            successful = send_click(jx, jy, state.config.click_move_delay,
-                                    state.config.click_post_delay, lambda: _input_free(state))
-            # Abgewiesen, weil gestoppt oder pausiert wurde? Dann entscheidet
-            # oben `_input_allowed` — wartet die Pause ab oder lehnt ab. Sonst
-            # (das System nahm den Klick nicht) bleibt es beim False.
-            if successful or _input_free(state):
-                break
-    if not successful:
-        return False
+            successful = _send_guarded_click(state, jx, jy)
+            if successful is None:
+                continue
+            if not successful:
+                return False
+            _click_limit_reached(state, sent=True)
+            break
     log_event(state, "click", detail=label, x=jx, y=jy)
     return True
 
@@ -524,8 +544,6 @@ def _else_click(state, step, ec, phase, step_num, total_steps, debug) -> bool:
     name = ec.name or f"({ec.x},{ec.y})"
     if not safe_click(state, ec.x, ec.y, label=f"else:{name}"):
         return False
-    with state.lock:
-        state.total_clicks += 1
     _step_status(debug, phase, step_num, total_steps,
                  f"ELSE: Klick auf {name}!", f"ELSE: Klick auf '{name}' ({ec.x}, {ec.y})")
     return True

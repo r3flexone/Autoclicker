@@ -81,6 +81,18 @@ def dbg(msg: str) -> str:
     return f"{col('[DEBUG]', 'gray')} {msg}"
 
 
+def refuse(state, text: str, tip: str = "", tag=err) -> None:
+    """Sagt eine Absage — hier und, kam der Befehl aus dem Studio, auch dort.
+
+    Das Studio erfuhr vom Hauptprozess nur, dass der Briefkasten leer ist. Die
+    Absage stand allein in der Konsole, und die ist von Haus aus ausgeblendet:
+    im Fenster blieb „gestartet“ stehen. `_check_commands()` in main.py schickt
+    `state.refusal` zurück (`mailbox.refuse_command()`).
+    """
+    print(f"\n{tag(text)}" + (f" {hint(f'({tip})')}" if tip else ""))
+    state.refusal = f"{text} ({tip})" if tip else text
+
+
 # Grauachse (kaum Sättigung): bis zu welcher Helligkeit welcher Name gilt.
 _GREY_NAMES = ((50, "Schwarz"), (120, "Dunkelgrau"), (200, "Grau"))
 # Farbkreis: (bis Farbton, Name dunkel, Name hell, „dunkel“ unter dieser Helligkeit).

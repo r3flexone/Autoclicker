@@ -12,7 +12,7 @@ automatischer Item-Erkennung und Farb-Triggern.
 - **Scans auf einem Screenshot**: Slots aufziehen, Hintergrundfarbe messen, Items lernen und sehen, was in welchem Slot erkannt wird — Reiter „Scans“ im Studio (`CTRL+ALT+V`)
 - **Teilen im Studio**: Bündel schreiben und einlesen im Reiter „Teilen“ — Koordinaten werden aus der Spielfenster-Grösse umgerechnet
 - **Boss- und Icon-Scans im selben Reiter**: Region aufziehen statt Koordinaten tippen, Vorlage aufnehmen, Marker messen, folgenlos testen (der Test nennt die Aktion, führt sie aber nicht aus) — umgeschaltet über SCAN-ART (Items · Bosse · Icons)
-- **Dreiphasen-System**:
+- **Dreiphasen-System** (im Studio heissen INIT und END **START** und **ABSCHLUSS**):
   - **INIT**: Einmalig vor allen Zyklen (Initialisierung)
   - **LOOP-Phasen**: Mehrere Loops möglich, jeweils mit eigenen Wiederholungen
   - **END**: Einmalig nach allen Zyklen (z.B. für Logout)
@@ -210,77 +210,73 @@ Im Sequenz-Editor:
 
 ## Studio im Alltag
 
-Das Logo links oben öffnet das **Dashboard**. Die Übersicht zeigt den letzten
-protokollierten Lauf, offene Hinweise, den heutigen Scanwert, Favoriten und den
-letzten Marktstand. **Darstellung & Start** stellt die Größe von 90 bis 125 %
-ein. Hier kannst du die obere Navigation einklappen, das Dashboard als Startseite
-wählen oder die kompakte Ansicht aktivieren. Ohne Änderung öffnet sich der Editor.
+Das Logo links oben öffnet die **Übersicht**: letzter Lauf, Scanwert von heute,
+Favoriten und der letzte Marktstand. Unter **Einstellungen → Ansicht** stellst du
+Grösse (90 bis 125 %), Kompakt, ausgeblendete Reiter und die Startseite ein. Ohne
+Änderung öffnet sich der Editor.
 
-- **Strg+K** oder **Suche** öffnet das Menü. Durchsuche Ansichten,
-  Sequenzen, Blöcke der offenen Sequenz und Einstellungen. Pfeiltasten
-  wählen den Treffer, Enter öffnet ihn, Escape schließt das Menü.
-- **Sequenzen** merkt Sterne und frei benannte Ordner. „Starten“ lädt die
-  gewählte Sequenz und verwendet den normalen Startweg. Speichere offene
-  Änderungen vor dem Wechsel. Die Ordner sind nur eine Gruppierung im Studio.
-- **Editor → Blöcke suchen & Phasenübersicht** zeigt Treffer nach Typ und
-  Text. Die Übersicht springt zum Block und klappt ganze Phasen ein oder aus.
-  Die Zeitangabe summiert die geplanten Verzögerungen vor den Aktionen.
-- **Scans** führt von Aufnahme und Slots über das Lernen zum Test und zum
-  Speichern. Unter **Teilen** zeigt die Vorschau, welche Sequenzen ersetzt werden.
-- **Live-Run → Mini-Monitor** reduziert die laufende Ansicht im Studio.
-  Bei endlichen Abläufen schätzt das Studio die Restzeit anhand der bisherigen
-  Laufzeit und des Blockfortschritts. Wiederholungen zählen mit. Zeitgesteuerte
-  Phasen, ein Einstieg mitten im Ablauf und Pausen schränken die Schätzung ein.
-- **Bericht → Laufverlauf, Vergleich & Marktziele** vergleicht zwei Sequenzen
-  anhand von bis zu 50 lokalen Protokollen. Für Preis- und Ertragshinweise
-  wählst du ein Produkt der letzten Stundenrangliste und setzt ein Mindestgebot
-  oder Scanwert-Ziel. Die Hinweise werden beim Öffnen oder Aktualisieren
-  berechnet. Es werden keine Nachrichten verschickt und keine Läufe ausgelöst.
-- **Einstellungen** kann nur Änderungen gegenüber dem Standard anzeigen.
-  „Abschnitt zurücksetzen“ merkt Standardwerte vor. Prüfe die Auswahl rechts
-  und übernimm sie mit „Einstellungen speichern“.
+- **STRG+K** oder **Suche** findet Ansichten, Werkzeuge, Aktionen, Scans, Blöcke,
+  Punkte, Sequenzen und Einstellungen. Pfeiltasten wählen, Enter öffnet, Escape
+  schliesst.
+- **Sequenzen** merkt Sterne und frei benannte Ordner; die Ordner gruppieren nur im
+  Studio. Ganz unten liegt **Papierkorb & Sicherungen**: gelöschte Sequenzen und
+  automatische Ordnersicherungen zurückholen.
+- **Editor**: Die Lupe über dem Board sucht Blöcke nach Typ und Text und klappt
+  Phasen ein. **Mehr** öffnet Simulation, Versionen, Vorlagen und Suchen/Ersetzen.
+  Ein **Rechtsklick** auf Block, Phase, Punkt oder Sequenz zeigt, was dort geht.
+- **Starten** springt zur Lücke, wenn einem Block die Stelle fehlt, und fragt nach,
+  wenn nur ein Scan oder eine Farbe fehlt. Lehnt das Hauptprogramm ab, steht der
+  Grund in der Statuszeile.
+- **Scans** führt durch vier Schritte: aufnehmen, Slots festlegen, Items lernen,
+  Items erkennen. Dasselbe Item in mehreren Slots steht beim Lernen einmal da.
+- **Live-Run → Mini-Monitor** verkleinert die laufende Ansicht. Bei endlichen
+  Abläufen schätzt das Studio die Restzeit aus Laufzeit und Blockfortschritt.
+  Zeitgesteuerte Phasen, ein Einstieg mitten im Ablauf und Pausen machen die
+  Schätzung ungenau.
+- **Bericht → Verlauf, Vergleich & Marktziele** vergleicht zwei Sequenzen anhand von
+  bis zu 50 Protokollen. Dort setzt du auch ein Mindestgebot oder Scanwert-Ziel;
+  wird es verfehlt, steht es in der Übersicht. Nachrichten verschickt das nicht.
+- **Bericht → Versionen vergleichen** stellt die Läufe zweier Stände einer Sequenz
+  nebeneinander.
+- **Einstellungen** kann nur Abweichungen vom Standard zeigen. Übernommen wird erst
+  mit „Einstellungen speichern“; bis dahin trägt der Reiter einen Punkt.
 
-Der Scanwert schätzt den Wert erkannter Items mit den aktuellen lokalen
-Marktpreisen vor Kosten. Ein Fund ist kein Beleg für einen Verkauf. Fehlende
-Preise werden gekennzeichnet. Das Farmmodell der Marktanalyse basiert auf
-Rezepten, Kosten und den dort verfügbaren Geboten.
+Der Scanwert ist eine Obergrenze: Er zählt erkannte Items zu den aktuellen
+Marktpreisen, nicht verkaufte. Deutsche Item-Namen findet er über den Item-Katalog.
+Das Farmmodell der Marktanalyse rechnet dagegen mit Rezepten, Kosten und Geboten.
 
-Die persönlichen Einstellungen liegen unter `sequences/.studio-view.json`
-außerhalb der einzelnen Sequenzordner. Favoriten, Ordner und Marktziele sind
-an den Sequenznamen gebunden.
+Die persönlichen Einstellungen liegen in `sequences/.studio-view.json`, ausserhalb
+der einzelnen Sequenzordner. Favoriten, Ordner und Marktziele hängen am Namen der
+Sequenz.
 
-### Werkbank im Editor
+### Werkzeuge am Entwurf
 
-- **Bedienung** bietet Einsteiger, Standard und Experte. Ziehe die Spaltengrenzen
-  oder fokussiere sie und drücke die Pfeiltasten. **Alt+Links / Rechts** bewegt
-  sich zwischen besuchten Ansichten. Ein Rechtsklick auf Block, Phase, Punkt
-  oder Sequenz öffnet die zugehörigen Aktionen.
-- **Assistent** führt zur Aufnahme, zum Inventarscan, zum Warten auf eine
-  Farbänderung oder zum eigenen Block. **Strg+Umschalt+P** öffnet die Simulation.
-  Sie zeigt die geplante Reihenfolge ohne Maus- oder Tastatureingaben. Bei
-  Endlosschleifen siehst du einen Zyklus. Das Studio kann die Reaktion des
-  Spiels und damit die tatsächliche Dauer bedingter Wartezeiten nicht vorhersagen.
-- **Bild & Simulation** nimmt lokale Bilder entgegen. Verwende einen Screenshot
-  in Originalauflösung und stelle bei Ausschnitten den Ursprung ein. Wähle
-  einen nummerierten Klick oder einen Trigger und klicke auf die neue Position.
-  Die Änderung betrifft alle Verwendungen dieses Punktes. Mit einem zweiten
-  gleich großen Bild lässt sich ein Fehlerbild einblenden. Die Bilder bleiben
-  im Fenster und werden nicht in die Versionshistorie aufgenommen.
-- **Versionen** sichert Sequenz und Punkte unter `backups/studio/`. Du kannst
-  einen Stand benennen, als bewährt markieren, vergleichen und als Entwurf
-  übernehmen. Einzelne Blöcke und Phasen werden als Kopien eingefügt.
-  **Bausteine** speichert eine Blockauswahl als Vorlage. Prüfe die Scans
-  separat. Der **Papierkorb** holt ganze gelöschte Sequenzordner aus
-  `backups/sequences/` zurück, sofern das Ziel frei ist.
-- **Reiter +** öffnet eine weitere Sequenz. Geänderte Entwürfe werden beim
-  Wechsel zusätzlich lokal gesichert. **Strg+Umschalt+H** zeigt die Ersetzungen
-  in allen offenen Sequenzen vorab. Speichern und Rückgängig gelten je Reiter.
-- **Laufvergleich** zeigt Zeitüberschreitungen und fehlgeschlagene Nachprüfungen.
-  Die Protokolle enthalten keine Versionskennung. Weise bekannte Sitzungen
-  deshalb von Hand dem passenden Sicherungspunkt zu. Die Zuordnung liegt
-  mit dem Layout und der Editorposition in `sequences/.studio-view.json`.
-- **Markt → Analyse abbrechen** fordert den Abbruch der vom Fenster gestarteten
-  Analyse an. Laufende Anfragen und begonnene Exporte dürfen noch fertig werden.
+- **Simulation** (`STRG+SHIFT+P`) zeigt die geplante Reihenfolge ohne Maus- oder
+  Tastatureingaben, bei Endlosschleifen einen Zyklus. Wie lange das Spiel braucht,
+  kann sie nicht vorhersagen. Mit einem Screenshot in Originalgrösse siehst du die
+  Klicks im Bild: Punkt anklicken, dann die neue Stelle. Das verschiebt alle
+  Verwendungen des Punkts. Ein zweites, gleich grosses Bild lässt sich darüberlegen.
+  Die Bilder bleiben im Fenster.
+- **Versionen** sichert Sequenz und Punkte unter `backups/studio/`: benennen, als
+  bewährt markieren, vergleichen, als Entwurf übernehmen, einzelne Blöcke einfügen.
+  Scans gehören nicht dazu.
+- **Vorlagen** speichert eine Blockauswahl und fügt sie woanders wieder ein.
+- **Suchen und ersetzen** (`STRG+SHIFT+H`) zeigt die Treffer in allen offenen
+  Sequenzen, bevor es etwas ändert.
+- **Weitere Sequenz öffnen** legt sie in einen eigenen Reiter. Speichern und
+  Rückgängig gelten je Reiter; geänderte Entwürfe werden beim Wechsel gesichert.
+- **ALT+← / →** blättert durch die besuchten Ansichten. Die Spaltengrenzen lassen
+  sich ziehen oder mit den Pfeiltasten verschieben.
+
+**Automatische Sicherungen** entstehen beim Speichern geänderter Scans, beim
+Umbenennen und vor einem ersetzenden Import: der bisherige Ordner mit Punkten, Scans,
+Vorlagen und Bildern bleibt unter `backups/automatisch/`. „Als Kopie zurückholen“
+legt eine neue Sequenz mit freiem Namen an. Viele Bilder brauchen entsprechend Platz.
+
+Zusammengehörige Dateien schreibt das Studio zuerst in eine Arbeitskopie und tauscht
+den Ordner erst, wenn alles gelungen ist. Scheitert das Speichern, bleibt der Entwurf
+offen. Bricht es zwischen den beiden Ordnerwechseln ab, stellt der nächste
+Programmstart den alten Stand wieder her, sofern der alte Pfad noch frei ist.
 
 ## Hotkeys
 
@@ -735,12 +731,22 @@ Im Boss-Scan-Editor → SCHRITT 5 (LLM Vision):
 | `llm_provider` | `"lmstudio"` | `"ollama"` oder `"lmstudio"` |
 | `llm_model` | `"google/gemma-4-12b-qat"` | Modell-Name (Provider-Fallbacks: `"gemma3n:e4b"` für Ollama / `"google/gemma-4-12b-qat"` für LM Studio) |
 | `llm_timeout` | `60` | Timeout pro Anfrage in Sekunden |
+| `llm_reasoning` | `false` | Ausführliches Nachdenken anfordern. Das kann die Antwort verzögern. |
+| `llm_two_stage` | `true` | Studio fragt zuerst nach der Item-Art und grenzt damit die Varianten ein. |
+| `llm_references` | `true` | Bereits benannte Vorlagen desselben Scans zum Bildvergleich nutzen. |
+| `llm_warmup` | `false` | Bei aktivierter LLM-Erkennung das Modell beim Programmstart im Hintergrund mit einem weißen Testbild vorwärmen. |
 | `llm_retry_count` | `2` | Wiederholungen bei `KEIN_BOSS` (0 = kein Retry, 2 = 3 Versuche gesamt) |
 | `llm_async` | `false` | Boss-Scan/Watcher im Hintergrund-Thread — Sequenz läuft parallel weiter |
 | `llm_boss_prompt` | `null` | Custom-Prompt (null = eingebauter OCR-Analyst-Prompt) |
 
 **`llm_async` — Nicht-blockierender Modus:**
 Wenn aktiviert, startet der Boss-Scan/Watcher-Step einen Hintergrund-Thread und kehrt sofort zurück. Die Sequenz läuft parallel weiter — `Warte 20s`-Steps und andere Klicks werden nicht verzögert. Sobald der LLM-Thread die Boss-Aktion ausführt, pausiert der Sequenz-Worker kurz bis die Klicks abgeschlossen sind.
+
+Nach einem Stopp kann eine bereits gesendete Anfrage noch bis zur Antwort oder
+zum Timeout laufen. Eine verspätete Antwort löst keine Aktion aus und lernt
+keinen Boss. Währenddessen wird ein neuer Start abgelehnt. Starte die Sequenz
+danach erneut. Eine vorgemerkte Folgesequenz entfällt in diesem Fall, das
+Nachladen geänderter Daten wird nachgeholt.
 
 > **Hinweis:** Im async-Modus wird `else_config` (ELSE-Aktion bei "kein Boss") ignoriert, da die Sequenz zu diesem Zeitpunkt bereits weitergelaufen ist.
 
@@ -752,6 +758,36 @@ python tools/test_llm.py             # Verbindungstest + interaktiver Screenshot
 python tools/test_llm.py screenshot  # Einmal-Screenshot direkt analysieren
 ```
 
+**Katalog aus der Marktanalyse.** Bei jedem vollständigen Marktlauf entsteht
+`market_analysis/output/catalog.json` aus den bereits geladenen Spieldaten.
+Auch Items ohne Marktangebot sind enthalten. Für diese Datei ist kein
+zusätzlicher API-Abruf nötig. Unter **Einstellungen → Item-Katalog** siehst
+du die Quelle, die Anzahl der Items und Gegner und den Zeitpunkt.
+
+Lass den Pfad leer, um den Marktkatalog automatisch zu verwenden. Bei einem
+älteren Idle-Clans-Katalog aus der Spiel-API ergänzt die Anwendung beim Lesen
+die neuen Items und aktualisiert Kategorien und Grundwerte. Lokale Einträge,
+`de` und `aliases` bleiben erhalten. Der Marktlauf verändert deine eigene
+Datei nicht. Kataloge anderer Spiele bleiben separat. Für einen Einzelabruf
+ohne Marktanalyse gibt es weiterhin **Katalog aus der Spiel-API holen**.
+
+**Item-Namen und Referenzen.** Schalte den Katalog im jeweiligen Scan ein,
+um die Auswahl auf passende Katalogeinträge zu begrenzen. Das Studio ordnet
+bekannte deutsche Namen wie „Platin Handschuhe“ dem englischen Eintrag
+„Platinum Gloves“ zu. Eigene Einträge können `de` und eine Liste `aliases`
+enthalten. Mehrdeutige Übersetzungen bleiben offen. Ohne Katalog entstehen
+freie Beschreibungen. Bei nahezu identischen Bildern genügt eine eindeutige
+fremde Vorlage. Mit Katalog können Form und Farbe anderer Ausrüstung die
+Variante eingrenzen. Prüfe die Vorschläge vor dem Speichern.
+
+Unter **Einstellungen → LLM** zeigt das Studio die Statistik des gespeicherten
+Modells an. Eine zweistufige Benennung zählt als ein Versuch mit bis zu
+zwei Anfragen. Ein erneuter Versuch nach einem Timeout zählt separat.
+Die Quote misst, wie oft ein Name zurückkam. Ob er stimmt, prüft der
+Vergleich mit bekannten Items. Die Summen in `logs/llm-stats.sqlite3`
+enthalten weder Bilder noch Antworten. Aufwärmanfragen zählen bei der
+Antwortzeit und den Tokens mit, bei der Erkennungsquote bleiben sie außen vor.
+
 **Wie gut trifft die Benennung?** `python tools/llm_bench.py` misst es gegen
 den eigenen Bestand: Items, deren Namen im Katalog stehen, sind der
 Goldstandard, und jede Variante bekommt dieselben Proben.
@@ -761,12 +797,14 @@ python tools/llm_bench.py                        # Standard: gelernte Vorlagen
 python tools/llm_bench.py --image slot            # Ausschnitt aus dem gemerkten Bild
 python tools/llm_bench.py --all-models         # jedes Modell des Servers
 python tools/llm_bench.py --two-stage           # erst die Art, dann der Name
+python tools/llm_bench.py --two-stage --references  # andere Items als Bildvergleich
 python tools/llm_bench.py --votes 3            # dreimal fragen, Mehrheit
 ```
 
-Vor der Messung wird aufgewärmt — der erste Aufruf an einen kalten Server lädt
-das Modell und dauert über zwei Minuten, die folgenden knapp drei Sekunden.
-Geschrieben wird nichts.
+Vor der Messung lädt eine Aufwärmanfrage das Modell, sofern `--no-warmup`
+fehlt. Alle Vorlagen des jeweils geprüften Katalogeintrags sind vom
+Bildvergleich ausgeschlossen. Scans und Vorlagen bleiben unverändert.
+Anfragen fließen in die lokale LLM-Statistik ein.
 
 ### OCR Texterkennung Boss-Detection
 
@@ -1066,7 +1104,7 @@ Während eine Sequenz läuft:
 
 Im Studio einen Block wählen und im Inspektor **„Ab hier starten"** drücken: die
 Sequenz läuft ab genau diesem Block — alles davor wird übersprungen, bei einem
-Block in einer Loop-Phase auch INIT. Danach läuft sie wie ein normaler Start
+Block in einer Loop-Phase auch START. Danach läuft sie wie ein normaler Start
 weiter: die restlichen Durchläufe der Phase und alle folgenden Phasen vollständig,
 der nächste Zyklus wieder von vorn. Der Einstieg gilt für diesen einen Start; der
 Live-Run zeigt ihn im Kopf („ab Loop 'X' · Block 3"). Wer nur EINEN Block sehen
@@ -1079,8 +1117,8 @@ Inspektor, Karte zeigt „⏸ halt"; Konsole: `break <Nr>`). Der Lauf geht bis d
 und hält **vor** dem Block an — wie der manuelle Schrittmodus, nur an genau dieser
 Stelle. Im Live-Run des Studios erscheint dieselbe Tafel wie im Schrittmodus:
 **Weiter**, **Überspringen**, **Ab hier schrittweise** (schaltet in den
-Schrittmodus, jeder weitere Block fragt), **Stoppen**. In der Konsole dieselben
-Tasten (`w`, `s`, `m`, `q`), und **CTRL+ALT+G** heisst dort „weiter". In einer
+Schrittmodus, jeder weitere Block fragt); „Stoppen" steht wie immer in der Leiste
+darunter. In der Konsole die Tasten `w`, `s`, `m`, `q`, und **CTRL+ALT+G** heisst dort „weiter". In einer
 Loop-Phase hält der Haltepunkt in jedem Zyklus — ausschalten, wenn er seinen Dienst
 getan hat.
 
@@ -1321,7 +1359,7 @@ Doppelklick auf `start.bat`) bleibt die Konsole sichtbar.
 | Option | Beschreibung |
 |--------|--------------|
 | `click_per_point` | Anzahl Klicks pro Punkt (Standard: 1) |
-| `click_max_total` | Maximale Klicks gesamt (`null` = unendlich) |
+| `click_max_total` | Maximale Klicks pro Lauf einschließlich Scan-, Bestätigungs- und ELSE-Klicks (`null` = unbegrenzt, `0` = kein Klick) |
 | `click_move_delay` | Pause zwischen Mausbewegung und Klick in Sekunden (Standard: 0.01) |
 | `click_post_delay` | Pause NACH dem Klick bevor Maus weiterbewegt wird (Standard: 0.05) |
 
@@ -1352,7 +1390,7 @@ Doppelklick auf `start.bat`) bleibt die Konsole sichtbar.
 
 | Option | Beschreibung |
 |--------|--------------|
-| `scan_click_immediate` | `true` = Scan→Klick pro Slot (sofort klicken), `false` = alle scannen, dann alle klicken (Standard) |
+| `scan_click_immediate` | `true` = sofort pro Slot klicken, `false` = erst alle scannen, dann klicken (Standard). Im Modus `best` werden immer zuerst alle Slots verglichen. |
 | `scan_park_mouse` | `true` = Maus zur Bildschirmmitte parken, `[x, y]` = Maus zu bestimmter Position parken, `false` = Maus nicht bewegen (Standard) |
 | `scan_mouse_after` | Wohin die Maus nach einem Scan-Block geht, damit der Infotext des zuletzt geklickten Items nicht den nächsten Block verdeckt: `"back"` = zurück an die Stelle vor dem Scan (Standard), `"park"` = auf `scan_park_mouse` (ohne gesetzte Stelle: zurück), ob sie überhaupt geht, schaltet jeder Scan-Block selbst („Maus danach absetzen“, Standard an). Nach Stopp und in der Pause bleibt sie stehen |
 | `scan_slot_delay` | Pause zwischen Slot-Scans in Sekunden (Standard: 0.1) |
@@ -1378,6 +1416,9 @@ Doppelklick auf `start.bat`) bleibt die Konsole sichtbar.
 | `llm_timeout` | Timeout für LLM-Anfragen in Sekunden (Standard: 60) |
 | `llm_boss_prompt` | Custom-Prompt für Boss-Erkennung (`null` = Standard-Prompt mit bekannten Boss-Namen) |
 | `llm_reasoning` | Reasoning-Modus aktivieren — Ollama: `think: true`, LM Studio: `reasoning_effort: high` (Standard: false) |
+| `llm_two_stage` | Item-Art vor der Variante bestimmen (Standard `true`) |
+| `llm_references` | Benannte Vorlagen als unabhängige Referenzen verwenden (Standard `true`) |
+| `llm_warmup` | Modell beim Programmstart im Hintergrund vorwärmen (Standard `false`) |
 | `llm_max_tokens` | Token-Limit für Antworten (`0` = automatisch: 128 bei Ollama, 50 bei LM Studio, 2048 mit Reasoning) |
 | `llm_debug` | Jede LLM-Anfrage in die Konsole mitschreiben: Modell, Endpunkt, Bildmass, beide Prompts, die **rohe JSON-Antwort** (samt `reasoning_content`, das der Code sonst verwirft) und den daraus gelesenen Text. Der Weg, um eine leere Antwort einzuordnen — ein Modell ohne Bild-Fähigkeit, ein falscher Modellname und ein Reasoning-Modell ohne Token-Reserve sehen von aussen gleich aus. (Standard: false) |
 | `llm_watcher_interval` | Prüf-Intervall des Boss-Watchers in Sekunden (Standard: 5.0) |
@@ -1447,7 +1488,7 @@ Doppelklick auf `start.bat`) bleibt die Konsole sichtbar.
 |--------|--------------|
 | `boss_learn_global` | Neu entdeckte Bosse in die Boss-Bibliothek schreiben statt in den einzelnen Scan (im Boss-Scan-Menü umschaltbar) |
 | `scan_market_value_file` | Pfad zu `marktwert.json` aus `market_analysis` — sortiert Item-Klicks nach Gold statt nach getippter `priority`. Standard ist `market_analysis/output/marktwert.json`, also die Datei, die die Analyse schreibt: ist sie gelaufen, gilt die Tabelle ohne weiteres Eintragen (leer = aus) |
-| `scan_catalog_file` | Pfad zu `catalog.json` aus der Spiel-API — im Studio holt der Knopf **Katalog aus der Spiel-API holen** direkt unter diesem Feld die Datei und trägt den Pfad ein; auf der Kommandozeile `python tools/catalog.py`. Echte Item-Namen für Kategorie, Priorität und LLM-Benennung. Sagt nur, **wo** die Datei liegt; **ob** ein Scan sie benutzt, steht als `use_catalog` am Scan (leer = aus) |
+| `scan_catalog_file` | Optionaler eigener Katalogpfad. Leer verwendet automatisch `market_analysis/output/catalog.json`, sobald die Marktanalyse ihn erstellt hat. `use_catalog` aktiviert die Verwendung pro Scan. Der Einzelabruf ist im Studio oder mit `python tools/catalog.py` verfügbar. |
 
 ### Debug-Einstellungen
 
@@ -1472,7 +1513,10 @@ Autoclicker/
 │   ├── winapi.py           # Stabile Fassade zur aktuellen Plattform
 │   ├── platforms/          # Windows- und Linux/X11-Backends (+ common.py: Hotkey-IDs)
 │   ├── imaging.py          # Bildverarbeitung (Screenshots, OpenCV)
-│   ├── catalog.py          # Item-Katalog lesen (Datei aus tools/catalog.py)
+│   ├── catalog.py          # Item-Katalog aus Marktanalyse und Einzelabruf lesen
+│   ├── catalog_names.py    # Deutsche Namen und eindeutige Aliasnamen
+│   ├── item_references.py  # Bildvergleich für Item-Namen
+│   ├── llm_stats.py        # Zähler je Modell und Anbieter
 │   ├── llm_vision.py       # LLM Vision (Ollama / LM Studio Boss-Erkennung)
 │   ├── ocr.py              # OCR Texterkennung (EasyOCR / Tesseract Boss-Erkennung)
 │   ├── session_log.py      # CSV-Session-Logger
@@ -1656,6 +1700,10 @@ python tests/all_tests.py                      # alles
 python tests/all_tests.py --only contract       # nur die Vertragssuite (schnell)
 python tests/all_tests.py --only smoke --smoke-test tools   # eine Ansicht
 python tests/all_tests.py --mutations         # zusätzlich gezielte Gegenproben
+python tests/all_tests.py --jobs 4             # höchstens vier Testprozesse gleichzeitig
+python tests/all_tests.py --jobs 1             # zum Nachstellen eines Fehlers seriell
+python tests/all_tests.py --mutations --smoke-required --timings  # alle Zeiten, Browser verpflichtend
+python -m tests.stability                     # zusätzlich 500 Runden mit echten Worker-Threads
 python -m flake8                                # Regeln und Ausnahmen in .flake8
 ```
 
@@ -1674,7 +1722,26 @@ pip install opencv-python-headless pillow numpy
 pip install playwright && python -m playwright install chromium
 ```
 
-Im Browser-CI gilt `--smoke-required`: Ein fehlender Browser macht diesen Job rot.
+Der gemeinsame Runner verteilt die Tests standardmäßig auf die verfügbaren
+CPU-Kerne. `--jobs` begrenzt die gleichzeitigen Testprozesse über alle Schichten
+einschließlich der Gegenproben. Bis zu drei Browser laufen gleichzeitig.
+Die Zeiten der Schichten können sich überschneiden. Für Vergleiche zählt die
+ausgegebene Gesamtzeit.
+
+Die Fortschrittsanzeige zählt abgeschlossene und aktive Gruppen und nennt
+Fehler während des Laufs. Am Ende stehen die fünf längsten Laufzeiten.
+`--timings` zeigt alle Module und Gegenproben. Browserzeiten enthalten den
+Browserstart, Gegenproben jeweils den Kontrolllauf und die Prüfung des Fehlers.
+
+Der separate Stabilitätstest prüft pro Runde zwei Läufe mit gemeinsamem Zustand,
+darunter Neustart, Pause, Fortsetzen, Überspringen, sanftes Ende, Stopp und
+eine verspätete LLM-Antwort. Er prüft nach jeder Runde auf verbliebene Threads.
+Bildschirm, Eingaben und LLM sind simuliert. `--rounds` wählt die Rundenzahl,
+`--timeout` die Gesamtfrist in Sekunden (Standard 300).
+
+Auf Windows kann ein installierter Edge die Browserprüfungen übernehmen, wenn
+Playwright keinen eigenen Chromium findet. Mit `--smoke-required` führt ein
+fehlender Browser zum Fehlschlag.
 Im Gesamtlauf läuft die Vertragssuite genau einmal; `--only root` und normale
 Unittest-Discovery behalten den Vertragswrapper. Die PASS-Zahl der Vertragssuite
 zählt einzelne Zusicherungen, nicht unabhängige Testszenarien.

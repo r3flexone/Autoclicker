@@ -205,7 +205,8 @@ def _quote(item, path, prices, hours, mode, potion_on):
                 potion=potion * units / hours, gold=total / hours, total=total,
                 price=price, ask=min((v for v, _ in p["asks"]), default=0), npc=p["npc"], channel=channel, coverage=coverage,
                 bid=max((v for v, _ in p["bids"]), default=0), month=p["month"],
-                volume=p["volume"], measured=measured, estimate=not measured or channel == "Angebot")
+                volume=p["volume"], demand=sum(n for _, n in p["bids"]), supply=sum(n for _, n in p["asks"]),
+                measured=measured, estimate=not measured or channel == "Angebot")
 
 
 def rank(data, hours=1, mode="instant", potion=None):
@@ -254,9 +255,9 @@ def rank(data, hours=1, mode="instant", potion=None):
 def purchase(power, query):
     """Alle gewählten Rituale teilen sich ein einziges Angebotsbuch."""
     counts = query.get("counts", {})
-    need = query.get("extra", 0)
+    need = 0
     owned = query.get("owned", 0)
-    if not isinstance(counts, dict) or any(type(v) is not int or not 0 <= v <= 10**12 for v in (need, owned)):
+    if not isinstance(counts, dict) or type(owned) is not int or not 0 <= owned <= 10**12:
         raise ValueError("Ungültige RP-Menge.")
     for r in power["rituals"]:
         count = counts.get(r["ritual"], 0)
@@ -268,6 +269,116 @@ def purchase(power, query):
               for i, name, rp, price, qty in power["offers"]]
     result = ritual.cheapest_purchase(offers, remaining) if remaining else None
     return dict(required=need, remaining=remaining, result=result)
+
+
+# Wie viele verschiedene Opfergaben „Selbst farmen“ zum Kaufen vorschlägt. Alle billigsten
+# Angebote waren bis zu 27 Items; drei kosteten am 27.12.2026 höchstens 1,3 % der RP.
+MAX_OFFERINGS = 3
+
+
+def _shop(offers, gold):
+    """Die RP für `gold` mit höchstens `MAX_OFFERINGS` Items, das wichtigste zuerst.
+
+    Es kommt jeweils das Item dazu, das am meisten bringt. An echten Angeboten war das
+    dieselbe Wahl wie beim Durchprobieren aller Dreiergruppen."""
+    best, chosen = (0, []), []
+    for _ in range(MAX_OFFERINGS):
+        tries = [(_spend([o for o in offers if o[1] in (*chosen, item)], gold), item)
+                 for item in dict.fromkeys(o[1] for o in offers) if item not in chosen]
+        if not tries:
+            break
+        more, item = max(tries, key=lambda t: t[0][0])
+        if more[0] <= best[0] + 1e-9:
+            break
+        best = more
+        chosen.append(item)
+    return best[0], sorted(best[1], key=lambda z: -z["gold"])
+
+
+def _spend(offers, gold):
+    """Was es für `gold` aus den nach Gold je RP sortierten Angeboten gibt: die RP, und je
+    Item Stück, höchster Preis und Gold."""
+    power, bought = 0, {}
+    for per_power, item, name, rp, price, amount in offers:
+        pieces = min(amount, gold / price)
+        if pieces <= 0:
+            break
+        power += pieces * rp
+        gold -= pieces * price
+        entry = bought.setdefault(item, dict(item=name, pieces=0, up_to=0, gold=0))
+        entry.update(pieces=entry["pieces"] + pieces, up_to=price, gold=entry["gold"] + pieces * price)
+    return power, list(bought.values())
+
+
+def _farmed_power(item, path, powers, hours):
+    """RP je Stunde, wenn der ganze Ertrag geopfert wird, Beifang und Nebenprodukte auch.
+    None, wenn der Weg etwas kostet: gefragt ist, was man ohne Gold selbst farmt."""
+    seconds, _, _, balance, _ = path
+    if any(quantity > 1e-12 for i, quantity in balance.items() if i != item):
+        return None
+    units = hours * 3600 / seconds
+    drops = sum(-quantity * powers.get(str(i), 0) for i, quantity in balance.items() if i != item)
+    return units * ((1 - balance.get(item, 0)) * powers.get(str(item), 0) + drops) / hours
+
+
+def ritual_farm(data, power, hours=1, level=None):
+    """Was sich für Ritual Power zu farmen lohnt: selbst opfern oder verkaufen und RP kaufen.
+
+    Beide Wege stehen in RP je Stunde da, nur so sind sie vergleichbar. `balance` ist der
+    schwächere der beiden Anteile am jeweils Besten (RP durch Opfern, Gold durch Verkauf):
+    das Item mit dem höchsten Wert ist in keinem von beiden schlecht.
+    Der Goldtrank zählt nicht mit, er bringt auf beiden Wegen dasselbe Gold.
+    """
+    if type(hours) is not int or not 1 <= hours <= 24:
+        raise ValueError("Bitte 1 bis 24 Stunden wählen.")
+    powers = power["power"]
+    offers = sorted((price / rp, i, name, rp, price, amount) for i, name, rp, price, amount in power["offers"])
+    prices = {int(k): p for k, p in data["prices"].items()}
+    by_id, paths = _paths(data, prices)
+    found = {}
+    for item in by_id:
+        for path in islice(paths(item, set()), MAX_PATHS):
+            if level is not None and max(s[2] for s in path[4]) > level:
+                continue
+            for way in (path, _use_own_drops(item, path, data)):
+                farmed = way and _farmed_power(item, way, powers, hours)
+                if not farmed:
+                    continue
+                sale = _quote(item, way, prices, hours, "instant", False)
+                work = dict(skill=way[4][-1][0], level=max(s[2] for s in way[4]),
+                            units=hours * 3600 / way[0] * (1 - way[3].get(item, 0)),
+                            channel=sale and sale["channel"])
+                # Je Ziel der eigene beste Weg: cooked_anglerfish verkauft sich am besten
+                # ganz gekocht, geopfert gibt der Fischzug mit rohem Beifang mehr.
+                best = found.setdefault(item, {})
+                for goal, value in (("power", farmed), ("gold", max(0, sale["gold"]) if sale else 0)):
+                    if goal not in best or value > best[goal][0]:
+                        best[goal] = value, work
+    rows = {}
+    for item, best in found.items():
+        (farmed, give), (gold, sell) = best["power"], best["gold"]
+        bought = _shop(offers, gold * hours)[0] / hours
+        rows[item] = dict(id=item, name=prices[item]["name"] or by_id[item][0][0]["name"],
+                          skill=(give if farmed > bought else sell)["skill"],
+                          level=max(give["level"], sell["level"]), power=farmed, gold=gold, bought=bought)
+    if data["cook"]:
+        # Roh und gekocht sind derselbe Fischzug (s. `rank`).
+        for raw, cooked in ((int(k), v) for k, v in data["fish"].items()):
+            if raw in rows and cooked in rows and all(
+                    rows[raw][k] <= rows[cooked][k] + 1e-6 for k in ("power", "gold")):
+                del rows[raw]
+    rows = sorted(rows.values(), key=lambda r: -max(r["power"], r["bought"]))
+    if not rows:
+        return {"rows": [], "hours": hours}
+    given, richest = max(rows, key=lambda r: r["power"]), max(rows, key=lambda r: r["gold"])
+    most = given["power"]
+    for r in rows:
+        r["balance"] = min(r["power"] / most, r["gold"] / richest["gold"]) if richest["gold"] else 0
+    return {"rows": rows, "hours": hours,
+            # Die beiden Wege Schritt für Schritt, je mit ihrem besten Item.
+            "give": dict(found[given["id"]]["power"][1], name=given["name"], power=given["power"]),
+            "trade": dict(found[richest["id"]]["gold"][1], name=richest["name"], power=richest["bought"],
+                          gold=richest["gold"] * hours, buy=_shop(offers, richest["gold"] * hours)[1])}
 
 
 def series(path, items, days):
@@ -303,6 +414,8 @@ def query(request, folder):
     report = json.loads((folder / "zusammenfassung.json").read_text(encoding="utf-8"))
     if action == "purchase":
         return purchase(report["ritual"], request)
+    if action == "ritual_farm":
+        return ritual_farm(report["planner"], report["ritual"], request["hours"], request.get("level"))
     if action != "rank":
         raise ValueError("Unbekannte Anfrage.")
     return rank(report["planner"], request["hours"], request["mode"])

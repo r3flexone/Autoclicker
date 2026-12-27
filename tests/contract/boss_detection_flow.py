@@ -15,6 +15,7 @@ from ._harness import check, section
 
 import autoclicker.llm_vision as _LLM
 import autoclicker.ocr as _OCR
+import autoclicker.runtime.actions as _RA
 import autoclicker.runtime.boss_detection as _BD
 from autoclicker.models import (
     AutoClickerState as _ST, BossProfile as _BP, BossScanConfig as _BSC, ClickPoint as _CP,
@@ -117,7 +118,7 @@ def _ocr_run(answers, retry=2, available=True, screenshots=None, new_boss=None):
     def _shot(region):
         return shots.pop(0) if shots else object()
 
-    def _new(state, config, name, source, debug):
+    def _new(state, config, name, source, debug, context):
         handled.append((name, source))
         return new_boss
 
@@ -216,7 +217,7 @@ def _act(action, *, point=None, stop=False, click_ok=True, key_ok=True, refused=
     if stop:
         st.stop_event.set()
     clicks, keys, clicked_results = [], [], []
-    with _patched((_BD, "safe_click", lambda s, x, y, label="": clicks.append((x, y)) or click_ok),
+    with _patched((_RA, "send_click", lambda x, y, *a: clicks.append((x, y)) or click_ok),
                   (_BD, "safe_key", lambda s, k, label="": keys.append(k) or key_ok),
                   (_BD, "input_refused", lambda s: refused),
                   (_BD, "log_event", lambda *a, **k: None),

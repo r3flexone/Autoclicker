@@ -32,9 +32,7 @@ from ...models import (
     BossProfile,
     BossScanConfig,
     IconScanConfig,
-    SCAN_MODE_ALL,
-    SCAN_MODE_BEST,
-    SCAN_MODE_EVERY,
+    SCAN_MODE_TEXT,
     VALID_BOSS_ACTIONS,
     VALID_ICON_ACTIONS,
     VALID_SCAN_MODES,
@@ -46,7 +44,6 @@ from .scan_contract import (
     KIND_ITEM,
     clean_scan_name,
     free_scan_name,
-    rename_references,
     scan_name_taken,
     scan_users,
     MIN_REGION,
@@ -67,11 +64,6 @@ _ICON_ACTIONS = tuple(a for a in _BOSS_ACTIONS if a != BOSS_ACTION_SCAN)
 # Die Kachel traegt ein Schlagwort (`ACTION_SHORT`), der Tooltip den Satz
 # (`ACTION_TEXT`); beide Tabellen stehen in `models.py`, weil die ELSE-Kacheln
 # im Editor dieselben Woerter brauchen.
-_SCAN_MODES_TEXT = (
-    (SCAN_MODE_ALL, "bestes pro Kategorie"),
-    (SCAN_MODE_BEST, "nur bestes"),
-    (SCAN_MODE_EVERY, "alle Treffer"),
-)
 
 
 class _LibraryState:
@@ -218,7 +210,7 @@ class ScanDetectMixin:
                 # Klick, keine Taste — dafuer gibt es am Scan keine Felder.
                 "boss_default": [{"value": a, "text": ACTION_TEXT[a], "short": ACTION_SHORT[a]}
                                  for a in VALID_BOSS_DEFAULT_ACTIONS],
-                "scan_modes": [{"value": w, "text": t} for w, t in _SCAN_MODES_TEXT],
+                "scan_modes": [{"value": w, "text": t} for w, t in SCAN_MODE_TEXT.items()],
             },
             "ready": self._ready(),
         }
@@ -705,34 +697,20 @@ class ScanDetectMixin:
         clash = scan_name_taken(new, inventory, old=cfg.name)
         if clash:
             return self._scan_report(f"'{clash}' gibt es schon.", "warn")
-        self._remember(f"{word} '{cfg.name}' umbenannt")
         old = cfg.name
+        kind = "boss" if inventory is self.boss_scans else "icon"
+        self._remember(f"{word} '{old}' umbenannt", rename=(kind, old, new))
         new_inventory = {(new if k == old else k): v for k, v in inventory.items()}
         inventory.clear()
         inventory.update(new_inventory)
         cfg.name = new
-        is_boss = inventory is self.boss_scans
-        if self.boss_open == old and is_boss:
+        if self.boss_open == old and kind == "boss":
             self.boss_open = new
-        if self.icon_open == old and not is_boss:
+        if self.icon_open == old and kind == "icon":
             self.icon_open = new
         # Der Name IST die Referenz — Blöcke und Beschriftungen ziehen mit.
-        hit = rename_references(self.board, "boss" if is_boss else "icon",
-                                          old, new)
+        hit = self._scan_rename(kind, old, new)
         extra = f" ({hit}× in der Sequenz nachgezogen)" if hit else ""
-        # Nur Schreibweise geändert = dieselbe Datei; sie zu löschen hiesse,
-        # die einzige zu löschen (s. `scan_set` beim Item-Scan).
-        if sanitize_filename(old) == sanitize_filename(new):
-            return self._scan_changed(f"'{old}' heisst jetzt '{new}'.{extra}")
-        subfolder = "boss_scans" if is_boss else "icon_scans"
-        old_path = (self.filepath.parent / subfolder
-                    / f"{sanitize_filename(old)}.json")
-        try:
-            old_path.unlink(missing_ok=True)
-        except OSError:
-            return self._scan_report(
-                f"'{old}' wurde umbenannt, die alte Datei blieb liegen.", "warn")
-        self._disk_track(old_path)
         return self._scan_changed(f"'{old}' heisst jetzt '{new}'.{extra}")
 
     def _region_set(self, cfg, value, who: str) -> dict:
@@ -773,15 +751,10 @@ class ScanDetectMixin:
     def _file_gone(self, path: Path, who: str, users: list[str]) -> dict:
         # Blöcke, die den Scan noch rufen, überspringt der Lauf — gesagt wird es
         # hier, solange man es noch mit STRG+Z zurücknehmen kann.
-        tail = (f" Noch benutzt von {', '.join(users)} — diese Blöcke werden "
+        tail = (f" Noch benutzt von {', '.join(users)} — der Scan wird "
                 "im Lauf übersprungen." if users else "")
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            return self._scan_report(f"{who} entfernt, die Datei blieb liegen.{tail}",
-                                     "warn")
-        self._disk_track(path)
-        return self._scan_report(f"{who} gelöscht.{tail}", "warn")
+        self._retired_scans.add((path.parent.name.removesuffix("_scans"), path.stem))
+        return self._scan_changed(f"{who} gelöscht.{tail}", "warn")
 
     # ------------------------------------------------------------ Werkzeuge
 
@@ -1219,16 +1192,14 @@ class ScanDetectMixin:
 
     # ------------------------------------------------------------- Speichern
 
-    def _detection_save(self) -> list:
+    def _detection_save(self, staged: Path) -> list:
         """Schreibt Boss-Scans, Icon-Scans und die Bibliothek. Fehler als Liste."""
         from ...persistence import save_boss_scan, save_boss_library, save_icon_scan
-        error = (self._save_scan_files(self.boss_scans, save_boss_scan, "boss_scans")
-                 + self._save_scan_files(self.icon_scans, save_icon_scan, "icon_scans"))
-        path = self.filepath.parent / "boss_scans" / "bibliothek.json"
+        folder = staged / "boss_scans"
+        error = (self._save_scan_files(self.boss_scans, save_boss_scan, folder)
+                 + self._save_scan_files(self.icon_scans, save_icon_scan, staged / "icon_scans"))
         try:
-            if save_boss_library(_LibraryState(self.boss_library), self.board.name):
-                self._disk_track(path)
-            else:
+            if not save_boss_library(_LibraryState(self.boss_library), self.board.name, folder=folder):
                 error.append("boss_scans/bibliothek.json")
         except OSError:
             error.append("boss_scans/bibliothek.json")

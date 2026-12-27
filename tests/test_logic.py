@@ -26,7 +26,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # derselbe Stub-Block ein zweites Mal, Zeile für Zeile.
 import tests.contract._harness as _H     # noqa: E402
 from tests.contract._harness import check, section     # noqa: E402
+from tests import contract_runner as _runner
+from tests._timings import ModuleTimes as _ModuleTimes, perf_counter as _clock
 
+# Der parallele Aufruf teilt nur an der Grenze zu den unabhängigen Modulen.
+# Stubs, Sandbox und dieselbe Schlusskontrolle gelten in jedem Teilprozess.
+_times = None
+if sys.argv[-2:-1] == ["--timing-file"]:
+    _times = _ModuleTimes(Path(sys.argv[-1]))
+    del sys.argv[-2:]
+_core_only = sys.argv[1:] == ["--core"]
+if sys.argv[1:2] == ["--modules"]:
+    _names = sys.argv[2:]
+    if not _names or any(not name.isidentifier() or name.startswith("_") for name in _names):
+        sys.exit("Bitte die Namen der Vertragsmodule angeben.")
+    del sys.argv[1:]
+    try:
+        _runner.run_modules(_names, _times)
+    finally:
+        if _times is not None:
+            _times.save()
+    sys.exit(_H.finish(_names))
+if _core_only:
+    del sys.argv[1:]
+
+_core_start = _clock()
 # ---------------------------------------------------------------- Serializer
 section("Serializer-Round-Trip (Scan-Configs: save-dict -> load_file)")
 from autoclicker.models import (ItemSlot, ItemProfile, BossProfile, ClickPoint,
@@ -1541,7 +1565,7 @@ def _color_step(hits, else_cfg, check_only=True):
     st.config.pixel_wait_timeout = 0.05
     st.config.pixel_check_interval = 0.01
     st.config.pixel_max_consecutive_timeouts = 0
-    step = _SS(x=1, y=2, delay_before=0, name="Ziel",
+    step = _SS(x=1, y=2, delay_before=0, name="Ziel", point_id=1,
                   wait_condition=_WCx(pixel=(5, 5), color=(10, 10, 10), check_only=check_only),
                   else_config=else_cfg)
     r = _RS.execute_step(st, step, 1, 3, "T")
@@ -3578,8 +3602,8 @@ check("der Punkt fuellt Stelle und Farbe der Nachpruefung",
 # Fehlender Punkt: Vorbedingung wuerde den Schritt ueberspringen — die NACHpruefung
 # ist Zusatzsicherung, der Schritt laeuft weiter. Aber gemeldet wird es.
 _st_gone = AutoClickerState()
-_seq_gone = _SEQ3(name="W", loop_phases=[_LP3(name="L", steps=[
-    _SS(x=1, y=2, delay_before=0, point_id=None,
+_seq_gone = _SEQ3(name="W", points=[_WCP(x=1, y=2, name="Ziel", id=1)], loop_phases=[_LP3(name="L", steps=[
+    _SS(delay_before=0, point_id=1,
         verify_condition=_WC4(point_id=999))], repeat=1)])
 _report = _rpr3(_st_gone, _seq_gone)
 _sw = _seq_gone.loop_phases[0].steps[0]
@@ -4203,6 +4227,24 @@ try:
     check("Gross-/Kleinschreibung und Unterstrich trennen keinen Namen",
           _mv6(_w6, "kohle") == 12.5 and _mv6({"oak log": 94.0}, "Oak_Log") == 94.0)
 
+    # **Ein deutsch benannter Bestand traf keine einzige Zeile.** Von 69 Items eines
+    # echten Scans hatte keines einen Wert: der Bericht nannte 69 Gold fuer 14
+    # Stunden, und sortiert wurde still nach der getippten Prioritaet. Die
+    # Uebersetzung lag im Katalog, gefragt wurde sie nur bei der Kategorie.
+    from autoclicker.catalog import Catalog as _Cat6
+    _cat6 = _Cat6({"Astronomical Robe": {"wert": 1}, "Elite Gemstone": {"wert": 1}})
+    _de6 = {"astronomical robe": 500.0, "elite gemstone": 90.0}
+    check("der deutsche Name findet den Wert ueber den Katalog",
+          _mv6(_de6, "Astronomisches Gewand", _cat6) == 500.0
+          and _mv6(_de6, "Astronomisches Gewand") is None)
+    check("ein Zaehler am Namen kostet den Wert nicht",
+          _mv6(_de6, "Elite Edelstein 2", _cat6) == 90.0)
+    check("was der Katalog nicht kennt, bekommt keinen Wert",
+          _mv6(_de6, "Auto Slot 12", _cat6) is None and _mv6(_de6, "", _cat6) is None)
+    check("und die Rangfolge im Lauf folgt dem Wert, nicht der getippten Zahl",
+          _eprio(_IP6(name="Astronomisches Gewand", priority=9), 9, _de6, _cat6)
+          < _eprio(_IP6(name="Elite Edelstein", priority=1), 1, _de6, _cat6) < 0)
+
     # Sortierung: kleiner gewinnt. Wertvoller muss also kleiner werden.
     _kohle = _IP6(name="Kohle", priority=5)
     _gold = _IP6(name="Gold", priority=9)
@@ -4542,8 +4584,15 @@ check("ein Blanko-Block bekommt einen echten Punkt",
       _s9.point_id == 4 and len(_b9.points) == 4)
 check("und der Punkt traegt seine Herkunft",
       _b9.points[-1].source == "Sequenz-Studio")
+check("und heisst wie sein Block", _b9.points[-1].name == "Bank")
 _b9.point_create({"x": 111, "y": 222})
 check("dieselbe Stelle ergibt KEINEN zweiten Punkt", len(_b9.points) == 4)
+_b9, _s9 = _bridge9()
+_s9.point_id, _s9.name = None, ""
+_b9.point_create({"x": 111, "y": 222})
+# Hier stand der Name des Fensters: die Karte las sich, als klickte sie ins Studio.
+check("ohne Blocknamen gilt P<ID> wie bei Aufnahme und Hotkey",
+      _b9.points[-1].name == "P4")
 
 # --- Jeder Block-Typ laesst sich anzeigen und umschalten ---
 # Die Karte und die Eigenschaften zeigen je nach Typ anderes (Taste statt Punkt,
@@ -4709,7 +4758,7 @@ try:
     Path("sequences").mkdir()
     _bf13.COMMAND_PATH = Path(_bf13.COMMAND_PATH.name)
     _seq14 = _SEQ8(name="Lauf", loop_phases=[_LP8(name="Loop", repeat=1, steps=[
-        _SS(x=1, y=2, delay_before=0, name="K", point_id=1)])])
+        _SS(x=1, y=2, delay_before=0, name="K", point_id=1)])], points=[_CP(1, 2, "K", 1)])
     _b14 = _SB8(_seq14, Path("sequences/lauf/sequence.json"), "sequences")
     _b14.board.total_cycles = 7          # ungespeicherte Aenderung
     _b14._dirty = True
@@ -4762,11 +4811,11 @@ try:
     # Die einzige Rueckmeldung, die das Fenster ueber den Hauptprozess bekommt: er
     # leert den Kasten. Liegt der Befehl noch, hoert niemand zu - dann darf im
     # Studio nicht "gestartet" stehen bleiben.
-    check("ein geleerter Briefkasten heisst: angekommen", _b14.command_pending() is False)
+    check("ein geleerter Briefkasten heisst: angekommen", _b14.command_answer()["pending"] is False)
     _b14.run_command({"command": "pause"})
-    check("ein liegengebliebener Befehl ist erkennbar", _b14.command_pending() is True)
+    check("ein liegengebliebener Befehl ist erkennbar", _b14.command_answer()["pending"] is True)
     _bf13.fetch_command()
-    check("und nach dem Abholen wieder nicht", _b14.command_pending() is False)
+    check("und nach dem Abholen wieder nicht", _b14.command_answer()["pending"] is False)
 finally:
     _os.chdir(_cwd14)
 
@@ -4991,7 +5040,7 @@ try:
     check("und die Meldung nennt die Scan-Art",
           "ITEM-SCAN" in _state12["status"]["text"])
     check("die Karte warnt weiterhin",
-          _state12["phases"][1]["blocks"][0]["warning"] == "Name fehlt")
+          _state12["phases"][1]["blocks"][0]["warning"] == "Scan fehlt")
 
     # Der leere Name muss die Datei ueberleben - sonst waere der Block beim
     # naechsten Oeffnen ein Klick-Block und die Stelle im Ablauf falsch.
@@ -6495,12 +6544,19 @@ section("Die CLAUDE.md-Dateien zeigen auf Dateien, die es wirklich gibt")
 _FOREIGN16 = {".git", ".venv", "node_modules", ".claude"}
 
 
-def _repo_files16(pattern):
-    return [p for p in _root15.rglob(pattern)
-            if not _FOREIGN16 & set(p.relative_to(_root15).parts)]
+def _repo_files16():
+    # Ein Durchlauf für alle Verweise. Ein rglob je Name durchsuchte immer
+    # wieder sogar die virtuelle Umgebung, bevor sie herausgefiltert wurde.
+    for folder, subdirs, files in _root15.walk():
+        subdirs[:] = [d for d in subdirs if d not in _FOREIGN16]
+        for name in files:
+            if name == "CLAUDE.md" or name.endswith(".py"):
+                yield folder / name
 
 
-_claude_files16 = sorted(_repo_files16("CLAUDE.md"))
+_files16 = list(_repo_files16())
+_python_files16 = {p.name for p in _files16 if p.suffix == ".py"}
+_claude_files16 = sorted(p for p in _files16 if p.name == "CLAUDE.md")
 _claude16 = "\n".join(p.read_text(encoding="utf-8") for p in _claude_files16)
 _named16 = sorted(set(_re15.findall(r"`([\w/\.]+\.py)`", _claude16)))
 check("der Test findet ueberhaupt Dateinamen", len(_named16) > 50)
@@ -6528,7 +6584,7 @@ _DELETED16 = {
 }
 _missing16 = [d for d in _named16
             if d not in _DELETED16
-            and not _repo_files16(d.split("/")[-1])]
+            and d.split("/")[-1] not in _python_files16]
 check("jede genannte .py-Datei existiert", _missing16 == [])
 if _missing16:
     print("        gibt es nicht: " + ", ".join(_missing16))
@@ -6537,7 +6593,7 @@ if _missing16:
 # sie da nicht mehr hin. Dieselbe Regel wie bei `PLATFORM_MODULES` — eine Liste,
 # die niemand prueft, waechst zur Fiktion.
 _back16 = sorted(d for d in _DELETED16
-                   if _repo_files16(d.split("/")[-1]))
+                   if d.split("/")[-1] in _python_files16)
 check("und keine der vier Ausnahmen ist heimlich zurueck", _back16 == [])
 if _back16:
     print("        wieder da: " + ", ".join(_back16))
@@ -6621,75 +6677,86 @@ if _dead10:
 # stehen (sie war mit ueber 7.000 Zeilen die groesste des Repos). Neue Sektionen
 # kommen als eigenes Modul unter `tests/contract/`, holen ihr Geruest aus
 # `_harness.py` und werden hier importiert - Import = ausfuehren.
-import tests.contract.studio_scans          # noqa: F401,E402
-import tests.contract.studio_detection     # noqa: F401,E402
-import tests.contract.studio_tools     # noqa: F401,E402
-import tests.contract.console_editors     # noqa: F401,E402
-import tests.contract.persistence_base      # noqa: F401,E402
-import tests.contract.reclick            # noqa: F401,E402
-import tests.contract.studio_share        # noqa: F401,E402
-import tests.contract.report              # noqa: F401,E402
-import tests.contract.points               # noqa: F401,E402
-import tests.contract.sequence_delete     # noqa: F401,E402
-import tests.contract.catalog               # noqa: F401,E402
-import tests.contract.breakpoint            # noqa: F401,E402
-import tests.contract.usability             # noqa: F401,E402
-import tests.contract.scheduled_phases      # noqa: F401,E402
-import tests.contract.sequence_context      # noqa: F401,E402
-import tests.contract.pause_and_skip        # noqa: F401,E402
-import tests.contract.pixel_fallback        # noqa: F401,E402
-import tests.contract.import_config         # noqa: F401,E402
-import tests.contract.start_from            # noqa: F401,E402
-import tests.contract.record_from           # noqa: F401,E402
-import tests.contract.session_limit         # noqa: F401,E402
-import tests.contract.block_import          # noqa: F401,E402
-import tests.contract.sequence_names        # noqa: F401,E402
-import tests.contract.run_lifecycle         # noqa: F401,E402
-import tests.contract.point_surface         # noqa: F401,E402
-import tests.contract.live_wait             # noqa: F401,E402
-import tests.contract.cross_phase_selection  # noqa: F401,E402
-import tests.contract.python_floor          # noqa: F401,E402
-import tests.contract.start_script         # noqa: F401,E402
-import tests.contract.positionless_blocks   # noqa: F401,E402
-import tests.contract.phase_convert        # noqa: F401,E402
-import tests.contract.block_timeout        # noqa: F401,E402
-import tests.contract.slot_visible         # noqa: F401,E402
-import tests.contract.data_reload          # noqa: F401,E402
-import tests.contract.report_waits         # noqa: F401,E402
-import tests.contract.scan_mouse_after     # noqa: F401,E402
-import tests.contract.live_last_scan       # noqa: F401,E402
-import tests.contract.next_sequence        # noqa: F401,E402
-import tests.contract.studio_guidance      # noqa: F401,E402
-import tests.contract.loop_phase_editor    # noqa: F401,E402
-import tests.contract.detection_editors    # noqa: F401,E402
-import tests.contract.slot_editor          # noqa: F401,E402
-import tests.contract.slot_sub_editors     # noqa: F401,E402
-import tests.contract.item_editor          # noqa: F401,E402
-import tests.contract.function_imports     # noqa: F401,E402
-import tests.contract.import_export_editor # noqa: F401,E402
-import tests.contract.phase_editor         # noqa: F401,E402
-import tests.contract.points_menu          # noqa: F401,E402
-import tests.contract.recording_build      # noqa: F401,E402
-import tests.contract.sequence_editor_flow # noqa: F401,E402
-import tests.contract.item_scan_wizard     # noqa: F401,E402
-import tests.contract.boss_detection_flow  # noqa: F401,E402
-import tests.contract.boss_steps           # noqa: F401,E402
-import tests.contract.runtime_guards       # noqa: F401,E402
-import tests.contract.core_guards          # noqa: F401,E402
-import tests.contract.time_input           # noqa: F401,E402
-import tests.contract.console_input        # noqa: F401,E402
-import tests.contract.console_texts        # noqa: F401,E402
-import tests.contract.llm_connection       # noqa: F401,E402
-import tests.contract.svg_path             # noqa: F401,E402
-import tests.contract.gdi_capture          # noqa: F401,E402
-import tests.contract.tool_cli             # noqa: F401,E402
-import tests.contract.studio_guards        # noqa: F401,E402
-import tests.contract.remote               # noqa: F401,E402
-import tests.contract.studio_wording       # noqa: F401,E402
-import tests.contract.save_and_continue    # noqa: F401,E402
-import tests.contract.market               # noqa: F401,E402
-import tests.contract.slot_regrid          # noqa: F401,E402
-import tests.contract.round_scans          # noqa: F401,E402
+if not _core_only and _times is not None:
+    # Auch seriell die tatsächlichen Modulzeiten ausweisen. Der Kern hat
+    # Prüfungen vor UND nach der Importliste. Die Importe zählen separat.
+    _times.values["tests/test_logic.py"] += _clock() - _core_start
+    try:
+        _runner.run_modules(_runner.modules(), _times)
+    finally:
+        _times.save()
+    _core_start = _clock()
+elif not _core_only:
+    import tests.contract.studio_scans          # noqa: F401,E402
+    import tests.contract.studio_detection     # noqa: F401,E402
+    import tests.contract.studio_tools     # noqa: F401,E402
+    import tests.contract.console_editors     # noqa: F401,E402
+    import tests.contract.persistence_base      # noqa: F401,E402
+    import tests.contract.reclick            # noqa: F401,E402
+    import tests.contract.studio_share        # noqa: F401,E402
+    import tests.contract.report              # noqa: F401,E402
+    import tests.contract.points               # noqa: F401,E402
+    import tests.contract.sequence_delete     # noqa: F401,E402
+    import tests.contract.catalog               # noqa: F401,E402
+    import tests.contract.breakpoint            # noqa: F401,E402
+    import tests.contract.usability             # noqa: F401,E402
+    import tests.contract.scheduled_phases      # noqa: F401,E402
+    import tests.contract.sequence_context      # noqa: F401,E402
+    import tests.contract.pause_and_skip        # noqa: F401,E402
+    import tests.contract.pixel_fallback        # noqa: F401,E402
+    import tests.contract.import_config         # noqa: F401,E402
+    import tests.contract.start_from            # noqa: F401,E402
+    import tests.contract.record_from           # noqa: F401,E402
+    import tests.contract.session_limit         # noqa: F401,E402
+    import tests.contract.block_import          # noqa: F401,E402
+    import tests.contract.sequence_names        # noqa: F401,E402
+    import tests.contract.run_lifecycle         # noqa: F401,E402
+    import tests.contract.point_surface         # noqa: F401,E402
+    import tests.contract.live_wait             # noqa: F401,E402
+    import tests.contract.cross_phase_selection  # noqa: F401,E402
+    import tests.contract.python_floor          # noqa: F401,E402
+    import tests.contract.start_script         # noqa: F401,E402
+    import tests.contract.positionless_blocks   # noqa: F401,E402
+    import tests.contract.phase_convert        # noqa: F401,E402
+    import tests.contract.block_timeout        # noqa: F401,E402
+    import tests.contract.slot_visible         # noqa: F401,E402
+    import tests.contract.data_reload          # noqa: F401,E402
+    import tests.contract.report_waits         # noqa: F401,E402
+    import tests.contract.scan_mouse_after     # noqa: F401,E402
+    import tests.contract.live_last_scan       # noqa: F401,E402
+    import tests.contract.next_sequence        # noqa: F401,E402
+    import tests.contract.studio_guidance      # noqa: F401,E402
+    import tests.contract.loop_phase_editor    # noqa: F401,E402
+    import tests.contract.detection_editors    # noqa: F401,E402
+    import tests.contract.slot_editor          # noqa: F401,E402
+    import tests.contract.slot_sub_editors     # noqa: F401,E402
+    import tests.contract.item_editor          # noqa: F401,E402
+    import tests.contract.function_imports     # noqa: F401,E402
+    import tests.contract.import_export_editor # noqa: F401,E402
+    import tests.contract.phase_editor         # noqa: F401,E402
+    import tests.contract.points_menu          # noqa: F401,E402
+    import tests.contract.recording_build      # noqa: F401,E402
+    import tests.contract.sequence_editor_flow # noqa: F401,E402
+    import tests.contract.item_scan_wizard     # noqa: F401,E402
+    import tests.contract.boss_detection_flow  # noqa: F401,E402
+    import tests.contract.boss_steps           # noqa: F401,E402
+    import tests.contract.runtime_guards       # noqa: F401,E402
+    import tests.contract.core_guards          # noqa: F401,E402
+    import tests.contract.time_input           # noqa: F401,E402
+    import tests.contract.console_input        # noqa: F401,E402
+    import tests.contract.console_texts        # noqa: F401,E402
+    import tests.contract.llm_connection       # noqa: F401,E402
+    import tests.contract.svg_path             # noqa: F401,E402
+    import tests.contract.gdi_capture          # noqa: F401,E402
+    import tests.contract.tool_cli             # noqa: F401,E402
+    import tests.contract.studio_guards        # noqa: F401,E402
+    import tests.contract.remote               # noqa: F401,E402
+    import tests.contract.studio_wording       # noqa: F401,E402
+    import tests.contract.save_and_continue    # noqa: F401,E402
+    import tests.contract.market               # noqa: F401,E402
+    import tests.contract.slot_regrid          # noqa: F401,E402
+    import tests.contract.round_scans          # noqa: F401,E402
+    import tests.contract.start_check          # noqa: F401,E402
 
 
 import shutil as _shD
@@ -6742,26 +6809,7 @@ else:
     print("  ÜBERSPRUNGEN: Vorlagengrössen brauchen Pillow und OpenCV")
 
 
-# ---------------------------------------------------------------------------
-section("Die Suite hinterlässt im Repo nichts")
-
-# Bis hierher schrieb jeder Lauf `.run.json`, `.recording.json` und
-# `.reclick.json` in den Ordner, aus dem man die Suite startet — also in die
-# echten Daten —, und frueher ganze Sequenzordner („Studio", „Fokus" …).
-# Ursache und Abhilfe stehen in `_harness.py` beim Arbeitsordner.
-check("die Suite arbeitet in ihrem eigenen Ordner, nicht im Repo",
-      Path.cwd().resolve() != _H.REPO.resolve())
-_new_entries = sorted(_H.repo_entries() - _H.REPO_ENTRIES)
-check(f"und hat im Repo nichts angelegt {_new_entries or ''}".rstrip(),
-      _new_entries == [])
-# Ebenso nichts im Temp-Ordner des Systems: ein `mkdtemp()` irgendwo in einem
-# Testfall landet in der Sandbox und geht mit ihr weg (s. `_harness.py`).
-import tempfile as _tf_end                                          # noqa: E402
-check("Temp-Ordner der Testfälle entstehen in der Sandbox",
-      Path(_tf_end.mkdtemp(prefix="probe_")).resolve().parent == _H.SANDBOX.resolve())
-
-
-PASS, FAIL = _H.PASS, _H.FAIL
-
-print(f"\n================  {PASS} PASS / {FAIL} FAIL  ================")
-sys.exit(1 if FAIL else 0)
+if _times is not None:
+    _times.values["tests/test_logic.py"] += _clock() - _core_start
+    _times.save()
+sys.exit(_H.finish([] if _core_only else None))

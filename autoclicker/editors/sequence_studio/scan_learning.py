@@ -104,6 +104,7 @@ class ScanLearningMixin:
         if self._photo is None:
             return self._scan_report("Erst einen Screenshot aufnehmen.", "warn")
 
+        from ...imaging import same_item
         review = []
         empty_slots = 0
         assigned = set(self.items)
@@ -111,8 +112,19 @@ class ScanLearningMixin:
             row = self._learn_row(slot, assigned)
             if row == "empty":
                 empty_slots += 1
-            elif row is not None:
+                continue
+            if row is None:
+                continue
+            # **Dasselbe neue Item in mehreren Slots ist EINE Zeile.** Verglichen wurde
+            # nur mit dem Bestand, und der ist beim ersten Lernen leer: aus sechs
+            # Gegenständen in fünfzehn Slots wurden fünfzehn Items.
+            twin = None if row["existing"] else next(
+                (r for r in review if not r["existing"] and same_item(r["crop"], row["crop"])), None)
+            if twin is None:
                 review.append(row)
+            else:
+                twin["also"].append(row["slot"])
+                assigned.discard(row["new_name"])
         self._learn_review = review
         return self._learn_preview_report(review, empty_slots)
 
@@ -145,7 +157,7 @@ class ScanLearningMixin:
         assigned.add(new_name)
         item = self.items[match] if match else None
         return {
-            "slot": slot.name,
+            "slot": slot.name, "also": [],
             "name": match or new_name,
             "category": (item.category or "") if item else "",
             "priority": item.priority if item else 1,
@@ -167,7 +179,10 @@ class ScanLearningMixin:
             return self._scan_report("Keiner der Slots liegt im Screenshot.", "warn")
         duplicate = sum(bool(z["duplicate"]) for z in review)
         variants = sum(bool(z["variant"]) for z in review)
+        repeated = sum(len(z["also"]) for z in review)
         parts = []
+        if repeated:
+            parts.append(f"{repeated} weitere Slot(s) mit denselben Items")
         if duplicate:
             parts.append(f"{duplicate} bereits gelernt")
         if variants:
@@ -213,7 +228,8 @@ class ScanLearningMixin:
         try:
             priority = int(value)
         except (TypeError, ValueError):
-            priority = 1
+            # Leer oder unlesbar ändert nichts — „1“ schob ein Item ungefragt nach vorn.
+            priority = int(exclude.priority) if exclude is not None else 1
         if priority != 0:
             return max(1, priority), 0
         if not category:
@@ -592,7 +608,7 @@ class ScanLearningMixin:
         # (`config_write` ruft `apply_config(CONFIG, …)` auf dem eigenen
         # Prozess), und `load_catalog` haengt seinen Cache am Dateistand.
         from ...config import CONFIG
-        from ...catalog import load_catalog
+        from ...catalog import catalog_path, load_catalog
 
         cfg = self.scans.get(self.open_scan)
         if cfg is None:
@@ -601,12 +617,10 @@ class ScanLearningMixin:
         if not cfg.use_catalog:
             return None, (f"'{cfg.name}' benutzt den Katalog nicht. Der Schalter steht "
                           "in den Scan-Einstellungen (Scan-Maske aufklappen).")
-        path = CONFIG.scan_catalog_file
+        path = catalog_path(CONFIG.scan_catalog_file)
         if not path:
-            return None, ("Keine Katalog-Datei eingetragen — Einstellungen → "
-                          "SCAN-EINSTELLUNGEN → 'Item-Katalog', dort holt der "
-                          "Knopf 'Katalog aus der Spiel-API holen' sie und "
-                          "trägt den Pfad gleich ein.")
+            return None, ("Keine Katalog-Datei vorhanden. Starte die Marktanalyse oder "
+                          "hole den Katalog unter Einstellungen → Item-Katalog.")
         catalog = load_catalog(path)
         if not catalog:
             return None, f"Katalog '{path}' ist leer oder nicht lesbar."
@@ -890,6 +904,9 @@ class ScanLearningMixin:
         # Schritten nicht aendern, sonst waehlt Item 30 aus einer anderen Menge
         # als Item 1.
         catalog = self._catalog()
+        from ...item_references import build_references
+        folder = self.filepath.parent / "templates"
+        references = build_references(self.items.values(), folder, catalog) if config.llm_references else []
         self._autoname = {
             # **Die Config wird einmal geholt und festgehalten**, nicht je
             # Schritt: `load_config()` liest die Datei und schreibt eine Zeile
@@ -903,6 +920,9 @@ class ScanLearningMixin:
             "open": [i.name for i in candidates],
             "total": len(candidates),
             "selection": catalog.names() or None,
+            "catalog": catalog,
+            "references": references,
+            "hits": 0,
             "named": [],
             "renamed": 0,
             "variants": 0,
@@ -931,13 +951,20 @@ class ScanLearningMixin:
             run["without"] += 1
             return self.scan_data()
 
-        proposal, reason = _autoname_ask(run, template_value)
+        proposal, reason = _autoname_ask(run, template_value, item)
         base_name = clean_item_name(proposal) if proposal else ""
         if not base_name:
             # Ein Timeout wird getrennt gezaehlt: "ohne Vorschlag" hiesse, das
             # Modell habe hingesehen und nichts erkannt.
             run["timeouts" if reason == TIMEOUT else "without"] += 1
             return self.scan_data()
+        catalog = run["catalog"]
+        if catalog and catalog.match(base_name):
+            # Vorhandene deutsche Namen beim Ergänzen einer Variante behalten.
+            canonical = catalog.match(base_name)
+            if catalog.match(item.name) == canonical:
+                return self.scan_data()
+            base_name = next((n for n in self.items if catalog.match(n) == canonical), base_name)
         if base_name == item.name:
             return self.scan_data()
 
@@ -972,15 +999,10 @@ class ScanLearningMixin:
 
     def _autoname_template(self, item):
         """Die erste Vorlage des Items als Bild — None, wenn es fehlt oder unlesbar ist."""
-        from PIL import Image
+        from ...item_references import read_icon
         if item is None or not item.template_names():
             return None
-        path = self.filepath.parent / "templates" / item.template_names()[0]
-        try:
-            with Image.open(path) as image:
-                return image.copy()
-        except (OSError, ValueError):
-            return None
+        return read_icon(self.filepath.parent / "templates", item.template_names()[0])
 
     def _autoname_variant(self, inventory, item, run: dict) -> dict:
         """Die Vorlage des Doppels an das bekannte Item haengen, das Doppel weg.
@@ -1027,6 +1049,8 @@ class ScanLearningMixin:
         checked = run["total"] - remaining
         head = (str(run["renamed"]) + " von " + str(checked)
                 + " Item(s) per LLM benannt")
+        if run["hits"]:
+            head += f" · {run['hits']} mit Referenzbild"
         # **Eine zusammengelegte Vorlage wird gesagt.** Sonst zaehlt der Nutzer
         # hinterher weniger Items als Slots und sucht den Fehler beim Lernen.
         if run["variants"]:
@@ -1133,7 +1157,7 @@ class ScanLearningMixin:
     # -------------------------------------------------------- Scan-Konfigs
 
 
-def _autoname_ask(run: dict, template_value) -> tuple:
+def _autoname_ask(run: dict, template_value, item=None) -> tuple:
     """Fragt das Modell nach einem Namen — `(Vorschlag, Grund)`.
 
     `llm_reasoning` und `llm_max_tokens` galten nur fuer den Boss-Scan — wer
@@ -1148,20 +1172,31 @@ def _autoname_ask(run: dict, template_value) -> tuple:
     als einer waere Warten ohne Aussicht: antwortet es auch dann nicht, liegt
     es nicht am Aufwaermen.
     """
-    from ...llm_vision import TIMEOUT, suggest_item_name_with_reason
+    from ...llm_vision import TIMEOUT, _DEFAULT_MODELS, suggest_item_name_with_reason
+    from ...item_references import compare
+    from ... import llm_stats
     config = run["config"]
+    exact, reference = compare(template_value, run.get("references"), item, run.get("catalog"))
+    if exact:
+        run["hits"] += 1
+        model = config.llm_model or _DEFAULT_MODELS.get(config.llm_provider)
+        llm_stats.detection(config.llm_provider, model, True, reference=True)
+        return exact, ""
 
     def ask_for(limit):
         return suggest_item_name_with_reason(
             template_value, provider=config.llm_provider,
             endpoint=config.llm_endpoint, model=config.llm_model,
             timeout=limit, candidates=run["selection"],
+            two_stage=config.llm_two_stage, catalog=run.get("catalog"), reference=reference,
             reasoning=config.llm_reasoning,
             max_tokens=config.llm_max_tokens)
 
     proposal, reason = ask_for(config.llm_timeout)
     if reason == TIMEOUT:
         proposal, reason = ask_for(max(config.llm_timeout * 2, 120))
+    if reference and config.llm_two_stage and proposal == reference["variant"]:
+        run["hits"] += 1
     return proposal, reason
 
 

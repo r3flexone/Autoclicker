@@ -14,6 +14,7 @@ from ..models import (
     DEFAULT_MIN_CONFIDENCE, IconScanConfig, AutoClickerState, ICON_ACTION_CLICK,
 )
 from .sequences import sequence_dir
+from .transactions import sequence_write_lock
 from ._scan_store import write_scan, list_scan_files, load_all_scans, LOAD_EXCEPTIONS
 from .serialization import _icon_scan_to_dict
 
@@ -24,13 +25,14 @@ def _icon_scans_dir(owner: str) -> Path:
     return sequence_dir(owner) / "icon_scans"
 
 
-def save_icon_scan(config: IconScanConfig) -> bool:
+def save_icon_scan(config: IconScanConfig, *, folder: Path | None = None) -> bool:
     """Speichert eine Icon-Scan Konfiguration."""
     if not config.owner_sequence:
         raise ValueError("Icon-Scan hat keine Besitzer-Sequenz")
     try:
-        return write_scan(str(_icon_scans_dir(config.owner_sequence)), config.name,
-                          _icon_scan_to_dict(config), "Icon-Scan")
+        folder = folder or _icon_scans_dir(config.owner_sequence)
+        with sequence_write_lock(folder.parent.parent):
+            return write_scan(str(folder), config.name, _icon_scan_to_dict(config), "Icon-Scan")
     except OSError as e:
         logger.error(f"Icon-Scan konnte nicht gespeichert werden: {e}")
         return False

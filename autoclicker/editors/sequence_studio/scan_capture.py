@@ -373,6 +373,11 @@ class ScanCaptureMixin:
                                 f"{self._outside_hint()}")
 
     def _photo_path(self, scan: str) -> Path:
+        # Bis zum Ordnerwechsel liegt das Bild unter dem bisherigen Namen.
+        # Auch eine neue Aufnahme vor dem Autosave muss diesem Scan folgen.
+        for kind, old, new in reversed(self._scan_renames):
+            if kind == "item" and new == scan:
+                scan = old
         return (self.filepath.parent / "bilder"
                 / f"{sanitize_filename(scan)}.png")
 

@@ -164,6 +164,7 @@ class BridgeReportMixin:
         Beides ist ehrlicher als ein erfundenes Ziel.
         """
         import re
+        from .model import PHASE_LOG_NAMES
         wanted = {name for name, _ in raw.get("timeouts", [])}
         # Die Warte-Ranglisten springen genauso zum Block — dieselbe Frage
         # („welcher ist das?"), dieselbe Antwort.
@@ -178,13 +179,14 @@ class BridgeReportMixin:
                           "phase": lane_index, "row": row}
                 if step.name:
                     by_name.setdefault(step.name, target)
-                by_position[(lane.name, row + 1)] = target
+                by_position[(PHASE_LOG_NAMES.get(lane.kind, lane.name), row + 1)] = target
         out = {}
         for name in wanted:
             if name in by_name:
                 out[name] = by_name[name]
                 continue
-            m = re.fullmatch(r"(.+)\[(\d+)\]", name)
+            # „Phase 2 #1/3[4]“: der Durchlauf gehört nicht zur Stelle.
+            m = re.fullmatch(r"(.+?)(?: #\d+/\d+)?\[(\d+)\]", name)
             if m and (m.group(1), int(m.group(2))) in by_position:
                 out[name] = by_position[(m.group(1), int(m.group(2)))]
         return out
@@ -242,15 +244,17 @@ class BridgeReportMixin:
         path = str(CONFIG.scan_market_value_file or "")
         if not path or not raw["items"] or not Path(path).exists():
             return None
+        from ...catalog import load_catalog
         from ...runtime.item_scan import load_market_values, market_value
         values = load_market_values(path)
+        catalog = load_catalog(CONFIG.scan_catalog_file)
         if not values:
             return {"file": path, "readable": False, "rows": [],
                     "gold": 0.0, "per_hour": None, "without_value": []}
 
         lines, without, gold = [], [], 0.0
         for name, count in raw["items"]:
-            value = market_value(values, name)
+            value = market_value(values, name, catalog)
             if value is None:
                 without.append([name, count])
                 continue

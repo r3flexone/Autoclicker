@@ -85,7 +85,8 @@ def _check_planner(expect, error):
     recipes = [dict(item_id=i, item_amount=1, name=v["name"], skill="Mining" if i == 2 else "Woodcutting",
                     base_time_ms=36000, costs=[], level=10, xp=50) for i, v in info.items()]
     payload["planner"] = planner.snapshot(recipes, {}, info, {},
-                                          {1: {"highestBuyPricesWithVolume": [{"key": 100, "value": 150}]}}, {})
+                                          {1: {"highestBuyPricesWithVolume": [{"key": 100, "value": 150}],
+                                               "tradeVolume1Day": 1000}}, {})
     payload["ritual"]["offers"] = [[1, "oak_log", 100, 10, 300]]
     path.write_text(json.dumps(payload), encoding="utf-8")
     with Window(b) as f:
@@ -95,7 +96,53 @@ def _check_planner(expect, error):
         expect("NPC · sicher" in f.text(".farm-entry:last-child"), "NPC-Verkauf fälschlich geschätzt")
         expect(f.page.eval_on_selector_all(".farm-controls button", "els => els.every(e => e.offsetHeight < 40)"),
                "Stunden oder Verkaufsart umbrechend")
+        # **Das Marktvolumen steht neben der eigenen Menge**, in der Liste und als Balken rechts.
+        expect("Gesucht 150 · du 67 %" in f.text(".farm-entry:first-child")
+               and "NPC kauft unbegrenzt" in f.text(".farm-entry:last-child"),
+               "Volumen fehlt in der Liste: " + f.text(".farm-list"))
+        volume = f.page.eval_on_selector_all(".farm-volume > div", """els => els.map(e =>
+            [e.querySelector("b").textContent, Math.round(parseFloat(e.querySelector("i").style.width))])""")
+        expect(volume == [["100", 10], ["1.000", 100], ["150", 15], ["\u2014", 0]],
+               f"Volumenbalken falsch: {volume!r}")
+        # Mit Geduld zählt der Tageshandel; über dem Ganzen steht kein Prozentwert mehr.
+        lines = f.page.evaluate("""() => [
+            {channel: "Angebot", units: 100, volume: 1000, demand: 150},
+            {channel: "Spieler", units: 32648, volume: 2057, demand: 172203},
+            {channel: "Spieler + NPC", units: 400, volume: 90, demand: 160}].map(farmVolumeLine)""")
+        expect(lines == ["Handel 1k/Tag · du 10 %", "Gesucht 172k · du 19 %", "Gesucht 160 · du 2,5×"],
+               f"Eigene Menge am Falschen gemessen: {lines!r}")
+        amounts = f.page.evaluate("[222.222, 5333.333, 10.4167, 0.0125].map((q) => farmAmount(q))")
+        expect(amounts == ["222 Stück", "5.333 Stück", "10,42 Stück", "0,0125 Stück"],
+               f"Stückzahl liest sich wie eine Tausenderzahl: {amounts!r}")
+        f.click(".farm-entry:last-child .farm-item")
+        expect("NPC kauft unbegrenzt" in f.text(".farm-volume"), "NPC-Verkauf ohne Hinweis zum Volumen")
+        f.click(".farm-entry:first-child .farm-item")
         f.image("markt_plan")
+        # **Beim Zählen im Stundenfeld bleiben Feld und alte Zahlen stehen.** Die alten
+        # nennen ihre eigene Dauer, und nach zwei schnellen Schritten gilt der letzte.
+        during = f.page.evaluate("""() => {
+            const field = document.querySelector("#mkt-middle [aria-label='Stunden']");
+            window.hoursField = field; window.planGaps = 0;
+            window.planWatch = new MutationObserver(() => {
+                if (!document.querySelector(".farm-entry")) window.planGaps++;
+            });
+            window.planWatch.observe(document.querySelector("#mkt-middle"), {childList: true, subtree: true});
+            field.focus();
+            for (const hours of ["2", "4"]) {
+                field.value = hours;
+                field.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+            return [document.querySelector(".farm-body").ariaBusy,
+                    document.querySelector(".farm-body .mkt-tiles").textContent.includes("Gewinn in 1 h"),
+                    document.querySelector(".farm-controls .segment .on")?.textContent];
+        }""")
+        expect(during == ["true", True, "4 h"], f"Während des Rechnens falsch beschriftet: {during!r}")
+        f.page.wait_for_selector(".farm-body[aria-busy=false]", timeout=10000)
+        kept = f.page.evaluate("""() => { window.planWatch.disconnect(); return [window.planGaps,
+            window.hoursField.isConnected && document.activeElement === window.hoursField,
+            document.querySelector(".farm-body .mkt-tiles").textContent.includes("Gewinn in 4 h"),
+            document.querySelector("#mkt-right").textContent.includes("in 4 h")]; }""")
+        expect(kept == [0, True, True, True], f"Planen beim Stundenschritt leer oder Feld ersetzt: {kept!r}")
         f.click("#mkt-left details summary")
         f.page.fill("[aria-label='Werkzeug (%)']", "4")
         f.click("#mkt-left details summary")
@@ -130,6 +177,10 @@ def _check_planner(expect, error):
         f.page.select_option("[aria-label='Vergleich']", "1")
         f.settle()
         expect(f.count(".farm-plot circle") == 2, "Vergleich enthält nicht beide Produkte")
+        # Anfang und Ende standen als EIN Text da: „2026-12-032026-12-27“.
+        ends = f.page.eval_on_selector_all(".farm-plot > .farm-pair > span", "els => els.map(e => e.textContent)")
+        expect(len(ends) == 2 and all(len(d) == 8 and d[2] == "." for d in ends),
+               f"Zeitraum unter dem Diagramm unlesbar: {ends!r}")
         f.page.select_option("[aria-label='Messwert']", "place")
         f.click_text(".farm-controls button", "7 T")
         f.page.locator(".farm-plot circle").first.focus()
@@ -141,28 +192,118 @@ def _check_planner(expect, error):
                "Planer läuft seitlich über")
         f.page.set_viewport_size({"width": 1500, "height": 900})
         f.click_text(".mkt-topic button", "Ritual Power")
-        f.click("#mkt-right summary")
-        f.page.fill("[aria-label='Marked Skull']", "1")
-        f.page.fill("[aria-label='Vorhandene RP']", "500")
-        f.click_text("#mkt-right button", "Einkauf berechnen")
+        # **Farmen: selbst opfern gegen verkaufen und RP kaufen.** Eiche 100 RP und 100 g,
+        # Eisenerz 400 RP und nur der NPC-Preis.
+        f.click_text("#mkt-middle .segment button", "Selbst farmen")
+        expect("Analyse einmal neu starten" in f.text("#mkt-middle"), "Alter Lauf ohne RP-Werte nicht erklärt")
+        payload["ritual"].update(power={"1": 100, "2": 400}, offers=[[1, "oak_log", 100, 100, 300]])
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        f.tab("editor")
+        f.tab("market")
+        f.page.wait_for_selector(".mkt-ritual.farm", timeout=5000)
+        f.click_text(".farm-controls button", "1 h")
+        first = ".mkt-ritual.farm .mkt-ritual-row:nth-of-type(2)"
+        # Zwei Wege in RP, jeder mit seinen Schritten; der bessere ist gewählt und sortiert.
+        direct, market = f.page.eval_on_selector_all(".mkt-route", "els => els.map(e => e.innerText)")
+        expect(all(t in direct for t in ("40.000 RP/h", "Farmen", "Iron Ore", "Opfern", "Bringt mehr RP"))
+               and "Kaufen" not in direct, f"Direkter Weg unklar: {direct!r}")
+        steps = [market.find(t) for t in ("Farmen", "Oak Log", "Verkaufen", "Kaufen", "Opfern")]
+        expect(-1 not in steps and steps == sorted(steps) and "Bringt mehr" not in market,
+               f"Weg über den Markt unklar: {market!r}")
+        expect("Iron Ore" in f.text(first) and "40.000" in f.text(first + " .better"),
+               "Besserer Weg sortiert nicht: " + f.text(first))
+        f.click_text(".mkt-route", "Über den Markt")
+        expect("Oak Log" in f.text(first) and "Über den Markt" in f.text(".mkt-route.on"),
+               "Klick auf den Weg sortiert nicht um: " + f.text(first))
+        f.image("markt_ritual_farmen")
+        # **Die drei Knöpfe bleiben beim Wechsel stehen**, sonst springen sie unter der Maus weg.
+        places = f.page.evaluate("""() => ["Sofort kaufen", "Kaufgebot", "Selbst farmen"].map(name => {
+            const find = () => [...document.querySelectorAll("#mkt-middle .segment button")]
+                .find(b => b.textContent === name);
+            find().click();
+            const r = document.querySelector(".mkt-basis.ritual").getBoundingClientRect();
+            return [r.left, r.top, r.width].join();
+        })""")
+        expect(len(set(places)) == 1, f"Umschalter springt beim Wechsel: {places!r}")
+        # **Der erste Wechsel auf „Selbst farmen“ steht sofort fertig da**: gerechnet wird
+        # schon, sobald „Ritual Power“ offen ist.
+        f.click_text("#mkt-middle .segment button", "Sofort kaufen")
+        f.page.evaluate("() => { ritualFarm.key = ''; ritualFarm.result = null; marketRenderMiddle(); }")
+        f.settle()
+        expect(f.page.evaluate("""() => {
+            [...document.querySelectorAll("#mkt-middle .segment button")]
+                .find(b => b.textContent === "Selbst farmen").click();
+            return !!document.querySelector(".mkt-ritual.farm"); }"""),
+               "Selbst farmen beim ersten Wechsel nicht fertig")
+        # **Das Level-Feld bleibt stehen, die alten Zahlen auch**, bis die neuen da sind.
+        # Zwei schnelle Schritte: gerechnet wird nacheinander, es gilt der letzte.
+        f.page.evaluate("""() => {
+            const field = document.querySelector("#mkt-middle [aria-label='Max. Level']");
+            window.levelField = field; window.farmGaps = 0;
+            window.farmWatch = new MutationObserver(() => {
+                if (!document.querySelector(".mkt-ritual.farm .mkt-ritual-row:nth-of-type(2)")) window.farmGaps++;
+            });
+            window.farmWatch.observe(document.querySelector("#mkt-middle"), {childList: true, subtree: true});
+            field.focus();
+            for (const level of ["119", "120"]) {
+                field.value = level;
+                field.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+        }""")
+        expect(f.page.evaluate("document.querySelector('.mkt-farm-body').ariaBusy") == "true",
+               "Laufende Rechnung nicht gekennzeichnet")
+        f.page.wait_for_selector(".mkt-farm-body[aria-busy=false]", timeout=10000)
+        kept = f.page.evaluate("""() => { window.farmWatch.disconnect(); return [window.farmGaps,
+            window.levelField.isConnected && document.activeElement === window.levelField,
+            ritualFarm.key.endsWith("|120")]; }""")
+        expect(kept == [0, True, True], f"Kachel beim Level-Schritt leer oder Feld ersetzt: {kept!r}")
+        # Eine ungültige Zahl fällt auf die letzte gültige zurück, nicht auf die vom Aufbau.
+        f.page.evaluate("""() => { levelField.value = "121";
+            levelField.dispatchEvent(new Event("change", {bubbles: true})); }""")
+        expect(f.page.evaluate("levelField.value") == "120", "Ungültiges Level setzt falsch zurück")
+        f.page.evaluate("""() => { levelField.value = "";
+            levelField.dispatchEvent(new Event("change", {bubbles: true})); }""")
+        f.settle()
+        f.page.set_viewport_size({"width": 960, "height": 540})
+        expect(f.page.eval_on_selector("#mkt-middle", "e => e.scrollWidth <= e.clientWidth")
+               and min(f.page.eval_on_selector_all(
+                   ".mkt-ritual-name", "els => els.map(e => e.getBoundingClientRect().width)")) > 90,
+               "Farmen passt nicht in den Viertelbildschirm")
+        f.image("markt_ritual_farmen_960")
+        f.page.set_viewport_size({"width": 1500, "height": 900})
+        # **Jedes Ritual steht genau einmal da**, und die Zahl daneben rechnet ohne extra Knopf.
+        expect(f.text("#mkt-right").count("Marked Skull") == 1 and f.count("#mkt-right details") == 0,
+               "Ritual steht doppelt: " + f.text("#mkt-right"))
+        f.page.evaluate("window.riteField = document.querySelector(\"[aria-label='Marked Skull']\")")
+        for label, value in (("Schon vorhandene RP", "500"), ("Marked Skull", "2"), ("Marked Skull", "1")):
+            f.page.fill(f"[aria-label='{label}']", value)
+            f.page.press(f"[aria-label='{label}']", "Tab")
+        f.page.wait_for_selector(".mkt-rite-result[aria-busy=false] .farm-check", timeout=10000)
+        expect(f.page.evaluate("window.riteField.isConnected"), "Zahlenfeld beim Rechnen ersetzt")
         expect("195 Stück Oak Log" in f.text("#mkt-right"), "RP-Einkauf mit Vorrat falsch")
         f.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
             value: {writeText: async text => { window.copiedList = text; }}
         })""")
-        f.click_text("#mkt-right details button", "Liste kopieren")
+        f.click_text("#mkt-right button", "Liste kopieren")
         expect("195 Stück Oak Log" in f.page.evaluate("window.copiedList"), "Falscher Inhalt der Kopie")
-        f.click("#mkt-right details input[type=checkbox]")
-        expect(f.count("#mkt-right details input:checked") == 1, "Einkauf nicht abhakbar")
+        f.click("#mkt-right input[type=checkbox]")
+        expect(f.count("#mkt-right input:checked") == 1, "Einkauf nicht abhakbar")
         with patch.object(b, "_market_start", return_value=b.market_data()) as start:
             f.click_text("#mkt-left button", "Analyse starten")
             start.assert_called_once_with({"EQUIPPED_TOOL_BONUS": 4})
         error.extend(f.error)
-    # Neues Fenster ohne Webspeicher übernimmt die gespeicherten Einstellungen.
+    # Neues Fenster ohne Webspeicher übernimmt die gespeicherten Einstellungen. Ein
+    # Level über dem Höchsten im Spiel stammt aus einem älteren Studio.
+    saved = b.market_data()["preferences"]
+    saved["filters"]["level"] = 186
+    b.market_preferences({"stars": {}, "account": {}, "filters": {}, **saved})
     with Window(b) as f:
         f.tab("market")
         f.page.wait_for_selector(".farm-item", timeout=5000)
         expect(f.count(".farm-entry") == 1 and "Iron Ore" in f.text(".farm-entry"),
                "Favorit oder Filter nach Neustart verloren")
+        expect(f.page.input_value("#mkt-left [aria-label='Max. Level']") == "120",
+               "Gespeichertes Level über 120 nicht begrenzt")
         error.extend(f.error)
 
 
@@ -176,20 +317,26 @@ def _check_buy_or_make(expect, error):
     path = Path(MARKET_SUMMARY_FILE)
     payload = json.loads(path.read_text(encoding="utf-8"))
     info = {1: dict(name="oak_log", base_value=1), 2: dict(name="iron_ore", base_value=1),
-            3: dict(name="iron_bar", base_value=900)}
-    recipes = [dict(item_id=i, item_amount=1, name=info[i]["name"], skill=skill, base_time_ms=36000,
-                    costs=[dict(Item=c, Amount=1) for c in costs], level=10, xp=50)
-               for i, skill, costs in ((2, "Mining", ()), (3, "Smithing", (1, 2)))]
-    payload["planner"] = planner.snapshot(recipes, {}, info, {},
-                                          {1: {"lowestSellPricesWithVolume": [{"key": 90, "value": 25}, {"key": 110, "value": 5000}]}}, {})
+            3: dict(name="iron_bar", base_value=900), 4: dict(name="flux", base_value=1)}
+    # 50,2 Barren benötigen 100,4 Holz und eine kleine Menge Flussmittel.
+    recipes = [dict(item_id=i, item_amount=1, name=info[i]["name"], skill=skill,
+                    base_time_ms=1_800_000 / 50.2, level=10, xp=50,
+                    costs=[dict(Item=c, Amount=q) for c, q in costs])
+               for i, skill, costs in ((2, "Mining", ()), (3, "Smithing", ((1, 2), (2, 1), (4, .002 / 50.2))))]
+    books = {1: {"lowestSellPricesWithVolume": [{"key": 90, "value": 25}, {"key": 110, "value": 5000}]},
+             4: {"lowestSellPricesWithVolume": [{"key": 1000, "value": 1}]}}
+    payload["planner"] = planner.snapshot(recipes, {}, info, {}, books, {})
     path.write_text(json.dumps(payload), encoding="utf-8")
     with Window(b) as f:
         f.tab("market")
         f.page.wait_for_selector(".farm-item", timeout=5000)
         buy, make = (f.page.locator(".farm-part").nth(i) for i in (0, 1))
         text = buy.inner_text(), make.inner_text()
-        expect("Das kaufst du" in text[0] and "Oak Log" in text[0] and "50 Stück · bis 110 g" in text[0]
-               and "5.000 g" in text[0] and "Iron" not in text[0], "Einkauf falsch: " + text[0])
+        expect("Das kaufst du" in text[0] and "Oak Log" in text[0] and "101 Stück · bis 110 g" in text[0]
+               and "10.544 g" in text[0] and "Iron" not in text[0], "Einkauf falsch: " + text[0])
+        expect("0,002 Stück" in text[0], "Kleine Bestellmenge als null angezeigt")
+        expect("50,2 Stück" in f.text("#mkt-middle .mkt-tiles") and "50,2 Stück" in text[1],
+               "Produktionsmenge gerundet")
         expect("Das machst du selbst" in text[1] and "Iron Ore" in text[1] and "Iron Bar" in text[1]
                and "Oak" not in text[1], "Eigene Schritte falsch: " + text[1])
         f.page.set_viewport_size({"width": 960, "height": 540})
@@ -198,6 +345,13 @@ def _check_buy_or_make(expect, error):
                "Details laufen seitlich über")
         f.page.set_viewport_size({"width": 1500, "height": 900})
         f.image("markt_kaufen")
+        # Der Planer rechnet Zukauf mit, die Rangliste der Läufe nicht. Beide nannten
+        # ihr eigenes „bestes“ Item, und nirgends stand, worin sie sich unterscheiden.
+        expect("mit Zukauf" in f.text(".farm-body .mkt-tile:first-child"),
+               "Die beste Farm sagt nicht, dass sie Zukauf braucht: "
+               + f.text(".farm-body .mkt-tile:first-child"))
+        expect("selbst gefarmt" in f.text("#mkt-left .section.growing"),
+               "Die Läufe sagen nicht, was ihr Rang meint")
         f.click(".farm-entry:last-child .farm-item")
         expect("Nichts, du machst alles selbst" in buy.inner_text(), "Leerer Einkauf nicht erklärt")
         error.extend(f.error)
@@ -418,10 +572,10 @@ def run():
                "113 g liegen unter den 250 g des NPC - markiert und erklärt")
         f.image("markt_ritual_gebot")
         right = f.text("#mkt-right")
-        expect("EINKAUF FÜR EIN RITUAL" in right and "156 Stück" in right,
+        expect("EINKAUF FÜR RITUALE" in right and "156 Stück" in right,
                f"rechts fehlt die Einkaufsliste: {right[:200]!r}")
         expect("zu wenig Angebote" in right, "ein nicht kaufbares Ritual muss das sagen")
-        f.click("#mkt-right .rep-session:nth-of-type(2)")
+        f.click("#mkt-right .rep-session:nth-of-type(2) button")
         expect(f.count("#mkt-right .rep-session.on") == 1 and "Stück" not in f.text("#mkt-right"),
                "die Einkaufsliste folgt der Wahl nicht")
         # **Auch im Viertelbildschirm (960×540) steht der Name da**: die festen
@@ -466,7 +620,8 @@ def run():
 
     for code, label in ((0, "fertig"), (1, "abgebrochen")):
         b = setup()
-        Path(MARKET_LOG_FILE).write_text("⚠ 49 Items mit LiquidityWarning\nMarktwerte gespeichert\n",
+        Path(MARKET_LOG_FILE).write_text("⚠ 49 Items mit LiquidityWarning\nMarktwerte gespeichert\n"
+                                         "Item-Katalog aktualisiert: 1060 Items, 53 Gegner.\n",
                                          encoding="utf-8")
         # Sechs Sekunden Laufzeit, wie ein echter Lauf mit warmem Netz.
         b._market_proc, b._market_started = _Done(code), time.time() - 6
@@ -474,6 +629,8 @@ def run():
             f.tab("market")
             if code == 0:
                 expect(f.count("#mkt-left .mkt-done") == 1, "die grüne Meldung fehlt")
+                expect("1060 Items, 53 Gegner" in f.text("#mkt-left .mkt-done"),
+                       "der aktualisierte Katalog fehlt nach der Marktanalyse")
                 expect(f.count("#mkt-left .mkt-log") == 0, "nach dem Ende darf keine Ausgabe stehen")
             else:
                 expect(f.count("#mkt-left .mkt-done") == 0, "ein Abbruch ist nicht grün")

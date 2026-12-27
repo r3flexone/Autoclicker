@@ -224,6 +224,11 @@ try:
         check("ein sauberes Ende ist ok und ohne Hinweis", _run["ok"] is True and _run["hint"] == "")
         check("und die Mitte springt auf den neuen Lauf",
               _z["selected_run"] == "" and _z["top"][0]["gear"] == 250000)
+        (_analysis_root / _bm.MARKET_LOG_FILE).write_text(
+            "⚠ Item-Katalog konnte nicht aktualisiert werden: gesperrt\n", encoding="utf-8")
+        _run = _b.market_data()["run"]
+        check("eine gesperrte Katalogdatei wird auch bei erfolgreicher Analyse gemeldet",
+              _run["ok"] is True and "gesperrt" in _run["hint"] and not _run["catalog"])
 
         # stderr läuft in dieselbe Leitung: eine Warnung des Interpreters steht
         # vor der Antwort. Gelesen wurde nur die erste Zeile — das Fenster meldete

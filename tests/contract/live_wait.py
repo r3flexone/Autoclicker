@@ -112,5 +112,5 @@ _js = studio_web_source()
 _wait_box = _js[_js.index("function waitBox("):]
 _wait_box = _wait_box[:_wait_box.index("\nfunction ", 1)]
 check("Farb- und Zeitwarten rufen beide livePixelBox",
-      'livePixelBox(w, "target")' in _wait_box and 'livePixelBox(w, "Punkt")' in _wait_box)
+      'livePixelBox(w, "soll")' in _wait_box and 'livePixelBox(w, "Punkt")' in _wait_box)
 check("das Zeitwarten nur, wenn eine Stelle mitkam", "if (w.point) boxEl.appendChild" in _wait_box)

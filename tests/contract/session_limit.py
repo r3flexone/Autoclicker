@@ -110,3 +110,7 @@ finally:
     _W.execute_step = _orig_execute
     _os.chdir(_cwd)
     _sh.rmtree(_sandbox, ignore_errors=True)
+
+# Der Text steht im Einstellungen-Reiter immer offen da; dort waren es bis zu acht Zeilen je Feld.
+_too_long = {name: len(entry.help) for name, entry in _META.items() if len(entry.help) > 160}
+check(f"jede Einstellung ist in höchstens 160 Zeichen erklärt (zu lang: {_too_long})", not _too_long)

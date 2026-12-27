@@ -286,5 +286,8 @@ def evaluate(items: dict[int, SacrificeItem], depths: dict, rituals: list,
                           **(purchase or {"gold": None, "power": None, "rp_per_gold": None,
                                           "buy": []})})
     return {"lot": lot, "items": rows, "rituals": purchases,
+            # RP je Stueck fuer ALLES, nicht nur fuer das billig Kaufbare: was man selbst
+            # farmt, steht meist nicht unter den Kandidaten (`planner.ritual_farm`).
+            "power": {str(item_id): item.power for item_id, item in items.items()},
             "offers": [[item.item_id, item.name, item.power, price, amount]
                        for _, price, amount, item in offers]}

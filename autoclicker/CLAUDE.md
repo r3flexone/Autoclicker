@@ -13,10 +13,18 @@ Kategorie gewinnt das kleinste `priority`). Sie von Hand zu tippen hat den
 Fehler, den man nicht sehen kann — an einem echten Bestand standen 55 von 56
 Items ohne Kategorie da und das eine mit trug `"Wafen"`.
 
-`tools/catalog.py` holt die Namen deshalb von dort, wo sie herkommen:
-`query.idleclans.com/api/Configuration/game-data`, dieselbe Quelle, aus der auch
-die Wiki gespeist wird — **Scraping braucht es dafür nicht.** Heraus kommen 1006
-Items mit Kategorie und Grundwert plus rund 50 Gegnernamen.
+Die Marktanalyse verarbeitet `query.idleclans.com/api/Configuration/game-data`
+bereits für die Rezepte. `market_analysis/item_catalog.py` schreibt daraus
+`market_analysis/output/catalog.json`. Der Einzelabruf über `tools/catalog.py`
+bleibt möglich. `tests/root/test_market_catalog.py` vergleicht die beiden Exporte.
+
+Bei leerem Pfad nutzt `catalog_path` die erzeugte Datei, sobald sie vorliegt.
+Bei vorhandenem Idle-Clans-Katalog prüft `catalog_data` die Herkunft
+(`_source`, früher `_quelle`) und den UTC-Zeitstempel `_erzeugt`. Nur ein
+neuerer Marktstand ergänzt die Items und aktualisiert Grundwerte und Kategorien
+im Speicher. Eigene Übersetzungen und weitere Einträge bleiben erhalten.
+Der Cache berücksichtigt beide Dateistände. Ein Katalog eines anderen Spiels
+bleibt unabhängig.
 
 **Die Verbindung ist eine Datei, kein Import** — genau wie bei `marktwert.json`:
 das Werkzeug weiss nichts vom Autoclicker, der Autoclicker nichts vom Werkzeug.
@@ -63,6 +71,14 @@ Item „Citadel Helmet", steht im Katalog „Helm", und ob den Namen ein Mensch
 getippt oder ein Modell vorgeschlagen hat, ist gleichgültig. „Aus Katalog
 einordnen" steht deshalb bei „Items erkennen" und nicht bei den LLM-Sachen;
 `llm_enabled` schaltet nur einen der beiden Wege zum Namen frei.
+
+`Catalog.match` bevorzugt den Originalnamen. Deutsche Namen aus
+`catalog_names.py` und die optionalen Felder `de` und `aliases` werden nur
+bei eindeutiger Zuordnung berücksichtigt. Der Katalog enthält weiterhin
+genau einen Eintrag pro englischem Namen. Die zweistufige Benennung in
+`llm_vision.py` teilt sich mit `tools/llm_bench.py` die Auswahl nach Art.
+`item_references.py` vergleicht mit dem Bestand vor Beginn des Durchgangs.
+Eigene Dateien und derselbe Katalogeintrag sind als Beleg ausgeschlossen.
 
 Vier Entscheidungen, die gemessen sind und nicht geraten:
 
@@ -294,6 +310,14 @@ und 62×60 passen weiterhin nicht** — zwei Flächen, kein skaliertes Bild. Lau
 Lernen, Duplikat-Suche und die Meldung „Vorlagengrösse fehlt“ im Studio fragen
 dieselbe Funktion.
 
+**Zwei frische Lernbilder sind dasselbe Item, wenn sie sich in beide Richtungen
+decken** (`same_item()`, seit 27.12.2026): Übereinstimmung ab 0,85 und mittlere
+Farbe höchstens 25 auseinander. Gemessen an 69 gelernten Vorlagen: verschiedene
+kamen auf höchstens 0,78, dieselben in zwei Slots liegen bei 0,88 bis 0,97. Die
+Farbe prüft eine eigene Zeile, weil der Vergleich Helligkeit herausrechnet — zwei
+gleich geformte Teile aus verschiedenem Metall wären sonst eines. Strenger als
+`min_confidence` beim Scan, weil hier ein Item verschwände, das es noch nicht gibt.
+
 Eine Grenze, die man kennen muss: **eine völlig gleichförmige Fläche hat keine
 Varianz und damit keine Korrelation.** Ein Item, dessen sichtbarer Teil eine
 einzige Farbe ist, kommt maskiert auf 0 — vorher lieferte der Hintergrund die
@@ -312,7 +336,7 @@ es die Marker-Farben.
   nicht beantworten, für die man ihn aufmacht. Dazu die Wartezeiten, **getrennt
   nach dem, der sie bestimmt**: `wait` (am Block eingestellt, aus
   `wait_with_pause_skip`), `color_wait` (bis der Farb-Trigger aufging, mit
-  `result=ok|timeout|abort`) und `pause` (CTRL+ALT+H) — Sekunden jeweils als
+  `result=ok|timeout|abort`) und `pause` (CTRL+ALT+G) — Sekunden jeweils als
   `s=` in `extra`, und die Pause ist aus den beiden anderen herausgerechnet
   (`net_seconds`), sonst stünde eine halbe Stunde Pause als „auf Farbe" da. Ein
   Log ohne diese Zeilen zählt im Bericht nicht mit, statt seine ganze Laufzeit

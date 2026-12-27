@@ -9,6 +9,7 @@ from ...models import (
 )
 from .bridge_contract import (
     ELSE_ACTIONS,
+    SCAN_FIELD,
     TRIGGER_PRESENT,
     TRIGGER_NONE,
     TRIGGER_GONE,
@@ -16,6 +17,7 @@ from .bridge_contract import (
     _FIELDS,
     _blocks,
     else_applies,
+    scan_name,
 )
 from .model import (
     BLOCK_LABELS,
@@ -320,7 +322,7 @@ class BridgeEditingMixin:
             # gar nicht, `board_to_sequence()` wirft ihren Namen weg. Eine Umbenennung
             # dort anzunehmen hiesse, sie beim nächsten Öffnen still zu verlieren.
             if lane.kind != LANE_LOOP:
-                return self._report("INIT und END tragen keinen eigenen Namen.", "warn")
+                return self._report("START und ABSCHLUSS haben feste Namen.", "warn")
             lane.name = str(value or "").strip() or lane.name
         elif field == "repeat":
             lane.repeat = max(1, int(value or 1))
@@ -887,6 +889,10 @@ class BridgeEditingMixin:
                                "warn")
         had_point = step.point_id
         set_block_type(step, type_value)
+        if type_value in SCAN_FIELD and not scan_name(step):
+            existing = self._scan_names()[type_value]
+            if len(existing) == 1:
+                setattr(step, SCAN_FIELD[type_value], existing[0])   # nur einer kann gemeint sein
         self._points_apply()
         notes = []
         if had_point is not None and step.point_id is None:
@@ -1279,10 +1285,14 @@ class BridgeEditingMixin:
         # Nachjustieren nur die Hälfte mit.
         point = next((p for p in self.points if p.x == x and p.y == y), None)
         if point is None:
+            new_id = max([p.id for p in self.points], default=0) + 1
+            # Ohne eigenen Namen das eine Schema für erfundene Punktnamen. Hier stand
+            # „Sequenz-Studio“, und so hiess der Block dann auf Karte, im Live-Run und
+            # im Bericht, als klickte er ins Studio.
             point = PalettePoint(
-                id=max([p.id for p in self.points], default=0) + 1,
+                id=new_id,
                 x=x, y=y,
-                name=str(data.get("name") or step.name or "Sequenz-Studio"),
+                name=str(data.get("name") or step.name or f"P{new_id}"),
                 color=tuple(step.recorded_color) if step.recorded_color else None,
                 source="Sequenz-Studio")
             self.points.append(point)

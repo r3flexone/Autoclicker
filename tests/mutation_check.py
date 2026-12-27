@@ -25,7 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # 60 s reichten nacheinander knapp und wären parallel ein Zufallsfehler.
 TIMEOUT = 120
 RUNTIME = "test_runtime_hardening.RuntimeHardeningTest."
+RUN_CONTROL = "test_run_control.RunControlTest."
 STUDIO = "test_studio_close.StudioCloseTest."
+TRANSACTION = "test_studio_transactions.StudioTransactionTest."
 PERSISTENCE = "test_editor_persistence_regressions.EditorPersistenceTest."
 SCAN_EDIT = "test_editor_persistence_regressions.StudioScanEditingTest."
 BOARD_EDIT = "test_editor_persistence_regressions.StudioBoardEditingTest."
@@ -37,12 +39,39 @@ TOOL_SCRIPTS = "test_runtime_hardening.ToolScriptTest."
 IMPORT_SECURITY = "test_import_export_security.ImportExportSecurityTest."
 WINDOWS_BACKEND = "test_platforms.WindowsBackendTests."
 MARKET_START = "test_market_analysis.MarketStartTest."
+LLM_STUDIO = "test_llm_studio.LlmStudioTest."
+MARKET_CATALOG = "test_market_catalog.MarketCatalogTest."
 CASES = {
+    "market-catalog-aliases": (
+        "autoclicker.catalog", "catalog_data", "{**previous, **data}", "data",
+        MARKET_CATALOG + "test_neuerer_export_ergaenzt_den_bestand_ohne_eigene_daten_zu_aendern"),
+    "market-catalog-source": (
+        "autoclicker.catalog", "catalog_data", "not _from_game(local) or ", "",
+        MARKET_CATALOG + "test_neuerer_manueller_abruf_und_andere_spiele_bleiben_eigenstaendig"),
+    "market-catalog-cache": (
+        "autoclicker.catalog", "load_catalog", "_signature(MARKET_CATALOG)", "None",
+        MARKET_CATALOG + "test_cache_folgt_beiden_dateien_und_uebersteht_kaputte_marktdaten"),
+    "llm-type-filter": (
+        "autoclicker.llm_vision", "_item_proposal",
+        "candidates = groups.get(kind)", "candidates = candidates",
+        LLM_STUDIO + "test_zweite_frage_sieht_nur_die_erkannte_art"),
+    "llm-unknown-type": (
+        "autoclicker.llm_vision", "_item_proposal", "if not kind:", "if False:",
+        LLM_STUDIO + "test_falsche_art_und_unbekanntes_ergebnis_uebernehmen_keinen_namen"),
+    "catalog-german-name": (
+        "autoclicker.catalog", "Catalog.match", " or self._aliases.get(key(name))", "",
+        LLM_STUDIO + "test_deutsche_namen_verweisen_auf_dasselbe_item"),
+    "llm-stat-tokens": (
+        "autoclicker.llm_stats", "request", 'usage.get("total_tokens")', "None",
+        LLM_STUDIO + "test_zwei_http_anfragen_ein_ergebnis_und_tokenverbrauch"),
+    "llm-stat-timeouts": (
+        "autoclicker.llm_stats", "request", "timeouts=int(timeout)", "timeouts=0",
+        LLM_STUDIO + "test_timeout_aufwaermen_und_ollama_zahlen_getrennt"),
     "browser-required": (
         "tests.all_tests", "smoke", "e.ok = False", "e.ok = True",
         "test_test_runner.TestRunnerTest.test_browser_lokal_optional_aber_als_pflicht_rot"),
     "double-contract-run": (
-        "tests.root_tests", "collect", "continue", "pass",
+        "tests.root_tests", "_files", "if not (without_contract and file.name == CONTRACT_WRAPPER)", "if True",
         "test_test_runner.TestRunnerTest.test_discovery_entfernt_nur_den_vertragswrapper"),
     "pause-after-focus": (
         "autoclicker.runtime.actions", "_input_allowed",
@@ -95,6 +124,30 @@ CASES = {
         "autoclicker.persistence._scan_store", "write_scan",
         "return False", "return True",
         STUDIO + "test_scan_schreibfehler_bleibt_ungespeichert_und_ist_wiederholbar"),
+    "studio-rollback": (
+        "autoclicker.persistence.transactions", "_commit",
+        "before.rename(old)", "pass",
+        TRANSACTION + "test_ordnerwechsel_scheitert_nach_sicherung"),
+    "studio-recovery": (
+        "autoclicker.persistence.transactions", "_recover",
+        '(job / "before").rename(old)', "pass",
+        TRANSACTION + "test_abbruch_zwischen_den_beiden_umbenennungen"),
+    "studio-last-write": (
+        "autoclicker.editors.sequence_studio.scan_library", "ScanLibraryMixin._write_scans",
+        "errors.extend(self._detection_save(staged))", "self._detection_save(staged)",
+        TRANSACTION + "test_letzte_datei_scheitert_und_wiederholung_gelingt"),
+    "studio-backup-copy": (
+        "autoclicker.editors.sequence_studio.bridge_workbench", "BridgeWorkbenchMixin._copy_backup",
+        "seq.next_sequence = name", "pass",
+        TRANSACTION + "test_sicherung_als_eigene_kopie_mit_bildern"),
+    "import-backup": (
+        "autoclicker.import_export", "_ImportTransaction.install",
+        "transactions.backup_sequence(target)", "pass",
+        IMPORT_SECURITY + "test_ersetzender_import_sichert_den_bisherigen_ordner_vollstaendig"),
+    "import-write-lock": (
+        "autoclicker.import_export", "import_bundle",
+        "with lock, _ImportTransaction()", "with _ImportTransaction()",
+        IMPORT_SECURITY + "test_import_sperrt_fremde_schreiber_bis_zum_ordnerwechsel"),
     "export-partial-file": (
         "autoclicker.import_export", "export_bundle",
         'partial = target.with_name(target.name + ".part")', "partial = target",
@@ -148,9 +201,9 @@ CASES = {
         RUNTIME + "test_konsolen_loader_laedt_die_scans_der_sequenz"),
     "new-sequence-collision": (
         "autoclicker.editors.sequence_studio.bridge_services",
-        "BridgeServicesMixin._save_move_folder",
-        "if new_folder.exists():",
-        "if old.exists() and new_folder.exists():",
+        "BridgeServicesMixin._write_document",
+        "if old != new and new_folder.exists():",
+        "if old.exists() and old != new and new_folder.exists():",
         STUDIO + "test_neue_sequenz_ueberschreibt_keine_vorhandene"),
     "scan-block-skip": (
         "autoclicker.runtime.item_scan", "_scan_interrupted",
@@ -173,6 +226,26 @@ CASES = {
         "if r[\"gold\"] > trip[cooked.get(r[\"id\"])] + 1e-6", "",
         "test_market_analysis.FarmPlannerTest."
         "test_fischzug_steht_nicht_roh_und_gekocht_in_der_liste"),
+    "ritual-farm-no-purchase": (
+        "market_analysis.planner", "_farmed_power",
+        "if any(quantity > 1e-12", "if False and any(quantity > 1e-12",
+        "test_market_analysis.FarmPlannerTest.test_ritual_farmen_opfern_gegen_verkaufen"),
+    "ritual-farm-drops": (
+        "market_analysis.planner", "_farmed_power",
+        "+ drops)", ")",
+        "test_market_analysis.FarmPlannerTest.test_ritual_farmen_nimmt_je_ziel_den_besten_weg"),
+    "ritual-farm-offer-limit": (
+        "market_analysis.planner", "_spend",
+        "pieces = min(amount, gold / price)", "pieces = gold / price",
+        "test_market_analysis.FarmPlannerTest.test_ritual_farmen_opfern_gegen_verkaufen"),
+    "planner-volume-sides": (
+        "market_analysis.planner", "_quote",
+        'supply=sum(n for _, n in p["asks"])', 'supply=sum(n for _, n in p["bids"])',
+        "test_market_analysis.FarmPlannerTest.test_planer_nennt_gebote_und_angebote_ueber_alle_stufen"),
+    "ritual-farm-few-items": (
+        "market_analysis.planner", "_shop",
+        "for _ in range(MAX_OFFERINGS):", "for _ in offers:",
+        "test_market_analysis.FarmPlannerTest.test_ritual_farmen_kauft_hoechstens_drei_items"),
     "lamp-amethyst": (
         "market_analysis.pricing", "attach_coal_drops",
         'if (r["skill"] == "Mining" and r is not coal',
@@ -246,8 +319,9 @@ CASES = {
         "multiplier * curve.overall * modifier", "multiplier * modifier",
         "test_market_analysis.RitualPowerTest.test_kurve_trifft_die_patchnotes_und_das_spiel"),
     "ritual-half-purchase": (
-        "market_analysis.ritual", "cheapest_purchase",
-        "    if power < required:\n        return None\n", "    if not power:\n        return None\n",
+        "market_analysis.ritual", "_optimal_counts",
+        "    if powers[-1] < required:\n        return None\n",
+        "    required = min(required, powers[-1])\n",
         "test_market_analysis.RitualPowerTest.test_zu_wenig_angebote_sind_kein_sofortpreis"),
     "ritual-best-first": (
         "market_analysis.ritual", "evaluate",
@@ -302,10 +376,14 @@ CASES = {
         '"DELETE FROM runs WHERE ? IS NOT NULL AND id NOT IN "',
         "test_market_analysis.HistoryTest.test_das_lauflimit_loescht_keine_jungen_messwerte"),
     "market-export-atomic": (
-        "market_analysis.pricing", "export_market_values",
+        "market_analysis.pricing", "write_json_atomic",
         'partial = path + ".part"', "partial = path",
         "test_market_analysis.SaleValueTest."
         "test_ein_abgebrochener_export_laesst_die_alte_datei_stehen"),
+    "market-catalog-atomic": (
+        "market_analysis.pricing", "write_json_atomic",
+        'partial = path + ".part"', "partial = path",
+        MARKET_CATALOG + "test_leer_fehlerhaft_oder_gesperrt_erhaelt_den_letzten_guten_stand"),
     # --- Pruefung der Marktanalyse vom 29.11.2026 ---
     "anomaly-missing-side": (
         "market_analysis.pricing", "price_anomaly",
@@ -332,6 +410,10 @@ CASES = {
         "market_analysis.history", "_add_missing",
         "            if name not in present:", "            if False:",
         "test_market_analysis.HistoryTest.test_alte_datenbank_bekommt_die_neuen_spalten"),
+    "history-no-zero-price": (
+        "market_analysis.history", "write_items",
+        "(_number(z.get(s)) or None)", "_number(z.get(s))",
+        "test_market_analysis.HistoryTest.test_fehlendes_gebot_oder_angebot_ist_kein_preis_von_null"),
     "summary-skips-purchase": (
         "market_analysis.history", "_legacy_summary",
         "AND instr(COALESCE(warnungen, ''), ?) = 0", "AND instr(COALESCE(warnungen, ''), ?) >= 0",
@@ -392,10 +474,35 @@ CASES = {
         "if max_consec > 0 and consec >= max_consec:",
         "if max_consec > 0 and consec > max_consec:",
         RUNTIME + "test_notbremse_greift_genau_beim_n_ten_timeout_in_folge"),
+    "click-missing-id": (
+        "autoclicker.persistence.sequences", "_resolve_click",
+        "if step.point_id is None and block_type(step) not in (BLOCK_CLICK, BLOCK_WAIT_CLICK):",
+        "if step.point_id is None:",
+        RUNTIME + "test_klick_ohne_punkt_bleibt_auch_nach_dem_laden_aus"),
+    "focus-before-press": (
+        "autoclicker.runtime.actions", "_send_guarded_click",
+        " or not _target_active(state)", "",
+        RUNTIME + "test_fokusverlust_zwischen_mausbewegung_und_klick"),
+    "click-limit-confirm": (
+        "autoclicker.runtime.actions", "safe_click",
+        "_click_limit_reached(state, sent=True)", "pass",
+        RUNTIME + "test_klicklimit_sperrt_auch_bestaetigung_und_parallele_aktionen"),
+    "scan-error-no-else": (
+        "autoclicker.runtime.steps", "_item_scan_step",
+        "if not scan_results and (report.failed or report.interrupted):", "if False:",
+        RUNTIME + "test_scan_fehler_ist_kein_leertreffer_fuer_else"),
+    "immediate-best": (
+        "autoclicker.runtime.steps", "_item_scan_step",
+        " and mode != SCAN_MODE_BEST", "",
+        RUNTIME + "test_best_vergleicht_auch_mit_sofortklick_alle_slots"),
+    "learner-preserves-edits": (
+        "autoclicker.persistence.item_scans", "save_item_scan",
+        "if if_unchanged and _current_digest(path) != config.source_digest:", "if False:",
+        RUNTIME + "test_auto_lernen_bewahrt_neuere_studio_aenderungen_und_loeschungen"),
     "click-limit-stops": (
-        "autoclicker.runtime.steps", "_execute_click",
-        "limit_reached = bool(max_clicks) and total_now >= max_clicks",
-        "limit_reached = False",
+        "autoclicker.runtime.actions", "_click_limit_reached",
+        "if limit is None or state.total_clicks < limit:",
+        "if True:",
         RUNTIME + "test_klicklimit_stoppt_beim_erreichen_ohne_weiteren_klick"),
     "sweep-presets": (
         "autoclicker.persistence.sweep", "collect_files",
@@ -419,8 +526,8 @@ CASES = {
         "slot.click_pos = (slot.click_pos[0] + dx, slot.click_pos[1] + dy)", "pass",
         SCAN_EDIT + "test_verschieben_nimmt_flaeche_und_klickpunkt_mit_und_ist_ein_schritt"),
     "studio-delete-file": (
-        "autoclicker.editors.sequence_studio.scan_detect", "ScanDetectMixin._file_gone",
-        "path.unlink(missing_ok=True)", "pass",
+        "autoclicker.editors.sequence_studio.scan_library", "ScanLibraryMixin._remove_retired_scans",
+        "(staged / relative).unlink(missing_ok=True)", "pass",
         SCAN_EDIT + "test_boss_und_icon_scan_loeschen_entfernt_die_datei"),
     "studio-item-delete-scan": (
         "autoclicker.editors.sequence_studio.scan_learning",
@@ -431,6 +538,38 @@ CASES = {
         "if _block_if_recording(state) or _block_if_running(state):",
         "if _block_if_recording(state):",
         RUNTIME + "test_block_test_laeuft_nicht_neben_aufnahme_oder_lauf"),
+    "block-test-no-gate": (
+        "autoclicker.runtime.debug", "step_gate",
+        "if state.block_test_active:", "if False:",
+        RUN_CONTROL + "test_blocktest_bleibt_stoppbar_ohne_manuelles_gate"),
+    "countdown-target": (
+        "autoclicker.handlers", "_countdown_ready",
+        "state.active_sequence is not planned or ", "",
+        RUN_CONTROL + "test_countdown_startet_nie_eine_andere_sequenz_oder_nach_stopp"),
+    "countdown-llm-guard": (
+        "autoclicker.handlers", "_start_countdown",
+        "if _llm_active(state):", "if False:",
+        RUN_CONTROL + "test_countdown_und_blocktest_lassen_alte_boss_antwort_gesperrt"),
+    "llm-late-start": (
+        "autoclicker.handlers", "command_start",
+        "if _block_if_running(state):", "if False:",
+        RUN_CONTROL + "test_spaete_antwort_schreibt_nach_stopp_in_keine_bibliothek"),
+    "llm-late-stop": (
+        "autoclicker.runtime.boss_detection", "BossScanContext.current_locked",
+        "not state.stop_event.is_set() and ", "",
+        RUN_CONTROL + "test_nach_stopp_weder_aufwaermen_noch_wiederholen_oder_lernen"),
+    "llm-late-scan": (
+        "autoclicker.runtime.boss_detection", "BossScanContext.current_locked",
+        "and state.boss_scans.get(self.name) is self.scan", "",
+        RUN_CONTROL + "test_ersetzte_sequenz_oder_scan_loest_weder_aktion_noch_ersatz_aus"),
+    "session-limit-skip": (
+        "autoclicker.runtime.worker", "_Cycles._cycle_end",
+        "if _check_session_limit(state) or state.finish_event.is_set():", "if False:",
+        RUN_CONTROL + "test_sanftes_ende_und_zeitlimit_gewinnen_auch_gegen_neustart_und_skip"),
+    "session-limit-end": (
+        "autoclicker.runtime.worker", "sequence_worker",
+        "_check_session_limit(state)", "pass",
+        RUN_CONTROL + "test_zeitlimit_in_init_einzelzyklus_und_end_verhindert_die_folge"),
     "humanize-break-interval": (
         "autoclicker.runtime.actions", "_humanize_check_break",
         "if now - state.humanize_last_break < interval_sec:", "if False:",
@@ -482,10 +621,14 @@ CASES = {
         "if False:",
         RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
     "remote-focus-check": (
-        "autoclicker.handlers", "_remote_busy",
+        "autoclicker.handlers", "_remote_focus",
         "if not state.config.window_focus_check:",
         "if False:",
         RUNTIME + "test_fernstart_prueft_jeden_auftrag_selbst_noch_einmal"),
+    "remote-focus-title": (
+        "autoclicker.handlers", "_remote_focus",
+        "if not isinstance(title, str) or not title.strip():", "if False:",
+        RUN_CONTROL + "test_fernstart_verlangt_einen_fenstertitel"),
     "remote-while-running": (
         "autoclicker.handlers", "_remote_busy",
         "if state.is_running or state.countdown_active:",
@@ -581,9 +724,9 @@ CASES = {
         "if False:",
         RUNTIME + "test_folgesequenz_nur_nach_regulaerem_ende"),
     "restart-llm-guard": (
-        "autoclicker.handlers", "launch_worker",
-        "if state.llm_thread is not None and state.llm_thread.is_alive():",
-        "if False:",
+        "autoclicker.handlers", "_llm_active",
+        "return state.llm_thread is not None and state.llm_thread.is_alive()",
+        "return False",
         RUNTIME + "test_neustart_gibt_einen_alten_llm_aufruf_nicht_wieder_frei"),
     "failsafe-before-click": (
         "autoclicker.runtime.steps", "_execute_click",
@@ -763,6 +906,26 @@ CASES = {
         "    if self._running():\n",
         "    if False:\n",
         BOARD_EDIT + "test_farbanalyse_ist_waehrend_eines_laufs_gesperrt"),
+    "studio-start-gap": (
+        "autoclicker.editors.sequence_studio.bridge_view", "BridgeViewMixin._stops_start",
+        'if issue["level"] == self.STOP:',
+        "if False:",
+        BOARD_EDIT + "test_fehlende_stelle_haelt_den_start_auf_und_nennt_den_block"),
+    "studio-learn-rank": (
+        "autoclicker.editors.sequence_studio.scan_learning", "ScanLearningMixin._priority_place",
+        "int(exclude.priority) if exclude is not None else 1",
+        "1",
+        SCAN_EDIT + "test_unlesbare_prioritaet_laesst_das_item_auf_seinem_rang"),
+    "scan-order-german": (
+        "autoclicker.runtime.item_scan", "_filter_scan_results",
+        "catalog = load_catalog(state.config.scan_catalog_file)",
+        "catalog = None",
+        MARKET_CATALOG + "test_deutsch_benannte_treffer_werden_nach_marktwert_geklickt"),
+    "market-value-german": (
+        "autoclicker.runtime.item_scan", "market_value",
+        "if value is None and catalog:",
+        "if False:",
+        MARKET_CATALOG + "test_deutscher_itemname_findet_seinen_marktwert"),
 }
 
 
@@ -833,6 +996,12 @@ def _run_case(name: str, environment: dict) -> "tuple[bool, str]":
         if run.returncode:
             return False, f"FEHLER {name} ({mode})\n{run.stdout}\n{run.stderr}"
     return True, f"ERKANNT {name}: Basis grün, Mutant durch Assertion rot"
+
+
+def check_case(name: str, environment: dict) -> tuple[int, str]:
+    """Ein Auftrag für den gemeinsamen Pool, mit demselben Rückgabecode wie die CLI."""
+    detected, line = _run_case(name, environment)
+    return int(not detected), line
 
 
 def main() -> int:

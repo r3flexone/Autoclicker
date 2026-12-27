@@ -32,6 +32,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 
 try:
     from .activities import farm_activities
+    from .item_catalog import export_item_catalog
     from .config import (
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
@@ -72,6 +73,7 @@ try:
     from . import history, planner, ritual
 except ImportError:  # direkter Skriptstart bleibt unterstützt
     from activities import farm_activities  # type: ignore
+    from item_catalog import export_item_catalog  # type: ignore
     from config import (  # type: ignore
         AUTO_COOK_CHANCE, AUTO_COOK_SOURCE_SKILL, COMPREHENSIVE_AVG_FIELDS,
         COMPREHENSIVE_URL_TEMPLATE, COMPREHENSIVE_VOLUME_FIELD, EXPORT_PATH,
@@ -502,8 +504,32 @@ def merge_worst_case_single_step(df_best: pd.DataFrame, df_worst: pd.DataFrame) 
 # KETTEN-ANALYSE ("Ketten" / "Realistisch_Farmbar"-Tabs)
 # ============================================================
 
+def _hourly_production(chain) -> dict:
+    """Dieselbe Stundenmenge für die Wahl des Wegs und seine spätere Messung."""
+    units = 3_600_000.0 / chain.time_ms
+    return {"Stück/h": units,
+            "RawMaterialCost/h": units * chain.costs if chain.costs_known else None,
+            "Nebenertrag/h": units * chain.side_yield,
+            "Trank-Bonus/h": units * chain.gathering_gold,
+            "_side_items": tuple((item, qty * units, npc) for item, qty, npc in chain.side_items)}
+
+
+def choose_drop_route(chain, item_id, market_map, recipes, info, *, measure=True):
+    """Die Kohle der Lampe nur verkaufen, wenn das Buch den Mehrerlös trägt."""
+    def value(route):
+        production = _hourly_production(route)
+        sale = effective_sell_price(item_id, market_map, info, production["Stück/h"])
+        return _measured_route(dict(production, ItemID=item_id, NPCPreis=sale.npc_price,
+                                    SoldToNPC=sale.to_npc,
+                                    SpielerVerkaufMoeglich=is_player_shop_tradeable(info.get(item_id, {}))))
+
+    measured = measure and SHOW_REASON_ANALYSIS and chain.costs_known
+    return use_own_drops(chain, item_id, market_map, recipes, info,
+                         measure=value if measured else None)
+
+
 def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict,
-                   fish_to_cooked: dict, cook_rest: bool = False) -> pd.DataFrame:
+                   fish_to_cooked: dict, cook_rest: bool = False, *, measure_drops=()) -> pd.DataFrame:
     """Eine Zeile je Produkt. `cook_rest` liefert nur die gekochten Fische, und zwar
     auf dem Weg, der den rohen Rest selbst kocht (s. `choose_fish_routes`)."""
     chain_results = []
@@ -515,9 +541,11 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
             item_id, market_map, recipe_by_output, fish_to_cooked, item_info_map)
         if chain is None or chain.time_ms <= 0:
             continue
-        chain = use_own_drops(chain, item_id, market_map, recipe_by_output, item_info_map)
+        chain = choose_drop_route(chain, item_id, market_map, recipe_by_output, item_info_map,
+                                  measure=item_id in measure_drops)
 
-        actions_per_hour = 3_600_000.0 / chain.time_ms
+        production = _hourly_production(chain)
+        actions_per_hour = production["Stück/h"]
         channel = effective_sell_price(item_id, market_map, item_info_map, actions_per_hour)
         sell_price, sold_to_npc = channel.price, channel.to_npc
         # Ein eigenes Angebot kann sich auch ohne aktuelles Gebot lohnen.
@@ -542,20 +570,18 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
         # Auto-Cook: der rohe Rest des Fangs ist verkaeuflich und wird gutgeschrieben.
         # `side_yield` steht pro Stueck Endprodukt, also mit derselben Rate wie alles
         # andere in dieser Zeile.
-        side_yield_per_hour = actions_per_hour * chain.side_yield
+        side_yield_per_hour = production["Nebenertrag/h"]
         # Trank-Bonus aller Sammelschritte (auch das Erz im Barren), steht neben dem
         # Nebenertrag, weil er nicht durchs Orderbuch geht - und zaehlt nur mit
         # TRICKERY_GOLD_IN_GOLD_H ins Gold/h.
-        gathering_gold_per_hour = actions_per_hour * chain.gathering_gold
-        counted_gold_per_hour = _counted(gathering_gold_per_hour)
-        cost_per_hour = actions_per_hour * chain.costs
+        counted_gold_per_hour = _counted(production["Trank-Bonus/h"])
+        cost_per_hour = production["RawMaterialCost/h"]
 
         if chain.costs_known:
             profit_per_hour = (revenue_per_hour + side_yield_per_hour + counted_gold_per_hour
                                - cost_per_hour)
         else:
             profit_per_hour = None
-            cost_per_hour = None
 
         # Ø-Preis-Variante (siehe Kommentar in build_single_step_df)
         revenue_per_hour_avg = (actions_per_hour * net_player_price(m["avg"], actions_per_hour)
@@ -613,14 +639,11 @@ def build_chain_df(recipe_by_output: dict, market_map: dict, item_info_map: dict
             "Revenue/h": revenue_per_hour,
             "Revenue/h (Ø-Preis)": revenue_per_hour_avg,
             "Nebenertrag/h": side_yield_per_hour,
-            "Trank-Bonus/h": gathering_gold_per_hour,
+            "Trank-Bonus/h": production["Trank-Bonus/h"],
             "Nebenprodukte": ", ".join(
                 f"{item_info_map.get(item, {}).get('name', item)} {qty * actions_per_hour:,.1f}/h"
                 for item, qty, _ in chain.side_items),
-            # Fuer die Begruendung: je Nebenprodukt (Item, Stueck/h, NPC-Preis). Mit "_"
-            # beginnende Spalten gehen nicht in die Excel-Datei.
-            "_side_items": tuple((item, qty * actions_per_hour, npc)
-                                 for item, qty, npc in chain.side_items),
+            "_side_items": production["_side_items"],
             "RawMaterialCost/h": cost_per_hour,
             "KostenVollstaendig": chain.costs_known,
             "FehlendeZutaten": ", ".join(chain.missing_ones),
@@ -684,7 +707,8 @@ def build_chain_variants(recipes: dict, market_map: dict, item_info_map: dict,
     """Die Ketten samt Worst Case und den Vergleichen ohne Ausruestung, Lager und
     Werkzeuge. `recipes` traegt je Variante das Rezept je Item."""
     def chains(variant):
-        return build_chain_df(recipes[variant], market_map, item_info_map, fish_to_cooked, cook_rest)
+        return build_chain_df(recipes[variant], market_map, item_info_map, fish_to_cooked, cook_rest,
+                              measure_drops=recipes[variant])
     df = merge_worst_case_chain(chains("best"), chains("worst"))
     # Der Standard ohne Zeit-Ausruestung, als Vergleichsspalte.
     df = merge_chain_variant(df, chains("plain"))
@@ -860,7 +884,11 @@ def _valid_depth(depth, item_id: int) -> bool:
     for field in (*COMPREHENSIVE_AVG_FIELDS.values(), COMPREHENSIVE_VOLUME_FIELD):
         if depth.get(field) is not None and not _market_number(depth[field]):
             return False
-    for side in ("highestBuyPricesWithVolume", "lowestSellPricesWithVolume"):
+    sides = ("highestBuyPricesWithVolume", "lowestSellPricesWithVolume")
+    # Eine ausdrücklich leere Liste ist eine Messung, ein Fehlerobjekt keine.
+    if not any(side in depth for side in sides):
+        return False
+    for side in sides:
         levels = depth.get(side, [])
         if not isinstance(levels, list) or any(
                 not isinstance(row, dict) or not _market_number(row.get("key"))
@@ -926,7 +954,7 @@ def preload_ingredient_books(recipes: list, market_map: dict, item_info_map: dic
     """
     preload_orderbooks([c["Item"] for r in recipes for c in r["costs"]
                         if market_map.get(c["Item"], {}).get("sell", 0) > 0
-                        and is_player_shop_tradeable(item_info_map.get(c["Item"]))], "Zutaten")
+                        and is_player_shop_tradeable(item_info_map.get(c["Item"], {}))], "Zutaten")
 
 
 def enrich_with_longterm_averages(df: pd.DataFrame) -> pd.DataFrame:
@@ -1397,7 +1425,7 @@ REASON_COLUMNS = [
     "Höchster Preis über 24 h", "24 h vom Tageshandel", "24 h machbar",
     # Werkzeug- und Lager-Bonus zum selben Preis wie die Gold/h daneben (`_bonus_cells`).
     TOOLS_COLUMN, STORAGE_COLUMN, *BONUS_REASON_COLUMNS,
-    "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung",
+    "NPC-Preis", "NPC besser", "Kaufgebote (Stufen)", "Bewertung", "Hinweis",
 ]
 
 
@@ -1435,6 +1463,17 @@ def _ranking_values(df_reason: pd.DataFrame) -> pd.Series:
     if RANKING_BASIS == "patience":
         return df_reason["Gold/h mit Geduld"].fillna(instant)
     return instant
+
+
+def _measured_reliability(row, chain, full, patience):
+    """Der Zukauf muss sich am Erlös der gewählten Verkaufsart messen lassen."""
+    if chain.get("FullySelfSufficient", True):
+        factor = row.get("Verlässlichkeit")
+        return (1.0 if pd.isna(factor) else factor), row.get("Hinweis", "")
+    profit = patience["gold_h"] if RANKING_BASIS == "patience" else None
+    revenue = (full["now"] if profit is None else profit) + full["cost"]
+    factor, reason = chain_reliability(chain["ChainSkills"], False, revenue, full["cost"])
+    return round(factor, 3), reason
 
 
 def reason_candidates(df_rec: pd.DataFrame) -> pd.DataFrame:
@@ -1678,6 +1717,7 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
                                       full["side_now"] / units_h)
                     if units_h > 0 and tradeable and (not to_npc or RANKING_BASIS == "patience")
                     else NO_PATIENCE)
+        factor, hint = _measured_reliability(r, chain, full, patience)
         alternative = full["best_net_bid"] if to_npc else npc
         if alternative > 0:
             advantage = f"{average / alternative - 1:+.0%}"
@@ -1690,7 +1730,7 @@ def build_reason_df(df_rec: pd.DataFrame, df_chain: pd.DataFrame) -> tuple[pd.Da
             "Rang": 0,   # wird nach der Neusortierung vergeben
             "Item": r["Item"], "ItemID": item_id,
             "Gold/h (Papier)": r["Gold/h"],
-            "Verlässlichkeit": _num(r.get("Verlässlichkeit")) or 1.0,
+            "Verlässlichkeit": factor, "Hinweis": hint,
             "Verkauf an": "NPC-Vendor" if to_npc else "Spieler",
             "Vorteil": advantage,
             "Stück/h": _display_rate(units_h),
@@ -1811,6 +1851,7 @@ def sort_by_measurement(df_rec: pd.DataFrame,
     # Verkauf, Preis und Bonus stammen fuer gemessene Zeilen aus derselben Momentaufnahme.
     details = df_reason.set_index(key)
     for column, source in ((TOOLS_COLUMN, TOOLS_COLUMN), (STORAGE_COLUMN, STORAGE_COLUMN),
+                           ("Verlässlichkeit", "Verlässlichkeit"), ("Hinweis", "Hinweis"),
                            ("Verkauf an", "Verkauf an"), ("Vorteil", "Vorteil"),
                            ("Spieler-Gebot (brutto)", "Bestes Gebot (brutto)"),
                            ("Erlös pro Stück", "Schnitt bei 1h Produktion (netto)")):
@@ -1822,6 +1863,7 @@ def sort_by_measurement(df_rec: pd.DataFrame,
     weighted = pd.Series([weighted_gold(g, f) for g, f in zip(ranking, factor)],
                          index=out.index, dtype="float64")
     rank_key = weighted.fillna(pd.to_numeric(out["Gold/h gewichtet"], errors="coerce"))
+    out["Gold/h gewichtet"] = rank_key.round()
     out = out.assign(_rank_value=rank_key).sort_values(
         "_rank_value", ascending=False, kind="stable").drop(columns=["_rank_value"]).reset_index(drop=True)
     out["Rang"] = range(1, len(out) + 1)
@@ -2797,7 +2839,7 @@ def main() -> int:
     current_run_stats = compute_run_stats(tasks, all_recipes_best, item_info_map, market_map, df, df_chain)
     print_run_sanity_check(current_run_stats, previous_run_stats)
 
-    # Nach dem Sanity-Check: ab hier wird abgerufen, und seine Zeile steht zuerst.
+    # Nach dem Sanity-Check folgen die Fischwege und die restlichen Orderbücher.
     df_chain = choose_fish_routes(df_chain, build_chain_variants(
         chain_recipes, market_map, item_info_map, fish_to_cooked, cook_rest=True))
     df_recommendation = build_recommendation_df(df_chain)
@@ -2901,6 +2943,8 @@ def main() -> int:
                   "'scan_market_value_file') und sortiert seine Item-Klicks danach.")
     except (IOError, OSError) as e:
         print(f"⚠ Marktwerte konnten nicht geschrieben werden: {e}")
+    # Dieselbe Antwort enthält auch Items ohne Verkaufspreis oder Rezept.
+    export_item_catalog(game, OUTPUT_DIR)
     return status
 
 

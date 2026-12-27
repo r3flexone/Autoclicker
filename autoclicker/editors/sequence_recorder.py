@@ -27,7 +27,7 @@ from ._click_window import clicked_window
 from ..imaging import get_pixel_color, capture_surface, click_surface
 from ..config import CONFIG, RECORD_STATUS_FILE
 from ..utils import (
-    safe_input, col, ok, err, warn, is_cancel, hint, describe_color,
+    safe_input, col, ok, err, warn, is_cancel, hint, refuse, describe_color,
     atomic_write, compact_json,
 )
 from ..persistence.sequences import (
@@ -337,7 +337,7 @@ def start_recording(state: AutoClickerState, *, name: str = "", cycles: int = 0,
     """Startet die Aufnahme; mit Namen ohne spätere Konsolen-Rückfragen."""
     with state.lock:
         if state.is_running:
-            print(f"\n{err('Stoppe zuerst den Klicker')} {hint('(CTRL+ALT+S)')}")
+            refuse(state, "Es läuft bereits eine Sequenz", "CTRL+ALT+S stoppt sie")
             return
         if state.recording_active:
             return
@@ -388,8 +388,8 @@ def start_recording(state: AutoClickerState, *, name: str = "", cycles: int = 0,
             state.recording_ui_name = ""
             state.recording_ui_cycles = 0
             state.recording_ui_description = ""
-        print(f"\n{err('Maus-Hook konnte nicht installiert werden!')}")
-        print("  Mögliche Ursache: Administratorrechte erforderlich.")
+        refuse(state, "Der Maus-Hook liess sich nicht einrichten",
+               "vielleicht fehlen Administratorrechte")
         _write_status(state, [], active=False)
 
 

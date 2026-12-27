@@ -43,12 +43,15 @@ beendet sie. `_run_end_phase` prüfte nur `quit_event`: nach CTRL+ALT+S stand
 `safe_click`, aber Erkennungs-Blöcke liefen — ein Boss-Scan samt LLM-Aufruf,
 eine Minute nachdem gestoppt war.
 
-**Auch die Pause zwischen Hinsetzen und Drücken fragt** (`_input_free()`, an
-`send_click` als `allowed`). Sie ist kurz (`click_move_delay`, Standard 10 ms),
-aber einstellbar, und ein Stopp darin liess den Klick noch durch. Lehnt das
-Backend dort ab, weil gestoppt oder pausiert wurde, geht `safe_click` zurück zu
-`_input_allowed()`: die Pause wird abgewartet und der Klick danach genau einmal
-gesendet, ein Stopp verweigert ihn.
+**Unmittelbar vor dem Drücken** prüft `_send_guarded_click()` über den
+`allowed`-Rückruf des Backends erneut Stopp, Skip, Pause und Fensterfokus.
+Bei einer Pause wartet `_input_allowed()` auf die Freigabe und die Maus wird
+erneut positioniert. Bei aktivierter Fokusprüfung ohne Titel stoppt der Lauf.
+
+**Alle Klickarten zählen in `safe_click()`.** Unter `input_lock` prüft
+`_click_limit_reached()` das Limit vor der Eingabe und zählt nach einem Erfolg
+genau einmal. So kann auch eine asynchrone Boss-Aktion den letzten freien
+Klick nur einmal nutzen. Die Aufrufer pflegen nur ihre eigenen Statistiken.
 
 **Ein Fehler in einem Handler beendet nicht den Hauptprozess.** Hotkeys und
 Briefkasten-Befehle laufen über `run_safely()` in `main.py`. Gefangen war nur
@@ -89,7 +92,9 @@ Sequenz normal weiter. Es ist bewusst **kein** zweiter Mechanismus neben
 Entscheidungen — nur die dritte Kachel wechselt die Richtung („Normal weiter"
 schaltet den Schrittmodus aus, „Ab hier schrittweise" schaltet ihn ein). Die
 fünf Entscheidungen stehen als `GATE_COMMANDS` an einer Stelle; Konsole und
-Studio sind zwei Wege zu einer Entscheidung, nicht zwei Gates.
+Studio sind zwei Wege zu einer Entscheidung, nicht zwei Gates. „Stoppen" steht im
+Studio nur in der Steuerleiste, nicht auch in der Tafel; das Gate endet mit
+`stop_event` wie mit dem Befehl.
 
 Drei Dinge hängen daran:
 
@@ -181,6 +186,13 @@ daneben stehen.
 
 ## Einstieg mitten in der Sequenz und Folgesequenz
 
+**„Block testen“ führt genau einen Block im Worker aus.** Die Hauptschleife
+bleibt für Stopp und Briefkasten frei. `launch_worker` schützt auch hier vor
+parallelen Läufen. Während `run_step_test` hält `block_test_active` die
+Schrittfreigabe offen, erhält die Prüfung fehlender Punkte und lässt einen
+Boss-Scan im selben Worker laufen. So endet mit dem Test auch seine letzte
+Aktion. Der gespeicherte Block und der Schrittmodus bleiben unverändert.
+
 **„Ab hier starten" ist ein Start mit Einstieg, kein zweiter Lauf-Modus**
 (`block_start` → Briefkasten `start_from` → `command_start_from`). Geschickt
 werden Datei und Position — derselbe Helfer wie beim Block-Test
@@ -207,7 +219,8 @@ ab — im selben Lock wie `is_running = False`, sonst gäbe es einen Moment mit
 freiem Hauptprozess ohne die schon feststehende Folge. Abgeholt wird im
 Main-Thread (`start_next_if_pending()` aus `_check_commands`, neben
 `reload_if_pending`): Datei laden, `activate_sequence`, `_start_countdown` —
-also derselbe Countdown wie beim Zeitplan und am Ende derselbe
+also derselbe Countdown wie beim Zeitplan. Er übergibt die geplante Sequenz
+direkt an `launch_worker()`. Ohne Pause startet die Folge über
 `handle_toggle()` wie CTRL+ALT+S. Deshalb bleiben beide Sequenzen
 eigenständig: eigener Laufstatus, eigenes Session-Log, eigene Zusammenfassung.
 Die Alternative (ein Block „Sequenz X ausführen“) steht weiter in `IDEAS.md`
@@ -221,6 +234,9 @@ Vier Regeln:
   Programmende nein, und das **Zeitlimit** auch nicht: `session_max_hours` ist
   eine Obergrenze der Sitzung, eine Folgesequenz danach hebelte sie aus. Entfällt
   sie, sagt die Konsole es. Der harte Stopp hat Vorrang vor dem sanften Ende.
+  Geprüft wird nach INIT und an jedem Zyklusende, auch bei Neustart,
+  Überspringen und einem Einzelzyklus. Die Prüfung nach END verhindert die
+  Folge auch dann, wenn erst die letzten Schritte das Zeitlimit erreichen.
   `stop_requested` erfasst Stopp-Befehle auch während der Bereinigung, in der
   der Worker `stop_event` bereits zum Beenden der Hintergrundarbeit setzt.
 - **Was dazwischenkommt, gewinnt.** Läuft beim Abholen schon etwas oder steht ein
@@ -231,10 +247,12 @@ Vier Regeln:
   von der Diagnose vorher (mit Sprungmarke `field: "seq-next"`), und in der
   Studio-Auswahl bleibt er als „(fehlt)“ stehen statt still auf „keine“ zu
   springen. Nur „danach diese nochmal“ zieht beim Umbenennen mit.
-- **`_start_countdown()` leert `stop_event`.** Der Worker hinterlässt es gesetzt;
-  ungeleert brach jeder Countdown nach einem Lauf sofort mit „Zeitplan
-  abgebrochen“ ab. Das war schon vorher ein Fehler des Zeitplans, er fiel nur
-  nicht auf, solange man ihn vor dem ersten Lauf stellte.
+- **Der Countdown bindet die geladene Sequenz.** `_start_countdown()` leert
+  `stop_event` erst, wenn kein alter LLM-Aufruf mehr läuft. Ein Wechsel oder
+  Neuladen aus dem Studio muss warten. Beim Ablauf prüft `launch_worker` die
+  Identität der Sequenz und einen möglichen Stopp unter demselben Lock, der
+  den Worker freigibt. Beim Fernstart muss die Fokusprüfung samt Fenstertitel
+  weiterhin eingerichtet sein.
 
 ## Laufstatus im Live-Run
 
@@ -477,10 +495,17 @@ irrtümlich noch feuern könnte.
 **Ein noch antwortender LLM-Aufruf gehört zum BEENDETEN Lauf.** Mit `llm_async`
 läuft die Erkennung in einem eigenen Thread, und der hängt bis zu `llm_timeout`
 (Standard 60 s) in einer HTTP-Antwort — ein Stopp beendet ihn nicht, er merkt es
-erst danach. `handle_toggle()` lehnt einen Neustart deshalb ab, solange
-`state.llm_thread` noch lebt, und sagt warum. Ohne die Sperre feuerte die
-verspätete Aktion des alten Laufs in den neuen hinein: ein Klick auf eine Stelle,
-die zu einem Boss gehört, den es in diesem Durchgang gar nicht gibt.
+erst danach. Solange `state.llm_thread` lebt, werden Start, Countdown, Fernstart
+und Folge **vor dem Laden der nächsten Sequenz** abgelehnt. Das Nachladen aus
+dem Studio bleibt vorgemerkt. Ein später Wechsel erst beim Worker-Start wäre
+zu spät, weil `activate_sequence` auch die Boss-Bibliothek wechselt.
+
+`BossScanContext` bindet die Antwort an den ursprünglichen Lauf, die Sequenz
+und den Scan. Vor einem weiteren Versuch (auch beim Aufwärmen), nach der
+Antwort und direkt beim Lernen unter `state.lock` muss diese Zuordnung noch
+gelten. Ein abgebrochener Scan verwirft sein Ergebnis vollständig, auch wenn
+ein neuer Scan denselben Namen trägt. Weder die Aktion noch ELSE oder die
+Standardaktion dürfen in diesem Fall laufen.
 
 **Zwei Zusatz-Erkenner, gleiche Bauart**: OCR (`use_ocr` + `ocr_fallback`) und LLM
 (`use_llm` + `llm_fallback`), beide in `BossScanConfig`, beide zusätzlich per Config
@@ -503,7 +528,12 @@ Unbekannte Bosse (OCR/LLM erkennt einen Namen der nicht in der Liste ist) werden
 
 **Boss-Bibliothek**: `state.boss_library` (Editor: Boss-Scan-Menü → "Boss-Bibliothek verwalten") gilt zusätzlich in jedem Boss-Scan. `execute_boss_scan()` merged lokal + Bibliothek im Lock-Snapshot; lokale Bosse gewinnen bei Namensgleichheit. Mit `boss_learn_global=true` (Config, umschaltbar im Boss-Scan-Menü) landen neu entdeckte Bosse in der Bibliothek statt im Scan.
 
-**Item-Auto-Lernen** (opt-in pro Scan, `ItemScanConfig.learn_unknown`): `execute_item_scan()` lernt unbekannte, nicht-leere Slot-Inhalte als neue Items **des Scans, der gerade läuft** (`config.items`, Kategorie 'Auto', Template + Marker) — **geparkt** mit `enabled=False`, damit sie nicht ungeprüft geklickt werden; das Studio zeigt sie mit ihrem Schalter. Dedup per Template-Match gegen alle Items dieses Scans, auch die geparkten.
+**Item-Auto-Lernen** (`ItemScanConfig.learn_unknown`) legt neue Items im
+laufenden Scan mit `enabled=False` an. Der Vorlagenvergleich berücksichtigt
+auch geparkte Items. Vor jedem Speichern vergleicht `save_item_scan` im Modus
+`if_unchanged` die Datei mit `source_digest`. Hat das Studio den Scan geändert
+oder gelöscht, bleibt seine Fassung gültig. Der Worker nimmt den Lernschritt
+zurück und meldet den Konflikt.
 
 **Auto-Lernen ändert nie, was geklickt wird — auch nicht über eine Grössenvariante.** Erkennt die Dedup-Prüfung ein bekanntes Item nur über eine *skalierte* Vorlage (anderer Slot-Typ), hing der Lauf die neue Grösse als Variante an dieses Item — war es eingeschaltet, klickte der nächste Zyklus sie ungeprüft. Genau das Ergebnis, das `_check_profile_match()` für Items ausdrücklich verweigert (nur Vorlagen in Slot-Grösse, keine halbgültigen Resize-Treffer). Heute: an ein **geparktes** Item darf die Variante direkt (es wird erst nach dem Hinsehen eingeschaltet), bei einem **eingeschalteten** wird sie ein eigenes, geparktes Item, und die Konsole nennt, wem es ähnelt. Eine Gegenprobe in `tests/mutation_check.py` (`auto-learn-active-variant`) hält das fest.
 

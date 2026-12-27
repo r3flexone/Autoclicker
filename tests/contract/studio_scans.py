@@ -319,11 +319,11 @@ try:
                   _b18.scan_preview({"names": [_i18["name"]]})[_i18["name"]]
                   .startswith("data:image/png;base64,"))
 
-            # --- Die drei Schritte zu einem Scan ---
+            # --- Die vier Schritte zu einem Scan ---
             # Der Reiter zeigte alle Bedienelemente gleichzeitig; wer zum ersten
             # Mal einen Scan anlegt, sah eine Wand statt eines Weges.
             _st18 = _b18.scan_data()["steps"]
-            check("es sind drei Schritte", [s["nr"] for s in _st18] == [1, 2, 3])
+            check("es sind vier Schritte", [s["nr"] for s in _st18] == [1, 2, 3, 4])
             check("mit Bild ist der erste erledigt", _st18[0]["done"] is True)
             check("mit angelegten Slots ist auch der zweite erledigt",
                   _st18[1]["done"] is True)
@@ -331,8 +331,8 @@ try:
             # Wer auf dem alten Bild lernt, lernt leere Slots.
             check("Schritt 3 sagt, dass neu aufgenommen werden muss",
                   "NEU aufnehmen" in _st18[2]["what"])
-            check("ein fertiger Scan hat keinen offenen Assistent-Schritt",
-                  sum(1 for s in _st18 if s["current"]) == 0)
+            check("nach dem Lernen ist das Erkennen dran, und nur das",
+                  [s["nr"] for s in _st18 if s["current"]] == [4])
 
             # --- Slots finden: Suchbereich, dann ein Klick auf den Hintergrund ---
             # 24 Slots von Hand sind 48 Klicks. Die Erkennung gibt es laengst -
@@ -704,13 +704,13 @@ check("und jeder hat einen Zustand in collapsed",
 check("jeder klappbare Abschnitt hat auch einen Rumpf",
       _html18.count('class="section collapsible"') == _html18.count('class="collapse-body'))
 
-# Die drei Hauptaufgaben sind kein zweiter Satz Klapp-Panels mehr. Sie bilden
-# einen eigenen Assistenten: genau drei feste Karten, von denen jede ueber ihren
+# Die Hauptaufgaben sind kein zweiter Satz Klapp-Panels mehr. Sie bilden
+# einen eigenen Assistenten: genau vier feste Karten, von denen jede ueber ihren
 # Kopf erneut erreichbar bleibt. So verschwindet die Aufnahmequelle nicht,
 # sobald bereits ein Bild vorhanden ist.
 _wizard18 = sorted(set(_re13.findall(r'data-scan-step="(\d+)"', _html18)))
-check("der Scan-Assistent hat genau drei erreichbare Schritte",
-      _wizard18 == ["1", "2", "3"])
+check("der Scan-Assistent hat genau vier erreichbare Schritte",
+      _wizard18 == ["1", "2", "3", "4"])
 check("jeder Assistent-Schritt hat einen Inhalt",
       all(f'id="scan-step-{_n18}-body"' in _html18 for _n18 in _wizard18))
 check("die Fensterliste hat einen sichtbaren Aktualisieren-Knopf",
@@ -735,7 +735,7 @@ check("Aufnahmequelle und Bildwerkzeuge bleiben bis zum Scan gesperrt",
       "function scanConfigOpen()" in _html18
       and "next.disabled = !SC.pillow || !ready" in _html18
       and "choice.disabled = !ready" in _html18
-      and "Zuerst einen Scan anlegen oder auswählen" in _html18)
+      and '"Neuen Scan anlegen"' in _html18)
 check("jeder Screenshot nennt der Bruecke seine Scan-Art",
       'callScan("scan_screenshot", {kind: scanKind})' in _html18)
 
@@ -786,7 +786,7 @@ check("die Lernvorschau ist als symmetrisches Raster gebaut",
       'grid-template-areas:". status status" "check image fields"' in _html18
       and 'class: "small mono scan-review-status"' in _html18
       and 'class: "scan-review-image"' in _html18
-      and ".scan-review-image{grid-area:image;width:82px;height:82px" in _html18)
+      and ".scan-review-image{grid-area:image;width:64px;height:64px" in _html18)
 check("gelernte Items haben nur Bild und Felder als Spalten",
       'card.classList.add("scan-item-card")' in _html18
       and ".scan-card.scan-item-card{grid-template-columns:34px 56px minmax(0,1fr)}"
@@ -806,7 +806,7 @@ check("Scans werden als Maske gebaut", "function scanScanCard(" in _html18)
 check("der gefuehrte Bereich hat ein klar beschriftetes Scan-Namensfeld",
       'id="scan-name"' in _html18
       and 'callScan("scan_set", {name: SC.open, field: "name"' in _html18
-      and 'nameField.disabled = !open;' in _html18)
+      and 'nameField.closest("label").hidden = !open;' in _html18)
 _bauform18 = [_n18 for _n18 in ("scanItemCard", "scanSlotCard", "scanScanCard")
               if "buildCard(" not in _html18[_html18.index(f"function {_n18}("):
                                               _html18.index(f"function {_n18}(") + 3000]]
@@ -1406,7 +1406,8 @@ check("und der Wechsel wird an der Maske angesagt",
 # Ohne Merkposten (erster Aufbau, „Sortieren", Neu laden) wird frisch geordnet,
 # und dort ist die Kategorie wieder der erste Schluessel.
 check("frisch geordnet gruppiert wieder nach Kategorie",
-      ': ((a.category || "").localeCompare(b.category || "", "de")' in _html18)
+      ': (place(a) - place(b) || (a.category || "").localeCompare(b.category || "", "de")'
+      in _html18)
 check("es gibt einen Knopf dafuer", 'icon("sort"), "Sortieren"' in _html18)
 # Der Phasen-Papierkorb stand früher in einer zu breiten Werkzeugzeile und lief
 # optisch unter END. Loop-Phasen werden wie Blöcke ausgewählt und mit Entf

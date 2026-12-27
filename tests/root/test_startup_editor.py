@@ -3,6 +3,7 @@
 import contextlib
 import io
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, MagicMock
@@ -90,7 +91,7 @@ class MainStartTest(unittest.TestCase):
 
         names = {
             "print_banner": None, "print_help": None, "_tui_show_ready": None,
-            "ensure_sequences_dir": None, "init_directories": None,
+            "ensure_sequences_dir": Path("sequences"), "init_directories": None,
             "sweep_on_start": None, "check_on_start": None, "discard_command": None,
             "handle_quit": None, "unregister_hotkeys": None,
             "flush_hotkey_messages": None, "_check_commands": None,
@@ -102,6 +103,8 @@ class MainStartTest(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for name, result in names.items():
                 stack.enter_context(patch.object(main_module, name, recorded(name, result)))
+            stack.enter_context(patch("autoclicker.persistence.transactions.recover_pending",
+                                      recorded("recover_pending")))
             stack.enter_context(patch.object(main_module, "_platform_ready", return_value=True))
             stack.enter_context(patch.object(main_module, "_first_start", return_value=first))
             stack.enter_context(patch.object(main_module, "register_hotkeys", return_value=hotkeys_ok))
@@ -154,6 +157,12 @@ class MainStartTest(unittest.TestCase):
         _result, calls, _out = self.run_main()
         order = self.names(calls)
         self.assertLess(order.index("discard_command"), order.index("studio"))
+
+    def test_unterbrochenes_speichern_vor_bestandspruefung_wiederherstellen(self):
+        _result, calls, _out = self.run_main()
+        self.assertIn(("recover_pending", (Path("sequences"),)), calls)
+        order = self.names(calls)
+        self.assertLess(order.index("recover_pending"), order.index("sweep_on_start"))
 
     def test_konsolenstart_beim_ersten_mal_mit_anleitung(self):
         _result, calls, _out = self.run_main(studio=False, first=True)
@@ -229,13 +238,13 @@ class MainStartTest(unittest.TestCase):
         self.assertNotIn("handle_quit", self.names(calls))
 
     def test_llm_verbindung_wird_beim_start_gemeldet(self):
-        _r, _c, out = self.run_main(llm=lambda provider: (True, "Verbunden! 'm' ist geladen."))
+        _r, _c, out = self.run_main(llm=lambda provider, endpoint, model: (True, "Verbunden! 'm' ist geladen."))
         self.assertIn("[LLM] lmstudio verbunden: Verbunden! 'm' ist geladen.", out)
-        _r, _c, out = self.run_main(llm=lambda provider: (False, "Nicht erreichbar: x"))
+        _r, _c, out = self.run_main(llm=lambda *args: (False, "Nicht erreichbar: x"))
         self.assertIn("[LLM] LM Studio nicht erreichbar! Nicht erreichbar: x", out)
         self.assertIn("Bitte LM Studio starten", out)
 
-        def broken(provider):
+        def broken(*args):
             raise RuntimeError("weg")
         result, _c, out = self.run_main(llm=broken)
         self.assertEqual(0, result)
