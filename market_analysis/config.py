@@ -16,6 +16,8 @@ from dataclasses import dataclass
 # ------------------------------------------------------------------
 
 MARKET_URL = "https://query.idleclans.com/api/PlayerMarket/items/prices/latest?includeAveragePrice=true"
+# Verkaufspreise aller Items je Tag in EINEM Abruf (2,3 MB, unter einer Sekunde).
+PRICE_HISTORY_URL = "https://query.idleclans.com/api/PlayerMarket/items/prices/history?period=30d"
 GAME_URL = "https://query.idleclans.com/api/Configuration/game-data"
 COMPREHENSIVE_URL_TEMPLATE = "https://query.idleclans.com/api/PlayerMarket/items/prices/latest/comprehensive/{item_id}"
 
@@ -275,11 +277,7 @@ TRICKERY_GOLD_IN_GOLD_H = _account_value("TRICKERY_GOLD_IN_GOLD_H", False)
 # Tier = 30%, Tiers stacken nicht). Wirkt nur auf *_bar-Rezepte, nicht aufs Schmieden.
 SMELTING_MAGIC_ACTIVE = _account_value("SMELTING_MAGIC_ACTIVE", True)
 SMELTING_MAGIC_SAVE = 0.30
-# Spart der Perk auch die Nebenzutat (Kohle)? Das Spiel nennt nur "ore", gemessen ist es
-# nicht (README, "Offene Punkte"). Der Farmplaner rechnet deshalb vorsichtig OHNE: am
-# 29.12.2026 stand astronomical_arrow mit 18,5 Mio. Gold/h oben, und ohne diese Ersparnis
-# waere derselbe Einkauf ein Verlust gewesen.
-SMELTING_MAGIC_SAVES_COAL = _account_value("SMELTING_MAGIC_SAVES_COAL", False)
+# Gespart wird auch die Kohle, ausser bei Astronomical und Otherworldly (vom Nutzer im Spiel geprueft, 29.12.2026).
 
 # Was von der Erz-Zeile eines *_bar-Rezepts uebrig bleibt: Smelting Magic und Ore
 # Storage greifen an derselben Stelle und werden multiplikativ kombiniert.

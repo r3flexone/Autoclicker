@@ -44,13 +44,14 @@ try:
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
         MIN_PLAUSIBLE_ACTION_SEC, NPC_MARKER_COLOR, ORDERBOOK_QUOTA_RETRIES,
         ORDERBOOK_REQUEST_INTERVAL_S, OUTLIER_PRICE_FACTOR, OUTPUT_DIR,
+        PRICE_HISTORY_URL,
         PRICE_POSITION_HINT_RATIO, PRICE_SENSITIVITY_CHART_PATH,
         PRICE_SENSITIVITY_SERIES_COLORS, PRICE_SENSITIVITY_SERIES_STYLES,
         PRICE_SENSITIVITY_TOP_N, RANKING_BASES, RANKING_BASIS, REASON_CANDIDATES,
         RITUAL_CANDIDATES, RITUAL_MIN_DAY_POWER,
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS, SHOW_RITUAL_POWER,
-        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, SMELTING_MAGIC_SAVES_COAL, STRUCTURAL_STATS,
+        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from .orderbook import (
@@ -85,13 +86,14 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         MAX_AVG_DEVIATION_RATIO, MAX_PLAUSIBLE_ACTION_SEC, MAX_SPREAD_RATIO,
         MIN_PLAUSIBLE_ACTION_SEC, NPC_MARKER_COLOR, ORDERBOOK_QUOTA_RETRIES,
         ORDERBOOK_REQUEST_INTERVAL_S, OUTLIER_PRICE_FACTOR, OUTPUT_DIR,
+        PRICE_HISTORY_URL,
         PRICE_POSITION_HINT_RATIO, PRICE_SENSITIVITY_CHART_PATH,
         PRICE_SENSITIVITY_SERIES_COLORS, PRICE_SENSITIVITY_SERIES_STYLES,
         PRICE_SENSITIVITY_TOP_N, RANKING_BASES, RANKING_BASIS, REASON_CANDIDATES,
         RITUAL_CANDIDATES, RITUAL_MIN_DAY_POWER,
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS, SHOW_RITUAL_POWER,
-        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, SMELTING_MAGIC_SAVES_COAL, STRUCTURAL_STATS,
+        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from orderbook import (  # type: ignore
@@ -847,6 +849,23 @@ _orderbook_cache: dict[int, dict] = {}
 
 
 # Wann der letzte Orderbuch-Abruf losging (time.monotonic), fuer den Takt.
+def load_usual_prices() -> dict:
+    """Übliche Preise und Trends für den Farmplaner - oder leer.
+
+    Beiwerk: ohne sie rechnet der Planer mit den heutigen Geboten. Ein Ausfall
+    beendet deshalb den Lauf nicht, er steht nur da."""
+    try:
+        _pace_request()
+        payload = _get_json(PRICE_HISTORY_URL, timeout=60, context="Preisverlauf").json()
+    except (RuntimeError, ValueError) as exc:
+        print(f"⚠ Preisverlauf fehlt, der Farmplaner kennt nur die heutigen Gebote: {exc}")
+        return {}
+    usual = planner.usual_prices(payload)
+    if not usual:
+        print("⚠ Preisverlauf: keine brauchbaren Einträge. Feldnamen der API prüfen.")
+    return usual
+
+
 _last_request_at = float("-inf")
 
 
@@ -2812,7 +2831,7 @@ def main() -> int:
         return 1
 
     # Best-/Worst-Case parallel aufbauen (Smelting-Magic-Reichweite, s. README,
-    # "Offene Punkte")
+    # "Geklaerte Abweichungen zum Spiel")
     all_recipes_best = prepare_recipes(tasks, item_info_map)
     all_recipes_worst = prepare_recipes(tasks, item_info_map, case="worst")
     all_recipes_plain = prepare_recipes(tasks, item_info_map, without_equipment=True)
@@ -2909,9 +2928,8 @@ def main() -> int:
                                       "storage": _json_value(r.get(STORAGE_COLUMN)),
                                       "tools": _json_value(r.get(TOOLS_COLUMN))}
                    for r in df_recommendation.to_dict("records")}
-        planning = planner.snapshot(all_recipes_best if SMELTING_MAGIC_SAVES_COAL
-                                    else all_recipes_worst, market_map, item_info_map,
-                                    fish_to_cooked, _orderbook_cache, bonuses)
+        planning = planner.snapshot(all_recipes_best, market_map, item_info_map,
+                                    fish_to_cooked, _orderbook_cache, bonuses, load_usual_prices())
         export_summary_json(df_summary, df_history, when=when, products=products,
                             ritual_power=ritual_power, planner_data=planning,
                             activities=dict(zip(df_chain["ItemID"], df_chain["Farmaktivität"])))

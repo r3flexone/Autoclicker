@@ -239,14 +239,18 @@ CASES = {
         "market_analysis.planner", "_spend",
         "pieces = min(amount, gold / price)", "pieces = gold / price",
         "test_market_analysis.FarmPlannerTest.test_ritual_farmen_opfern_gegen_verkaufen"),
+    "smelting-excluded-whole-bar": (
+        "market_analysis.recipes", "normalize_recipe",
+        "if ingredients & excluded_cost_items:", "if False:",
+        "test_market_analysis.FarmPlannerTest.test_schmelzmagie_spart_auch_die_kohle"),
     "planner-usual-cap": (
         "market_analysis.planner", "rank",
-        'if r["usual"] and', 'if False and',
-        "test_market_analysis.FarmPlannerTest.test_ueblicher_wert_deckelt_nur_selbst_gefarmtes"),
-    "planner-usual-days": (
-        "market_analysis.planner", "usual_gold",
-        "if len(v) >= USUAL_MIN_DAYS", "",
-        "test_market_analysis.FarmPlannerTest.test_verlauf_zaehlt_tage_und_nur_selbst_gefarmtes"),
+        "if high_items & {item, *way[3]}:", "if False:",
+        "test_market_analysis.FarmPlannerTest.test_gebote_zaehlen_hoechstens_zum_ueblichen_preis"),
+    "planner-usual-low": (
+        "market_analysis.planner", "usual_prices",
+        "price=median(lows)", "price=median(averages)",
+        "test_market_analysis.FarmPlannerTest.test_ueblicher_preis_ist_der_median_der_tagestiefs"),
     "planner-volume-sides": (
         "market_analysis.planner", "_quote",
         'supply=sum(n for _, n in p["asks"])', 'supply=sum(n for _, n in p["bids"])',

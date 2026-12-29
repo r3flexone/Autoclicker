@@ -5,17 +5,17 @@ warum `pricing.py` und `history.py` eigene Module sind. Die volle CI-Variante
 installiert zusätzlich die Analysepakete und prüft Messung und Excel-Export.
 """
 
+import io
 import json
 import os
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 import warnings
 from unittest.mock import patch
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from market_analysis import config as cfg
 from market_analysis import extended_json, history, planner, pricing, ritual
@@ -145,53 +145,63 @@ class FarmPlannerTest(unittest.TestCase):
                           self.recipe(3, 5, (99, 1))], {1: 1, 2: 1, 3: 5})
         self.assertEqual(planner.rank(data)["rows"], [])
 
-    def test_ueblicher_wert_deckelt_nur_selbst_gefarmtes(self):
+    def test_gebote_zaehlen_hoechstens_zum_ueblichen_preis(self):
         """Ein Gebot, das heute ausnahmsweise hoch steht, macht noch keine gute Farm:
-        yew_log stand am 29.12.2026 mit 260.238 Gold/h auf Platz 2, üblich waren 171.000."""
+        yew_log hatte am 29.12.2026 ein Gebot zu 175 g, üblich waren 104 g."""
         data = self.plan([self.recipe(1, 36), self.recipe(2, 36), self.recipe(3, 36, (4, 1))],
-                         {1: 100, 2: 90, 3: 80, 4: 1}, asks={4: [(1, 200)]})
+                         {1: 1, 2: 1, 3: 1, 4: 1},
+                         {1: [(200, 150), (90, 5000)], 2: [(120, 5000)], 3: [(300, 5000)]}, {4: [(1, 5000)]})
         plain = {r["id"]: r["gold"] for r in planner.rank(data, 2)["rows"]}
-        usual = {i: dict(median=m, low=1, high=9e9, days=5) for i, m in ((1, 5000), (2, 9e9), (3, 1))}
-        out = planner.rank(data, 2, usual=usual)["rows"]
+        for i, price in ((1, 100), (2, 150), (3, 100)):
+            data["prices"][str(i)]["usual"] = dict(price=price, low=1, high=2, days=30, trend=0)
+        out = planner.rank(data, 2)["rows"]
         rows = {r["id"]: r for r in out}
-        self.assertEqual((rows[1]["gold"], rows[1]["total"], rows[1]["today"]), (5000, 10_000, plain[1]))
+        # 200 Stück: 150 zu 100 statt 200 g, 50 zu 90 g wie sie sind.
+        self.assertAlmostEqual(rows[1]["total"], 200 * cfg.net_player_price(97.5, 200))
+        self.assertAlmostEqual(rows[1]["gold"], rows[1]["total"] / 2)
+        self.assertEqual((rows[1]["today"], rows[1]["bid"], rows[1]["high"]), (plain[1], 200, True))
         # Heute schlechter als üblich: verkauft wird heute.
-        self.assertEqual(rows[2]["gold"], plain[2])
-        # Mit Zukauf ist es ein anderer Weg als der gemessene.
-        self.assertEqual((rows[3]["gold"], rows[3]["usual"]), (plain[3], None))
+        self.assertEqual((rows[2]["gold"], rows[2]["high"]), (plain[2], False))
+        # Auch der Verkauf hinter einem Zukauf, der Einkauf bleibt der heutige.
+        self.assertLess(rows[3]["gold"], plain[3])
+        self.assertEqual(rows[3]["cost"], 200)
         self.assertEqual([r["id"] for r in out], [2, 3, 1])
-        self.assertIsNone(planner.rank(data, 2, "npc", usual=usual)["rows"][0]["usual"])
+        self.assertIsNone(planner.rank(data, 2, "npc")["rows"][0]["usual"])
 
-    def test_verlauf_zaehlt_tage_und_nur_selbst_gefarmtes(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "market_history.sqlite"
-            self.assertEqual(planner.usual_gold(path), {})
-            path.write_text("kaputt, aber lang genug für keinen SQLite-Kopf", encoding="utf-8")
-            self.assertEqual(planner.usual_gold(path), {})
-            path.unlink()
-            conn = sqlite3.connect(path)
-            conn.execute("CREATE TABLE items (run_id, tag, item_id, gold_h, gold_h_real, warnungen)")
-            day = [(date.today() - timedelta(days=n)).isoformat() for n in (40, 3, 2, 1)]
-            rows = [(0, day[0], 1, 0, 9000, ""), (1, day[1], 1, 0, 100, ""), (2, day[2], 1, 0, 200, None),
-                    (3, day[3], 1, 0, 999, ""), (4, day[3], 1, 0, 300, "Liquiditaet"),
-                    (1, day[1], 2, 0, 5, ""), (2, day[2], 2, 0, 5, "")]
-            rows += [(n, day[n], 3, 0, 5, "Liquiditaet, Zutat muss gekauft werden") for n in (1, 2, 3)]
-            conn.executemany("INSERT INTO items VALUES (?,?,?,?,?,?)", rows)
-            conn.commit()
-            conn.close()
-            self.assertEqual(planner.usual_gold(path), {1: dict(median=200, low=100, high=300, days=3)})
+    def test_ueblicher_preis_ist_der_median_der_tagestiefs(self):
+        def day(n, low, average, volume=5, name="lowesSellPrice"):
+            return {"timestamp": f"2026-12-{n:02}T00:00:00Z", name: low, "averagePrice": average,
+                    "tradeVolume": volume}
+        rows = [day(n, 100 + n % 3, 200) for n in range(1, 14)] + [day(n, 101, 260) for n in range(14, 21)]
+        rows += [day(21, 1, 1, volume=0), day(22, None, 5), None, "kaputt"]      # kein Handel, kein Preis
+        rows.reverse()                                                          # die Reihenfolge sagt der Tag
+        found = planner.usual_prices({"7": rows, "8": rows[-9:], "x": rows, "9": "kaputt",
+                                      "10": [day(n, 50, 50, name="lowestSellPrice") for n in range(1, 11)]})
+        self.assertEqual(set(found), {7, 10})
+        self.assertEqual((found[7]["price"], found[7]["days"]), (101, 20))
+        self.assertAlmostEqual(found[7]["trend"], .3)
+        self.assertTrue(100 <= found[7]["low"] <= found[7]["high"] <= 102)
+        for broken in (None, [], "HTML", {"1": None}):
+            self.assertEqual(planner.usual_prices(broken), {})
 
     def test_zukauf_nennt_die_knappste_zutat(self):
         data = self.plan([self.recipe(1, 36, (2, 1), (3, 1))], {1: 99, 2: 1, 3: 1},
                          asks={2: [(1, 1000)], 3: [(1, 100), (2, 25)]})
         self.assertEqual(planner.rank(data)["rows"][0]["scarce"], ["item_3", .8])
 
-    def test_kohle_beim_schmelzen_ohne_beleg_voll(self):
-        """Mit 30 % gesparter Kohle war astronomical_arrow die beste Farm, ohne ein Verlust."""
-        self.assertFalse(cfg.SMELTING_MAGIC_SAVES_COAL)
-        source = Path(planner.__file__).with_name("analysis.py").read_text(encoding="utf-8")
-        self.assertRegex(source, r"planner\.snapshot\(all_recipes_best if SMELTING_MAGIC_SAVES_COAL\s+"
-                                 r"else all_recipes_worst,")
+    def test_schmelzmagie_spart_auch_die_kohle(self):
+        """Im Spiel geprüft. Mit 30 % Perk und 10 % Lager bleiben von 300 Erz und 900 Kohle 189 und 567."""
+        bar = normalize_recipe("Smithing", {
+            "Name": "titanium_bar", "BaseTime": 30000, "ItemReward": 46, "ItemAmount": 1,
+            "Costs": [{"Item": 42, "Amount": 3}, {"Item": 31, "Amount": 9}]})
+        self.assertEqual([round(100 * c["Amount"], 6) for c in bar["costs"]], [189, 567])
+        # Astronomical und Otherworldly sind ausgenommen, mit allen Zutaten: ob die Kohle
+        # dort gespart wird, ist nicht geprüft. Das Lager greift trotzdem.
+        bar = normalize_recipe("Smithing", {
+            "Name": "astronomical_bar", "BaseTime": 60000, "ItemReward": 48, "ItemAmount": 1,
+            "Costs": [{"Item": 47, "Amount": 1}, {"Item": 31, "Amount": 5000}]},
+            excluded_cost_items=frozenset({47, 926}))
+        self.assertEqual([round(c["Amount"], 6) for c in bar["costs"]], [.9, 4500])
 
     def test_geduld_ueber_zwei_tage(self):
         data = self.plan([self.recipe(1, 36)], {1: 1}, asks={1: [(80, 20)]})
@@ -1929,6 +1939,7 @@ class MeasurementRankingTest(unittest.TestCase):
               patch.object(_analysis, "save_run_stats") as save_stats,
               patch.object(_analysis, "load_market_map", return_value=MARKET.copy()),
               patch.object(_analysis, "load_game_data", return_value=self._wood_game()),
+              patch.object(_analysis, "load_usual_prices", return_value={}),
               patch.object(_analysis, "fetch_orderbook_depth", return_value=OAK_BOOK),
               patch.object(_analysis, "SHOW_PRICE_SENSITIVITY_CHART", False),
               patch.object(_analysis, "HISTORY_ENABLED", True),
@@ -1988,6 +1999,19 @@ class MeasurementRankingTest(unittest.TestCase):
                 self.assertLess(rec.iloc[0]["Gold/h"], 0)
                 reason, _ = _analysis.build_reason_df(rec, chain)
                 self.assertEqual(reason.iloc[0]["Gold/h mit Geduld"], 980)
+
+    def test_ohne_preisverlauf_laeuft_die_analyse_weiter(self):
+        with (patch.object(_analysis, "_pace_request"), patch.object(_analysis, "_get_json") as request,
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            request.side_effect = RuntimeError("HTTP 500")
+            self.assertEqual(_analysis.load_usual_prices(), {})
+            request.side_effect = None
+            request.return_value.json.side_effect = ValueError("HTML")
+            self.assertEqual(_analysis.load_usual_prices(), {})
+            request.return_value.json.side_effect = None
+            request.return_value.json.return_value = {"1": [{"neuesFeld": 5}]}
+            self.assertEqual(_analysis.load_usual_prices(), {})
+        self.assertEqual(out.getvalue().count("⚠ Preisverlauf"), 3)
 
     def test_marktantwort_prueft_zeilen_und_meldet_schemafehler(self):
         with patch.object(_analysis, "_get_json") as request:
@@ -2060,6 +2084,7 @@ class MeasurementRankingTest(unittest.TestCase):
               patch.object(_analysis, "save_run_stats"),
               patch.object(_analysis, "load_market_map", return_value=market),
               patch.object(_analysis, "load_game_data", return_value=game) as game_request,
+              patch.object(_analysis, "load_usual_prices", return_value={201: {"price": 40}}),
               patch.object(_analysis, "fetch_orderbook_depth", side_effect=fetch),
               patch.object(_analysis, "SHOW_PRICE_SENSITIVITY_CHART", False),
               patch.object(_analysis, "SHOW_RITUAL_POWER", False),
@@ -2073,6 +2098,7 @@ class MeasurementRankingTest(unittest.TestCase):
         plan = json.loads(json.dumps(export.call_args.kwargs["planner_data"]))
         rows = [r for r in planner.rank(plan)["rows"] if r["id"] == 201]
         self.assertTrue(rows, "Produkt fehlt im Farmplaner")
+        self.assertEqual((plan["prices"]["201"]["usual"], plan["prices"]["300"]["usual"]), ({"price": 40}, None))
         seeds = next(z for z in rows[0]["buy"] if z[0] == "seed")
         self.assertGreater(seeds[1], 32)
         self.assertEqual(seeds[3], 6)

@@ -29,16 +29,17 @@ Laufs aus `output/zusammenfassung.json`. Das Alter steht links unter dem Startkn
   Gold/h und Zahl der Schritte ein. Ein Stern merkt das Produkt. Ein Klick auf die
   Zeile zeigt getrennt, was du kaufst (mit dem höchsten Stückpreis, den die
   Menge braucht) und was du selbst machst, dazu XP, Preise und die Boni des Referenzwegs.
-- **Die letzten Läufe reden mit** (`usual_gold()`). Bei Sofortverkauf zählt für selbst
-  gefarmte Produkte der heutige Wert, höchstens aber der Median der letzten 30 Tage (ab
-  drei Messtagen, letzter Lauf je Tag). `yew_log` stand am 29.12.2026 mit 260.238 Gold/h
-  auf Platz 2, üblich waren rund 171.000; `titanium_bar` lag an zwölf Tagen immer
-  zwischen 235.000 und 238.000. Rechts stehen Üblich, Spanne und Heute.
+- **Ein Gebot zählt höchstens zum üblichen Preis** (`usual_prices()`, nur Sofortverkauf).
+  Üblich ist der Median der Tagestiefstpreise der letzten 30 Tage, aus einem einzigen Abruf
+  für alle Items (`PRICE_HISTORY_URL`). Der tiefste Handel eines Tages ist ein Verkauf in
+  ein Gebot; der Durchschnitt zählt Käufe mit und läge oft 5 bis 40 % zu hoch. `yew_log`
+  hatte am 29.12.2026 ein Gebot zu 175 g, üblich waren 104 g. Lebt der Ertrag zu mehr als
+  einem Viertel vom heutigen Preis, steht „Preis gerade hoch“ dabei. Der Trend vergleicht
+  die letzten sieben Handelstage mit denen davor; eine Prognose ist er nicht. Fehlt der
+  Verlauf, rechnet der Planer mit den heutigen Geboten.
 - Die Liste zeigt zuerst nur, was du **selbst** farmst. „Mit Zukauf“ nennt den Einsatz und
   den Anteil am sichtbaren Angebot der knappsten Zutat; ab der Hälfte steht „Nur einmal
   möglich“ dabei.
-- Beim Schmelzen zählt die Kohle ohne Smelting Magic (`SMELTING_MAGIC_SAVES_COAL`, im
-  Studio unter „Kontoboni“), solange der Verbrauch nicht gemessen ist (s. Offene Punkte).
 - Pro Zutat vergleicht der Planer den kompletten Zukauf mit den möglichen
   Rezepten. Er berücksichtigt die verfügbare Menge je Preisstufe ohne Nachschub;
   dafür holt jeder Lauf auch die Orderbücher aller kaufbaren Zutaten.
@@ -151,7 +152,7 @@ den Verkauf in die Gebote dieses Marktstands.
 | `Trank-Bonus/h` | was Potion of Trickery beim Sammeln dazubrächte – nicht im Rang (s. „Geklärte Abweichungen") |
 | `Gold/h ohne Ausrüstung` | der Standard: dieselbe Kette ohne Ausrüstung, die Zeit spart (Kleidung, Schmuck, Werkzeug). Clan-Bonus, Handschuhe und Perks bleiben. Papier-Wert, nicht gemessen, nicht im Rang |
 | `Verlässlichkeit` | 1,0 = planbar farmbar, kleiner = Nachschub nur zufällig oder ein Teil des Erlöses geht an den Zukauf |
-| `Gold/h (ungünstigster Fall)` | wie `Gold/h`, aber mit dem schlechteren Fall der Smelting-Magic-Reichweite (s. „Offene Punkte") |
+| `Gold/h (ungünstigster Fall)` | wie `Gold/h`, aber mit der widerlegten Annahme, Smelting Magic spare keine Kohle (s. „Geklärte Abweichungen zum Spiel") |
 | `Hinweis` | warum abgewertet wurde |
 | `Sek pro Stück`, `Stück/h` | wie lange ein Stück von Grund auf dauert, und wie viele daraus pro Stunde werden |
 | `Gold pro Stück` | Gewinn je Stück nach Materialkosten |
@@ -321,7 +322,7 @@ im Ketten-Tab fehlen – nämlich wenn ein anderes, schnelleres Rezept desselben
 Platz belegt (pro ItemId kennt die Kettenanalyse nur einen Weg).
 
 **Best/Worst-Case (`_Worst`-Spalten):** betrifft nur die Reichweite von Smelting Magic,
-siehe unten. Wo Best = Worst, ist nichts unklar.
+siehe unten. Geklärt ist: es gilt Best.
 
 ## Ritual Power: RP pro Gold
 
@@ -775,18 +776,15 @@ und mit Unterstrich gleich Leerzeichen, findet `oak_log` also auch als `Oak Log`
 
 ## Offene Punkte
 
-**Reichweite von Smelting Magic.** Der Perk spart 30 % Erz beim Ore→Bar-Schmelzen. Unklar
-ist, ob der Rabatt auch auf Nebenzutaten wirkt. Beide Varianten laufen parallel, die
-Differenz steht in den `_Worst`-Spalten. Bei `titanium_bar` sind das 41 % Unterschied.
-
-> Auflösen: 100 Bars schmelzen und den Verbrauch notieren. Bei titanium_bar wären es
-> 210 Erz + **630** Kohle (best) gegen 210 Erz + **900** Kohle (worst). Bei 630
-> `SMELTING_MAGIC_SAVES_COAL` einschalten; bis dahin rechnet der Farmplaner mit 900.
-
 **Guardian's trowel.** Sie zeigt ein „+5 %“ bei Farming; was die 5 % sind, ist nicht
 belegt, eingerechnet ist sie nicht.
 
 ## Geklärte Abweichungen zum Spiel
+
+**Smelting Magic spart auch die Kohle**, nicht nur das Erz (29.12.2026 vom Nutzer im Spiel
+geprüft). Das gilt für alle Barren ausser Astronomical und Otherworldly. Bei
+diesen beiden ist die Kohle ungeprüft, deshalb zählt dort für keine Zutat der Perk, nur
+das Lager. Die `_Worst`-Spalten rechnen noch ohne gesparte Kohle und sind damit überholt.
 
 **Planken beim Holzfällen sind Guardian's mallet** („10% chance to receive planks on top
 of logs“). Je **Aktion**, nicht je Stamm: oak zeigte ~162 Planken bei 1.619 Aktionen/h,

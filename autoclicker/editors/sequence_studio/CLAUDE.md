@@ -1831,8 +1831,9 @@ mit Geduld am Tageshandel, beim NPC gar nicht. Zuerst stand überall der Tagesha
 **„Planen" beginnt mit 24 h und dem, was man selbst farmt** (29.12.2026). Über eine Stunde und
 mit Zukauf stand `astronomical_arrow` mit 18,5 Mio. Gold/h oben: ein Einkauf für 111 Mio., der
 fast alles Erz im Angebot brauchte und genau einmal ging. Die Dauer steht deshalb absteigend da
-(`FARM_HOURS`), Zukauf nennt Einsatz und Anteil am Angebot (`farmBasis()`), und der Wert ist
-höchstens der übliche der letzten Läufe (`usual_gold()` im Planer).
+(`FARM_HOURS`), Zukauf nennt Einsatz und Anteil am Angebot (`farmBasis()`), und ein Gebot zählt
+höchstens zum üblichen Preis der letzten 30 Tage (`usual_prices()` im Planer). Bei selbst
+Gefarmtem steht dort, was der Preis meist war und wohin er geht (`farmTrend()`).
 
 **„Selbst farmen" ist der dritte Knopf daneben** (26.12.2026: „dass ich weiss was sich lohnt").
 **Im Fokus stehen RP, nicht Gold, und jeder Weg zeigt seine Schritte.** Zuerst standen dort

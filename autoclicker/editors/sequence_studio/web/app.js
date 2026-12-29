@@ -7142,7 +7142,7 @@ function farmAccount() {
     XP_BOOST_TOTAL:"XP-Bonus", AUTO_COOK_CHANCE:"Auto-Kochen"}))
     box.append(farmNumber(label + " (%)", farm.account[k] ?? "", 100, v => set(k,v)));
   for (const [k,label] of Object.entries({SEED_STORAGE_ACTIVE:"Samenlager", ORE_STORAGE_ACTIVE:"Erzlager",
-    SMELTING_MAGIC_ACTIVE:"Schmelzmagie", SMELTING_MAGIC_SAVES_COAL:"… spart auch Kohle", FARMING_TRICKERY_ACTIVE:"Farming Trickery",
+    SMELTING_MAGIC_ACTIVE:"Schmelzmagie", FARMING_TRICKERY_ACTIVE:"Farming Trickery",
     DAILY_BOOST_ACTIVE:"Tagesbonus", OFFER_THEY_CANT_REFUSE_ACTIVE:"NPC-Clanbonus",
     POTION_OF_NEGOTIATION_ACTIVE:"Verhandlungstrank", TRICKERY_GOLD_IN_GOLD_H:"Goldtrank"}))
     box.append(farmSelect(label, [["","Standard"],["true","An"],["false","Aus"]], farm.account[k],
@@ -7211,7 +7211,7 @@ function farmVolume(r) {
       el("span", {class: "farm-pair"}, label, el("b", {}, n ? repNumber(n < 1 ? 1 : Math.floor(n)) : "—")),
       el("span", {class: "farm-track"}, el("i", {style: "width:" + n / most * 100 + "%"})))));
 }
-function farmRisk(r) { return r.estimate || r.coverage < .999999 || farmScarce(r); }
+function farmRisk(r) { return r.estimate || r.coverage < .999999 || farmScarce(r) || !!r.high; }
 /** Wer den halben Vorrat einer Zutat leerkauft, kann das nicht gleich noch einmal. */
 function farmScarce(r) { return !!r.scarce && r.scarce[1] >= .5; }
 /** Was dieser Weg voraussetzt: das Geld beim Zukauf, sonst wie sicher der Ertrag ist. */
@@ -7219,11 +7219,16 @@ function farmBasis(r) {
   if (r.buy.length) return "Einsatz " + mktShort(r.cost) + " g · " + repNumber(Math.max(1, r.scarce[1] * 100))
     + " % vom Angebot";
   const u = r.usual;
-  return u ? "Zuletzt " + mktShort(u.low) + " bis " + mktShort(u.high) : "";
+  return u ? "Meist " + mktGold(u.low) + " bis " + mktGold(u.high) + " g · " + farmTrend(u.trend) : "";
+}
+/** Letzte sieben Handelstage gegen die davor. Unter 5 % ist es das übliche Auf und Ab. */
+function farmTrend(trend) {
+  return Math.abs(trend) < .05 ? "stabil" : (trend > 0 ? "steigt " : "fällt ") + repNumber(Math.abs(trend) * 100) + " %";
 }
 function farmRoute(r) { return r.buy.length ? "mit Zukauf" : "selbst gefarmt"; }
 function farmWarning(r) {
   if (farmScarce(r)) return "Nur einmal möglich";
+  if (r.high) return "Preis gerade hoch";
   if (r.channel === "Angebot") return "Angebot · geschätzt";
   if (r.channel === "NPC") return r.estimate ? "Kosten geschätzt" : "NPC · sicher";
   if (r.coverage < .999999) return Math.floor(r.coverage*100) + "% Gebote" + (r.npc ? " + NPC" : " · Rest offen");
@@ -7319,7 +7324,7 @@ function farmFill() {
     "Nur die ersten 4.096 Wege geprüft für " + farm.result.limited.map(marketTitle).join(", ")));
   target.append(el("p", {class:"hint"}, rows.length + (rows.length === 1 ? " Produkt" : " Produkte") + " · " +
     (farm.result.mode === "patience" ? "Angebotspreis geschätzt, Verkauf nicht garantiert." :
-    (rows.some(r => r.usual) ? "Gold/h: heute, höchstens der übliche Wert der letzten Läufe. " : "") + "Unverkauftes zählt mit 0 g.")));
+    (rows.some(r => r.usual) ? "Gebote zählen höchstens zum üblichen Preis. " : "") + "Unverkauftes zählt mit 0 g.")));
   const list = el("div", {class:"farm-list"});
   const scale = Math.max(1, best.gold);
   for (const r of rows) {
@@ -7364,9 +7369,10 @@ function farmDetail(target) {
     block("Das kaufst du", buying.length ? mktGold(r.cost) + " g" : "", buying, "Nichts, du machst alles selbst."),
     block("Das machst du selbst", "", r.steps.map(([s,n,l,q],i) =>
       part((i+1) + ". " + marketTitle(n), s + " · Level " + l, farmAmount(q)))),
-    r.usual ? block("Letzte Läufe", r.usual.days + " Tage", [line("Üblich", mktGold(r.usual.median) + " g/h"),
-      line("Spanne", mktGold(r.usual.low) + " bis " + mktGold(r.usual.high) + " g/h"),
-      line("Heute", mktGold(r.today) + " g/h")]) : null,
+    r.usual ? block("Preis über 30 Tage", farmTrend(r.usual.trend), [line("Üblich", mktGold(r.usual.price) + " g"),
+      line("Meist", mktGold(r.usual.low) + " bis " + mktGold(r.usual.high) + " g"),
+      line("Höchstgebot heute", mktGold(r.bid) + " g"),
+      r.today - r.gold >= 1 ? line("Zu heutigen Geboten", mktGold(r.today) + " g/h") : null]) : null,
     farmVolume(r),
     el("h4", {}, "Verkauf und Preise"),
     line("Produktion", farmAmount(r.units)), line("XP/h gesamt", repNumber(r.xp)),

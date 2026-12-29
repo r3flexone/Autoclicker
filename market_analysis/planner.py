@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from itertools import islice, product
 from pathlib import Path
-from statistics import median
+from statistics import median, quantiles
 
 if __package__:
     from . import config as cfg, orderbook as book, pricing, ritual
@@ -23,7 +23,43 @@ else:
     import ritual
 
 
-def snapshot(recipes, market, info, fish, depths, bonuses):
+# So viele Handelstage braucht ein üblicher Preis, und so viele davon sind „zuletzt“.
+USUAL_MIN_DAYS, TREND_DAYS = 10, 7
+# Ab so viel mehr als üblich lebt der Ertrag vom heutigen Preis.
+HIGH_PRICE_FACTOR = 1.25
+
+
+def usual_prices(payload):
+    """Je Item der übliche Verkaufspreis und sein Trend, aus dem Preisverlauf der API.
+
+    **Üblich ist der Median der Tagestiefstpreise, nicht der Durchschnitt.** Der tiefste
+    Handel eines Tages ist ein Verkauf in ein Gebot, also genau das, was der
+    Sofortverkauf bekommt: am 29.12.2026 traf er den Median der eigenen Messungen
+    (cooked_anglerfish 633 zu 631,5 g, yew_log 104 zu 107 g). Der Durchschnitt zählt
+    die Käufe mit und lag bei yew_log mit 151 g fast um die Hälfte darüber.
+    Der Trend vergleicht dagegen Durchschnitte: er fragt nach dem Markt.
+    """
+    result = {}
+    for key, rows in (payload.items() if isinstance(payload, dict) else ()):
+        days = []
+        for row in rows if isinstance(rows, list) else ():
+            if not isinstance(row, dict):
+                continue
+            # „lowes“ schreibt die API so; richtig geschrieben gilt es auch.
+            low, average = row.get("lowesSellPrice", row.get("lowestSellPrice")), row.get("averagePrice")
+            if all(type(v) in (int, float) and 0 < v < float("inf") for v in (low, average, row.get("tradeVolume"))):
+                days.append((str(row.get("timestamp")), low, average))
+        if not str(key).isdigit() or len(days) < USUAL_MIN_DAYS:
+            continue
+        days.sort()
+        lows, averages = [d[1] for d in days], [d[2] for d in days]
+        edges = quantiles(lows, n=10, method="inclusive")
+        result[int(key)] = dict(price=median(lows), low=edges[0], high=edges[-1], days=len(days),
+                                trend=median(averages[-TREND_DAYS:]) / median(averages[:-TREND_DAYS]) - 1)
+    return result
+
+
+def snapshot(recipes, market, info, fish, depths, bonuses, usual=None):
     """Nur benötigte Preisstufen, Rezepte und Kontowerte in der Studio-Datei."""
     ids = {r["item_id"] for r in recipes}
     ids.update(c["Item"] for r in recipes for c in r["costs"])
@@ -42,7 +78,8 @@ def snapshot(recipes, market, info, fish, depths, bonuses):
         prices[str(i)] = dict(name=info.get(i, {}).get("name"), bids=bids, asks=asks,
                               npc=pricing.npc_sell_price(i, info), measured=depth is not None,
                               volume=(depth or {}).get(cfg.COMPREHENSIVE_VOLUME_FIELD) or 0,
-                              month=(depth or {}).get(cfg.COMPREHENSIVE_AVG_FIELDS["Avg30D"]) or 0)
+                              month=(depth or {}).get(cfg.COMPREHENSIVE_AVG_FIELDS["Avg30D"]) or 0,
+                              usual=(usual or {}).get(i))
     return dict(recipes=recipes, prices=prices, fish=fish, bonuses=bonuses,
                 cook=cfg.AUTO_COOK_CHANCE, rest=cfg.AUTO_COOK_SELL_REST,
                 share=cfg.GATHERING_GOLD_SHARE, potion=cfg.TRICKERY_GOLD_IN_GOLD_H,
@@ -219,13 +256,22 @@ def _quote(item, path, prices, hours, mode, potion_on):
                 measured=measured, estimate=not measured or channel == "Angebot")
 
 
-def rank(data, hours=1, mode="instant", potion=None, usual=None):
+def _usual_market(prices):
+    """Dieselben Bücher, die Gebote aber höchstens zum üblichen Preis - und die Items,
+    bei denen das etwas ändert."""
+    changed = {i: dict(p, bids=[(min(price, p["usual"]["price"]), n) for price, n in p["bids"]])
+               for i, p in prices.items()
+               if p.get("usual") and any(price > p["usual"]["price"] for price, _ in p["bids"])}
+    return {**prices, **changed}, set(changed)
+
+
+def rank(data, hours=1, mode="instant", potion=None):
     """Je Filterkombination den besten Weg behalten.
 
-    `usual` (s. `usual_gold`) deckelt selbst gefarmte Produkte auf ihren üblichen Wert:
-    ein Gebot, das heute ausnahmsweise hoch steht, macht noch keine gute Farm. Nach unten
-    gilt der heutige Wert, denn verkauft wird heute. Wege mit Zukauf bleiben, wie sie
-    sind: der Verlauf misst den selbst gefarmten Weg. Ebenso die anderen Verkaufsarten.
+    **Beim Sofortverkauf zählt ein Gebot höchstens den üblichen Preis**
+    (`usual_prices`): eines, das heute ausnahmsweise hoch steht, macht noch keine gute
+    Farm. Nach unten gilt das heutige, denn verkauft wird heute. `today` ist der Ertrag
+    zu den Geboten, wie sie sind, `high` heisst, dass er vom heutigen Preis lebt.
 
     Ein niedrigeres Level oder ein anderer Skill können eine langsamere
     Alternative zur einzigen passenden machen. Das Studio wählt nach dem
@@ -235,6 +281,8 @@ def rank(data, hours=1, mode="instant", potion=None, usual=None):
         raise ValueError(f"Bitte 1 bis {MAX_HOURS} Stunden und eine Verkaufsart wählen.")
     prices = {int(k): p for k, p in data["prices"].items()}
     by_id, paths = _paths(data, prices)
+    potion_on = data["potion"] if potion is None else potion
+    usual, high_items = _usual_market(prices) if mode == "instant" else (prices, set())
     rows, limited = [], []
     for item in by_id:
         best = {}
@@ -243,10 +291,13 @@ def rank(data, hours=1, mode="instant", potion=None, usual=None):
                 limited.append(prices[item]["name"] or str(item))
                 break
             for way in (path, _use_own_drops(item, path, data)):
-                row = way and _quote(item, way, prices, hours, mode,
-                                     data["potion"] if potion is None else potion)
+                row = way and _quote(item, way, prices, hours, mode, potion_on)
                 if not row:
                     continue
+                row["today"] = row["gold"]
+                if high_items & {item, *way[3]}:
+                    capped = _quote(item, way, usual, hours, mode, potion_on)
+                    row["gold"], row["total"] = capped["gold"], capped["total"]
                 key = (bool(row["buy"]), row["skill"], row["level"], len(row["steps"]),
                        row["channel"], row["estimate"], row["coverage"] < .999999)
                 if key not in best or row["gold"] > best[key]["gold"]:
@@ -264,11 +315,8 @@ def rank(data, hours=1, mode="instant", potion=None, usual=None):
     cooked = {int(k): v for k, v in data["fish"].items()} if data["cook"] else {}
     rows = [r for r in rows if r["gold"] > trip[cooked.get(r["id"])] + 1e-6]
     for r in rows:
-        r["today"] = r["gold"]
-        r["usual"] = (usual or {}).get(r["id"]) if mode == "instant" and not r["buy"] else None
-        if r["usual"] and r["usual"]["median"] < r["gold"]:
-            r["gold"] = r["usual"]["median"]
-            r["total"] = r["gold"] * hours
+        r["high"] = r["today"] > 0 and r["today"] >= HIGH_PRICE_FACTOR * r["gold"]
+        r["usual"] = prices[r["id"]].get("usual") if mode == "instant" and r["channel"] != "NPC" else None
     return {"potion": data["potion"], "items": [[i, prices[i]["name"] or by_id[i][0][0]["name"]] for i in by_id],
             "rows": sorted(rows, key=lambda r: -r["gold"]), "limited": limited}
 
@@ -402,36 +450,6 @@ def ritual_farm(data, power, hours=1, level=None):
                           gold=richest["gold"] * hours, buy=_shop(offers, richest["gold"] * hours)[1])}
 
 
-# Verlauf für die Einschätzung: so weit zurück, und so viele Tage müssen es sein.
-USUAL_DAYS, USUAL_MIN_DAYS = 30, 3
-
-
-def usual_gold(path):
-    """Je Item Median und Spanne des selbst gefarmten Gold/h der letzten Tage.
-
-    Es zählt der letzte Lauf je Tag: drei Läufe an einem Abend sind eine Messung, nicht
-    drei. Läufe mit gekaufter Zutat zählen nicht. Der Verlauf ist Beiwerk: ohne ihn
-    (oder mit einem unlesbaren) gilt der heutige Wert."""
-    if not path.is_file():
-        return {}
-    since = (date.today() - timedelta(days=USUAL_DAYS - 1)).isoformat()
-    days = defaultdict(dict)
-    try:
-        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
-        try:
-            for item, day, gold in conn.execute(
-                    "SELECT item_id,tag,COALESCE(gold_h_real,gold_h) FROM items WHERE tag>=? "
-                    "AND COALESCE(warnungen,'') NOT LIKE '%Zutat muss gekauft werden%' ORDER BY run_id", (since,)):
-                if item is not None and gold is not None:
-                    days[item][day] = gold
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return {}
-    return {item: dict(median=median(v.values()), low=min(v.values()), high=max(v.values()), days=len(v))
-            for item, v in days.items() if len(v) >= USUAL_MIN_DAYS}
-
-
 def series(path, items, days):
     """Je Tag die neueste Detailmessung oder den verdichteten Tageswert zeigen."""
     if not path.is_file():
@@ -469,8 +487,7 @@ def query(request, folder):
         return ritual_farm(report["planner"], report["ritual"], request["hours"], request.get("level"))
     if action != "rank":
         raise ValueError("Unbekannte Anfrage.")
-    return rank(report["planner"], request["hours"], request["mode"],
-                usual=usual_gold(folder / "market_history.sqlite"))
+    return rank(report["planner"], request["hours"], request["mode"])
 
 
 if __name__ == "__main__":

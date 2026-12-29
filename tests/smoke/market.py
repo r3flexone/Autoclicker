@@ -86,7 +86,8 @@ def _check_planner(expect, error):
                     base_time_ms=36000, costs=[], level=10, xp=50) for i, v in info.items()]
     payload["planner"] = planner.snapshot(recipes, {}, info, {},
                                           {1: {"highestBuyPricesWithVolume": [{"key": 100, "value": 150}],
-                                               "tradeVolume1Day": 1000}}, {})
+                                               "tradeVolume1Day": 1000}}, {},
+                                          {1: dict(price=100, low=95, high=110, days=30, trend=.12)})
     payload["ritual"]["offers"] = [[1, "oak_log", 100, 10, 300]]
     path.write_text(json.dumps(payload), encoding="utf-8")
     with Window(b) as f:
@@ -107,6 +108,16 @@ def _check_planner(expect, error):
         expect("Gesucht 150 · du 67 %" in f.text(".farm-entry:first-child")
                and "NPC kauft unbegrenzt" in f.text(".farm-entry:last-child"),
                "Volumen fehlt in der Liste: " + f.text(".farm-list"))
+        # **Neben dem heutigen Preis steht, was er sonst war**, und wohin er geht.
+        expect("Meist 95 bis 110 g · steigt 12 %" in f.text(".farm-entry:first-child")
+               and "Meist" not in f.text(".farm-entry:last-child"),
+               "Üblicher Preis fehlt oder steht beim NPC: " + f.text(".farm-list"))
+        expect(all(t in f.text("#mkt-right") for t in ("Preis über 30 Tage", "Üblich", "100 g")),
+               "Üblicher Preis fehlt rechts: " + f.text("#mkt-right"))
+        words = f.page.evaluate("""() => [farmTrend(.03), farmTrend(-.24), farmWarning({high: true}),
+            farmRisk({high: true, coverage: 1}), farmRisk({high: false, coverage: 1})]""")
+        expect(words == ["stabil", "fällt 24 %", "Preis gerade hoch", True, False],
+               f"Trend oder Warnung falsch: {words!r}")
         volume = f.page.eval_on_selector_all(".farm-volume > div", """els => els.map(e =>
             [e.querySelector("b").textContent, Math.round(parseFloat(e.querySelector("i").style.width))])""")
         expect(volume == [["100", 10], ["1.000", 100], ["150", 15], ["\u2014", 0]],

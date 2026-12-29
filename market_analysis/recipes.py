@@ -156,6 +156,12 @@ def normalize_recipe(skill_name: str, raw_recipe: dict, case: str = "best",
     is_bar_smelt = _is_smelting_magic_recipe(
         skill_name, raw_recipe.get("Name", ""))
     is_log_cut = _is_log_cut(skill_name, block_id)
+    # Ein Barren mit ausgenommenem Erz bekommt den Perk vorsichtshalber gar nicht, auch
+    # nicht auf Kohle und Nebenerz: ob er dort spart, hat niemand geprueft (29.12.2026).
+    # Mit 30 % gesparter Kohle war astronomical_arrow die beste Farm, ohne ein Verlust.
+    ingredients = frozenset(c.get("Item") for c in raw_recipe.get("Costs") or [])
+    if ingredients & excluded_cost_items:
+        excluded_cost_items |= ingredients
     costs = []
     for index, cost in enumerate(raw_recipe.get("Costs") or []):
         multiplier = cost_factor(
