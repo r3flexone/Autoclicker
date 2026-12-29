@@ -121,6 +121,10 @@ class LlmStudioTest(unittest.TestCase):
         self.assertIsNone(stats["rate"])
 
     def test_statistik_verliert_keine_parallelen_aufrufe(self):
+        # Ohne Wartefrist, damit eine schnelle Platte den Fehler nicht verdeckt.
+        connect = llm_stats.sqlite3.connect
+        self.enterContext(patch.object(llm_stats.sqlite3, "connect",
+                                       side_effect=lambda path, timeout: connect(path, timeout=0)))
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda i: llm_stats.detection("lmstudio", "probe", i % 2), range(20)))
         stats = llm_stats.read("lmstudio", "probe")

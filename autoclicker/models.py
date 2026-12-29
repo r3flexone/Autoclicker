@@ -1009,8 +1009,9 @@ class AutoClickerState:
     # Liste von (config_name, boss_name, quelle) Tupeln — quelle z.B. "LLM" oder "OCR"
     pending_new_bosses: list = field(default_factory=list)
 
-    # Zeitpunkt der letzten Humanize-Break (Monotone Zeit)
-    humanize_last_break: float = 0.0
+    # Zeitpunkt der letzten Humanize-Break (Monotone Zeit), None = noch keine. Die Uhr
+    # beginnt beim Systemstart: kurz danach ist „vor einer Minute“ negativ, keine 0.
+    humanize_last_break: Optional[float] = None
 
     # LLM Async-Thread (Boss-Scan/Watcher läuft im Hintergrund)
     llm_thread: Optional[threading.Thread] = None

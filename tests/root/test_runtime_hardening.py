@@ -1060,6 +1060,16 @@ class RuntimeHardeningTest(unittest.TestCase):
         self.assertEqual(waited, [120])
         self.assertEqual(send_fn.call_count, 4)
 
+    def test_humanize_pause_auch_kurz_nach_dem_systemstart(self):
+        """Die Uhr zählt ab dem Systemstart. Auf frischen CI-Rechnern lag „vor 61 s“
+        unter null und galt als „noch nie pausiert“."""
+        state = self._humanize_state()
+        state.humanize_last_break = -11.0
+        state.stop_event.wait = Mock(return_value=False)
+        with patch.object(actions.time, "monotonic", return_value=50.0), patch("sys.stdout"):
+            actions._humanize_check_break(state)
+        state.stop_event.wait.assert_called_once_with(120)
+
     def test_stopp_in_der_humanize_pause_verhindert_den_klick(self):
         import time
         state = self._humanize_state()

@@ -132,7 +132,8 @@ deshalb die kompakte Fassung (Abschnitt „Kleines Fenster“ am Ende von
   die Knöpfe, die man im Lauf nicht suchen darf. Passt alles ins Fenster, steht
   sie, wo sie immer stand. Kompakt bleibt die Phasenleiste in einer Zeile
   (Kacheln ab 110 px) und die Zähler stehen schmal daneben statt darunter.
-  **Die Tafel eines Haltepunkts steht oben**, direkt unter der Phasenleiste:
+  **Die Tafel eines Haltepunkts steht oben**, direkt unter dem Kopf (unter der
+  Phasenleiste schob eine breitere Schrift sie hinter die Steuerleiste):
   sie kam nach Block, Scan und Zählern, und bei 960×540 hielt der Lauf, ohne
   dass man sah, dass er auf einen wartet.
 - Werkzeuge zeigen links nur Symbol und Name (die Beschreibung steht im

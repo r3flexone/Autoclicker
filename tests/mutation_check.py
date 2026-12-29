@@ -579,6 +579,13 @@ CASES = {
         "autoclicker.runtime.worker", "sequence_worker",
         "_check_session_limit(state)", "pass",
         RUN_CONTROL + "test_zeitlimit_in_init_einzelzyklus_und_end_verhindert_die_folge"),
+    "humanize-after-boot": (
+        "autoclicker.runtime.actions", "_humanize_check_break",
+        "state.humanize_last_break is None", "(state.humanize_last_break or 0) <= 0",
+        RUNTIME + "test_humanize_pause_auch_kurz_nach_dem_systemstart"),
+    "llm-stat-lock": (
+        "autoclicker.llm_stats", "_add", "with _write_lock, closing(", "with closing(",
+        LLM_STUDIO + "test_statistik_verliert_keine_parallelen_aufrufe"),
     "humanize-break-interval": (
         "autoclicker.runtime.actions", "_humanize_check_break",
         "if now - state.humanize_last_break < interval_sec:", "if False:",

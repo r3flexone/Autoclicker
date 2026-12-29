@@ -2302,13 +2302,13 @@ async function renderRun() {
        "Zyklus " + (z.cycle || 0) + " / " + (z.cycles ? z.cycles : "∞")),
     el("span", {class: "num"}, "läuft " + duration(now - (z.start || now)))));
 
+  // **Wartet der Lauf auf eine Entscheidung, steht die Tafel oben** — direkt
+  // unter dem Kopf, vor allem anderen. Unter Block, Scan und Zählern lag sie bei
+  // 960×540 ausser Sicht, und unter der Phasenleiste reichte eine breitere
+  // Schrift, damit ihre Knöpfe hinter der Steuerleiste lagen.
+  if (z.manual) target.appendChild(manualControls(z.manual));
   studioRun(target,z,now,paused);
   target.appendChild(phaseStrip(z));
-  // **Wartet der Lauf auf eine Entscheidung, steht die Tafel oben** — direkt
-  // unter der Phasenleiste, vor Block, Scan und Zählern. Sie stand darunter,
-  // und bei 960×540 lag sie ausser Sicht: der Lauf hielt am Haltepunkt, und man
-  // sah nicht, dass er auf einen wartet.
-  if (z.manual) target.appendChild(manualControls(z.manual));
 
   // Kopfzeile in der Typfarbe des laufenden Blocks — dieselbe Gestalt wie seine
   // Karte im Board, damit man ihn wiedererkennt statt ihn zu lesen. Ohne Typ

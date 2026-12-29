@@ -176,7 +176,7 @@ def _humanize_check_break(state: AutoClickerState) -> None:
     # Read-modify-write auf humanize_last_break unter state.lock (zwei Threads
     # können safe_click/safe_key gleichzeitig erreichen).
     with state.lock:
-        if state.humanize_last_break <= 0:
+        if state.humanize_last_break is None:
             state.humanize_last_break = now
             return
         if now - state.humanize_last_break < interval_sec:

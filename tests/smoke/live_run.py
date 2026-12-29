@@ -199,6 +199,11 @@ def run():
         Path(RUN_STATUS_FILE).write_text(json.dumps(gate), encoding="utf-8")
         f.page.wait_for_selector(".manual-panel", timeout=5000)
         f.settle()
+        # Breiter gesetzt: unter Linux brachen die Zeilen darüber um, und die Tafel
+        # rutschte 28 px unter die Leiste. Unter Windows fiel das nicht auf.
+        wide = f.page.add_style_tag(content='* { font-family: Verdana, "DejaVu Sans" !important;'
+                                            ' letter-spacing: .06em !important; }')
+        f.settle()
         seen = f.page.evaluate("""() => {
           const p = document.querySelector('.manual-panel').getBoundingClientRect();
           const bar = document.querySelector('.run-controls').getBoundingClientRect();
@@ -207,6 +212,7 @@ def run():
         }""")
         expect(seen["bottom"] <= seen["bar"],
                f"die Haltepunkt-Tafel liegt bei 960×510 unter der Steuerleiste: {seen}")
+        wide.evaluate("e => e.remove()")
         # „Block überspringen“ und „Stoppen“ standen dabei doppelt da, und das
         # Überspringen der Leiste griff erst nach „Weiter“.
         shown = f.page.eval_on_selector_all("#view-run button:not([hidden])",

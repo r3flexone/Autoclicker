@@ -2,6 +2,7 @@
 
 import logging
 import sqlite3
+import threading
 from contextlib import closing
 from pathlib import Path
 
@@ -9,6 +10,9 @@ DB = Path("logs/llm-stats.sqlite3")
 _FIELDS = ("requests", "ms", "errors", "timeouts", "tokens", "reported",
            "checks", "recognized", "image_hits", "warmups")
 logger = logging.getLogger("autoclicker")
+# Die eigenen Threads stellen sich an. Nur mit der Wartefrist von SQLite gingen auf einer
+# langsamen Platte 2 bis 4 von 20 gleichzeitigen Aufrufen verloren (CI, 29.12.2026).
+_write_lock = threading.Lock()
 
 
 def _add(provider, model, **values):
@@ -20,7 +24,7 @@ def _add(provider, model, **values):
     args = [provider, model or "", *(values.get(key, 0) for key in _FIELDS)]
     try:
         DB.parent.mkdir(exist_ok=True)
-        with closing(sqlite3.connect(DB, timeout=0.4)) as db, db:
+        with _write_lock, closing(sqlite3.connect(DB, timeout=0.4)) as db, db:
             db.execute(f"CREATE TABLE IF NOT EXISTS totals (provider TEXT, model TEXT, {columns}, "
                        "PRIMARY KEY(provider, model))")
             db.execute(f"INSERT INTO totals (provider, model, {fields}) "
