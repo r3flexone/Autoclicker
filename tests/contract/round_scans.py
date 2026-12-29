@@ -40,6 +40,14 @@ def _quiet(fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
 
+def _state():
+    """Ohne die Pausen zwischen Slots und nach einem Klick: das Spiel braucht sie, die
+    gezeichnete Szene nicht. Sie waren 28 der 32 Sekunden dieses Moduls."""
+    state = AutoClickerState()
+    state.config.scan_slot_delay = state.config.scan_item_click_delay = 0
+    return state
+
+
 # ---------------------------------------------------------------------------
 section("Scan-Prüfung: ein gleichmässig kleinerer Slot passt zu seiner Vorlage")
 
@@ -203,7 +211,7 @@ else:
         config = ItemScanConfig(name="Inventar", owner_sequence=name,
                                 slots=slots or _slots(), items=items or _items())
         _quiet(save_item_scan, config)
-        state = AutoClickerState()
+        state = _state()
         state.active_sequence = sequence
         state.item_scans["Inventar"] = config
         return state, _rsc.RoundScans(_rs.RoundShots())
@@ -376,7 +384,7 @@ else:
                         ClickPoint(id=2, x=900, y=600, name="Zu", color=_GROUND)])
             _quiet(save_sequence_file, sequence, sequence_file(name))
             sequence = load_sequence_file(sequence_file(name))
-            state = AutoClickerState()
+            state = _state()
             state.config.failsafe_enabled = False
             state.config.window_focus_title = ""
             _quiet(activate_sequence, state, sequence)

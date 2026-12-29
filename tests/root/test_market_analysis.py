@@ -1438,7 +1438,12 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM orderbook").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 1)
 
+    def _without_git(self):
+        """`code_version()` startet je Lauf ein git: bei hundert Läufen sechs Sekunden."""
+        self.enterContext(patch.object(history, "code_version", return_value="test"))
+
     def test_hoechstens_hundert_alte_laufprotokolle(self):
+        self._without_git()
         old = datetime.now() - timedelta(days=cfg.HISTORY_DETAIL_DAYS + 5)
         for _ in range(cfg.HISTORY_RUN_LIMIT + 5):
             with history.run_ctx(self.conn, timestamp=old) as run_id:
@@ -1450,6 +1455,7 @@ class HistoryTest(unittest.TestCase):
     def test_das_lauflimit_loescht_keine_jungen_messwerte(self):
         """Projektanalyse 23.11.2026: ein Lauf von gestern und 100 von heute — danach
         hatte gestern null Details und null Tageswerte."""
+        self._without_git()
         now = datetime.now()
         with history.run_ctx(self.conn, timestamp=now - timedelta(days=1)) as run_id:
             history.write_items(self.conn, run_id, [self._row()])
