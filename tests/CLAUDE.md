@@ -28,6 +28,10 @@ brauchen daher getrennte Interpreter. Die direkte Ausführung von
 - Bei den Gegenproben belegen Basis und Mutant nacheinander denselben Platz.
   Die direkte Ausführung von `mutation_check.py` hat ihren eigenen Pool.
 
+- Auf GitHub steht jeder rote Auftrag als Anmerkung am Lauf (`_annotation()`). Das Log
+  selbst gibt es nur angemeldet; am 29.12.2026 sagten sieben rote Jobs öffentlich
+  bloss „exit code 1“, und lokal war nichts nachzustellen.
+
 ## Fortschritt und Laufzeiten
 
 `python tests/all_tests.py --mutations --timings` listet zum Schluss alle

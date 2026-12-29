@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -231,6 +232,21 @@ class TestRunnerTest(unittest.TestCase):
         self.assertNotEqual(seen[0], root_tests.ROOT.resolve())
         self.assertFalse(seen[0].exists(), "der Arbeitsordner wird danach geräumt")
         self.assertEqual(Path.cwd().resolve(), before)
+
+    def test_roter_auftrag_steht_als_anmerkung_bei_github(self):
+        """Das Log ist nur angemeldet lesbar; sieben rote Jobs sagten bloss „exit code 1“."""
+        text = "\n".join(["  FAIL  100 % daneben", "ValueError: kaputt", *["  PASS  gut"] * 40, "Schluss"])
+        for code, on, expected in ((1, "true", True), (0, "true", False), (1, "", False)):
+            layer = all_tests.Layer("Probe", lambda tasks: "")
+            layer.tasks = [all_tests.Task("Gruppe 1", lambda: (0, ""), code=code, output=text)]
+            out = io.StringIO()
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": on}), redirect_stdout(out):
+                layer.report()
+            found = [z for z in out.getvalue().splitlines() if z.startswith("::error")]
+            self.assertEqual(bool(found), expected)
+            if found:
+                self.assertIn("::error title=Gruppe 1::  FAIL  100 %25 daneben%0AValueError: kaputt%0A---", found[0])
+                self.assertTrue(found[0].endswith("%0ASchluss"))
 
     def test_gegenprobe_ohne_pandas_wird_uebersprungen(self):
         """Am 27.12.2026 waren vier CI-Jobs rot, weil dort nur pandas fehlte."""

@@ -104,6 +104,21 @@ class Task:
                 self.timings[self.module] = self.ended - self.started
 
 
+def _annotation(label: str, output: str) -> str:
+    """Ein roter Auftrag als Anmerkung für GitHub.
+
+    Das Job-Log zeigt GitHub nur angemeldet, öffentlich stand dort bloss „exit code 1“.
+    Zuerst kommen die Zeilen, die den Fehler nennen, dann das Ende der Ausgabe.
+    """
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    named = [line for line in lines
+             if re.match(r"\s*(FAIL|FEHLER|ERROR|LÜCKE)\b", line) or re.match(r"\w*(Error|Exception)\b", line)]
+    text = "\n".join([*named[:20], "---", *lines[-15:]])[:3500]
+    for char, code in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
+        text = text.replace(char, code)
+    return f"::error title={label}::{text}"
+
+
 def _group(label: str, execute, command: list[str]) -> Task:
     """Die Module einer Gruppe melden ihre Zeiten in einer eigenen Datei.
 
@@ -152,6 +167,8 @@ class Layer:
                 print(task.output.rstrip())
             if task.code:
                 print(f"  FEHLER {task.label} (Exitcode {task.code})")
+                if os.environ.get("GITHUB_ACTIONS") == "true":
+                    print(_annotation(task.label, task.output))
         self.ok = all(t.code == 0 for t in self.tasks)
         self.summary = self.summarize(self.tasks)
 
