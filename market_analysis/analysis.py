@@ -50,7 +50,7 @@ try:
         RITUAL_CANDIDATES, RITUAL_MIN_DAY_POWER,
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS, SHOW_RITUAL_POWER,
-        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
+        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, SMELTING_MAGIC_SAVES_COAL, STRUCTURAL_STATS,
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from .orderbook import (
@@ -91,7 +91,7 @@ except ImportError:  # direkter Skriptstart bleibt unterstützt
         RITUAL_CANDIDATES, RITUAL_MIN_DAY_POWER,
         RUN_STATS_HISTORY_LIMIT, RUN_STATS_PATH, SHOW_LONGTERM_AVERAGES,
         SHOW_PRICE_SENSITIVITY_CHART, SHOW_REASON_ANALYSIS, SHOW_RITUAL_POWER,
-        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, STRUCTURAL_STATS,
+        SMELTING_MAGIC_EXCLUDED_ITEM_NAMES, SMELTING_MAGIC_SAVES_COAL, STRUCTURAL_STATS,
         THIN_BID_HOURS, TRICKERY_GOLD_IN_GOLD_H, net_player_price,
     )
     from orderbook import (  # type: ignore
@@ -2909,7 +2909,8 @@ def main() -> int:
                                       "storage": _json_value(r.get(STORAGE_COLUMN)),
                                       "tools": _json_value(r.get(TOOLS_COLUMN))}
                    for r in df_recommendation.to_dict("records")}
-        planning = planner.snapshot(all_recipes_best, market_map, item_info_map,
+        planning = planner.snapshot(all_recipes_best if SMELTING_MAGIC_SAVES_COAL
+                                    else all_recipes_worst, market_map, item_info_map,
                                     fish_to_cooked, _orderbook_cache, bonuses)
         export_summary_json(df_summary, df_history, when=when, products=products,
                             ritual_power=ritual_power, planner_data=planning,

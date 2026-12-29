@@ -73,7 +73,7 @@ class TestRunnerTest(unittest.TestCase):
 
         with patch.object(all_tests, "_run", side_effect=run), \
                 patch("tests.smoke._bridge.playwright_available", return_value=(True, "")), \
-                patch.object(mutation_check, "CASES", {"probe": None}), \
+                patch.object(mutation_check, "CASES", {"probe": ("probe",)}), \
                 patch.object(mutation_check, "check_case", return_value=(0, "ERKANNT probe")):
             code, text = self._run("--only", "contract", "--only", "smoke", "--smoke-test", "items",
                                    "--jobs", "1", "--mutations", "--timings")
@@ -142,7 +142,7 @@ class TestRunnerTest(unittest.TestCase):
 
     def test_nicht_erkannter_mutant_macht_den_gesamtlauf_rot(self):
         with patch.object(all_tests, "_run", return_value=(0, "Ran 1 test in 0.1s\nOK")), \
-                patch.object(mutation_check, "CASES", {"probe": None}), \
+                patch.object(mutation_check, "CASES", {"probe": ("probe",)}), \
                 patch.object(mutation_check, "_run_case", return_value=(False, "LÜCKE")), \
                 redirect_stdout(io.StringIO()) as output:
             self.assertEqual(all_tests.main(["runner", "--only", "root", "--mutations"]), 1)
@@ -231,6 +231,14 @@ class TestRunnerTest(unittest.TestCase):
         self.assertNotEqual(seen[0], root_tests.ROOT.resolve())
         self.assertFalse(seen[0].exists(), "der Arbeitsordner wird danach geräumt")
         self.assertEqual(Path.cwd().resolve(), before)
+
+    def test_gegenprobe_ohne_pandas_wird_uebersprungen(self):
+        """Am 27.12.2026 waren vier CI-Jobs rot, weil dort nur pandas fehlte."""
+        cases = {"plan": ("market_analysis.planner",), "analyse": ("market_analysis.analysis",)}
+        for spec, expected in ((None, ["plan"]), (object(), ["plan", "analyse"])):
+            with patch.object(mutation_check, "CASES", cases), \
+                    patch.object(mutation_check.importlib.util, "find_spec", return_value=spec):
+                self.assertEqual([t.label for t in all_tests._mutations().tasks], expected)
 
     def test_gegenproben_laufen_nicht_im_repo(self):
         # Sie laden ihre Testfaelle beim Namen, also ohne den Arbeitsordner
@@ -367,7 +375,7 @@ class TestRunnerTest(unittest.TestCase):
 
         with patch.object(all_tests, "_run", side_effect=process), \
                 patch("tests.smoke._bridge.playwright_available", return_value=(True, "")), \
-                patch.object(mutation_check, "CASES", {"probe": None}), \
+                patch.object(mutation_check, "CASES", {"probe": ("probe",)}), \
                 patch.object(mutation_check, "check_case", side_effect=lambda *a: run("mutations", "probe")):
             code, text = self._run("--jobs", "4", "--smoke-required", "--mutations")
         self.assertEqual(code, 0)

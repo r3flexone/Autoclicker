@@ -92,6 +92,13 @@ def _check_planner(expect, error):
     with Window(b) as f:
         f.tab("market")
         f.page.wait_for_selector(".farm-item", timeout=5000)
+        # **Ein Tag ist der Einstieg, die einzelne Stunde steht zuletzt.**
+        hours = f.page.eval_on_selector_all(".farm-controls .segment:first-child button",
+                                            "els => els.map(e => e.textContent + (e.matches('.on') ? '*' : ''))")
+        expect(hours == ["48 h", "24 h*", "12 h", "8 h", "4 h", "1 h"], f"Dauer falsch: {hours!r}")
+        f.click_text(".farm-controls button", "1 h")
+        f.page.wait_for_function("farm.result.hours === 1 && !farm.busy")
+        f.settle()
         expect("Oak Log" in f.text(".farm-entry:first-child"), "Stundenranking fehlt")
         expect("NPC · sicher" in f.text(".farm-entry:last-child"), "NPC-Verkauf fälschlich geschätzt")
         expect(f.page.eval_on_selector_all(".farm-controls button", "els => els.every(e => e.offsetHeight < 40)"),
@@ -330,6 +337,19 @@ def _check_buy_or_make(expect, error):
     with Window(b) as f:
         f.tab("market")
         f.page.wait_for_selector(".farm-item", timeout=5000)
+        # Von Haus aus nur, was man selbst farmt; der Zukauf steht hinter dem Filter.
+        expect("Iron Ore" in f.text(".farm-list") and "Iron Bar" not in f.text(".farm-list"),
+               "Zukauf steht ungefragt in der Liste: " + f.text(".farm-list"))
+        f.page.select_option("[aria-label='Herstellung']", "any")
+        f.click_text(".farm-controls button", "1 h")
+        f.page.wait_for_function("farm.result.hours === 1 && !farm.busy")
+        f.settle()
+        entry = f.text(".farm-entry:first-child")
+        expect("Einsatz 11k g · 2 % vom Angebot" in entry and "Nur einmal möglich" not in entry,
+               "Zukauf ohne Einsatz oder Anteil: " + entry)
+        lines = f.page.evaluate("""() => [.4, .97].map(share => farmWarning(
+            {scarce: ["erz", share], channel: "Spieler", coverage: 1}))""")
+        expect(lines == ["Gebote reichen", "Nur einmal möglich"], f"Leergekauftes Angebot: {lines!r}")
         buy, make = (f.page.locator(".farm-part").nth(i) for i in (0, 1))
         text = buy.inner_text(), make.inner_text()
         expect("Das kaufst du" in text[0] and "Oak Log" in text[0] and "101 Stück · bis 110 g" in text[0]

@@ -7093,7 +7093,10 @@ function reportRenderRight() {
  * `share-card`, `rep-rank`); eigen ist nur die Zeile mit drei Balken je Item. */
 
 // Die Brücke rechnet je Marktstand und Dauer. Suche und Filter bleiben lokal.
-const farm = {hours:1, mode:"instant", filters:{}, stars:{}, account:{}, days:30, metric:"gold", request:0, busy:false, body:null};
+/* Die lange Dauer zuerst: wer farmt, farmt einen Tag. Über eine Stunde gewann, was genau
+ * einmal geht (29.12.2026: 18,5 Mio. Gold/h mit fast allem Erz, das im Angebot lag). */
+const FARM_HOURS = [48,24,12,8,4,1];
+const farm = {hours:24, mode:"instant", filters:{}, stars:{}, account:{}, days:30, metric:"gold", request:0, busy:false, body:null};
 const MKT_MAX_LEVEL = 120;      // höchstes Skill-Level im Spiel (Stand 27.12.2026)
 let farmWrites = Promise.resolve();
 function marketSave() {
@@ -7139,7 +7142,7 @@ function farmAccount() {
     XP_BOOST_TOTAL:"XP-Bonus", AUTO_COOK_CHANCE:"Auto-Kochen"}))
     box.append(farmNumber(label + " (%)", farm.account[k] ?? "", 100, v => set(k,v)));
   for (const [k,label] of Object.entries({SEED_STORAGE_ACTIVE:"Samenlager", ORE_STORAGE_ACTIVE:"Erzlager",
-    SMELTING_MAGIC_ACTIVE:"Schmelzmagie", FARMING_TRICKERY_ACTIVE:"Farming Trickery",
+    SMELTING_MAGIC_ACTIVE:"Schmelzmagie", SMELTING_MAGIC_SAVES_COAL:"… spart auch Kohle", FARMING_TRICKERY_ACTIVE:"Farming Trickery",
     DAILY_BOOST_ACTIVE:"Tagesbonus", OFFER_THEY_CANT_REFUSE_ACTIVE:"NPC-Clanbonus",
     POTION_OF_NEGOTIATION_ACTIVE:"Verhandlungstrank", TRICKERY_GOLD_IN_GOLD_H:"Goldtrank"}))
     box.append(farmSelect(label, [["","Standard"],["true","An"],["false","Aus"]], farm.account[k],
@@ -7165,7 +7168,7 @@ function farmFilters() {
     farmCheck("Nur Favoriten", f.only, v => set("only",v)),
     farmSelect("Skill", [["","Alle"], ...skills.map(k => [k,k])], f.skill, v => set("skill",v)),
     farmNumber("Max. Level", f.level ?? "", MKT_MAX_LEVEL, v => set("level",v)),
-    farmSelect("Herstellung", [["","Bester Weg"],["self","Nur selbst"],["buy","Mit Zukauf"]], f.route, v => set("route",v)),
+    farmSelect("Herstellung", [["","Nur selbst"],["buy","Mit Zukauf"],["any","Alle Wege"]], f.route, v => set("route",v)),
     farmSelect("Verkauf", [["","Alle"],["NPC","Nur NPC"],["player","Mit Spielern"]], f.sale, v => set("sale",v)),
     farmSelect("Absatzrisiko", [["","Alle"],["low","Gering"],["high","Erhöht"]], f.risk, v => set("risk",v)),
     farmSelect("Preisgrundlage", [["","Alle"],["real","Gemessen / NPC"],["est","Geschätzt"]], f.source, v => set("source",v)),
@@ -7175,12 +7178,14 @@ function farmFilters() {
       farm.filters = {}; marketSave(); marketRenderLeft(); farmRefresh();
     }}, "Filter zurücksetzen"));
 }
+/** Der Handel eines Tages trägt über 48 h zweimal, unter einem Tag bleibt es einer. */
+function farmDays() { return Math.max(1, (farm.result?.hours || 24) / 24); }
 /** Die eigene Menge gegen das, was sie aufnimmt: sofort verkauft wird an die offenen
  * Gebote, erst mit Geduld zählt der Tageshandel. Gegen den Tageshandel stand beim
  * Sofortverkauf „1.587 %“, obwohl die Gebote das Fünffache abnahmen. */
 function farmAbsorb(r) {
   const daily = r.channel === "Angebot", base = daily ? r.volume : r.demand;
-  const share = base ? r.units / base : 0;
+  const share = base ? r.units / base / (daily ? farmDays() : 1) : 0;
   return {daily, base, text: !base ? "" : share < .01 ? "< 1 %" : share <= 1 ? repNumber(share * 100) + " %"
     : repNumber(share, 1) + "×"};
 }
@@ -7200,15 +7205,25 @@ function farmVolume(r) {
   return el("div", {class: "farm-part farm-volume"},
     el("h4", {class: "farm-pair"}, "Marktvolumen", el("b", {}, npc || !text ? "" : text + (daily ? " des Handels" : " der Gebote"))),
     npc ? el("small", {}, "Der NPC kauft unbegrenzt, hier zählt der Markt nicht.")
-      : !daily && r.volume && r.units > r.volume && !farmRisk(r)
+      : !daily && r.volume && r.units > r.volume * farmDays() && !farmRisk(r)
         ? el("small", {}, "Die Gebote reichen jetzt. Am Tag wird aber weniger gehandelt, als du herstellst.") : null,
     ...rows.map(([label, n, own]) => el("div", {class: own ? "own" : ""},
       el("span", {class: "farm-pair"}, label, el("b", {}, n ? repNumber(n < 1 ? 1 : Math.floor(n)) : "—")),
       el("span", {class: "farm-track"}, el("i", {style: "width:" + n / most * 100 + "%"})))));
 }
-function farmRisk(r) { return r.estimate || r.coverage < .999999; }
+function farmRisk(r) { return r.estimate || r.coverage < .999999 || farmScarce(r); }
+/** Wer den halben Vorrat einer Zutat leerkauft, kann das nicht gleich noch einmal. */
+function farmScarce(r) { return !!r.scarce && r.scarce[1] >= .5; }
+/** Was dieser Weg voraussetzt: das Geld beim Zukauf, sonst wie sicher der Ertrag ist. */
+function farmBasis(r) {
+  if (r.buy.length) return "Einsatz " + mktShort(r.cost) + " g · " + repNumber(Math.max(1, r.scarce[1] * 100))
+    + " % vom Angebot";
+  const u = r.usual;
+  return u ? "Zuletzt " + mktShort(u.low) + " bis " + mktShort(u.high) : "";
+}
 function farmRoute(r) { return r.buy.length ? "mit Zukauf" : "selbst gefarmt"; }
 function farmWarning(r) {
+  if (farmScarce(r)) return "Nur einmal möglich";
   if (r.channel === "Angebot") return "Angebot · geschätzt";
   if (r.channel === "NPC") return r.estimate ? "Kosten geschätzt" : "NPC · sicher";
   if (r.coverage < .999999) return Math.floor(r.coverage*100) + "% Gebote" + (r.npc ? " + NPC" : " · Rest offen");
@@ -7219,7 +7234,7 @@ function farmVisible() {
   return farm.result.rows.filter(r => {
     if (seen.has(r.id) || (f.only && !farm.stars[r.id]) || (f.skill && f.skill !== r.skill)
         || (f.search && !marketTitle(r.name).toLowerCase().includes(marketTitle(f.search).trim().toLowerCase()))
-        || (f.route && (f.route === "buy") !== !!r.buy.length)
+        || (f.route !== "any" && (f.route === "buy") !== !!r.buy.length)
         || (f.sale && (f.sale === "NPC") !== (r.channel === "NPC"))
         || (f.risk && (f.risk === "high") !== farmRisk(r))
         || (f.source && (f.source === "est") !== r.estimate)
@@ -7260,11 +7275,11 @@ function farmAmount(q, buying) {
 }
 function farmRender(target) {
   const update = (k,v) => { farm[k] = v; farmLoad(); farmRefresh(); };
-  const hours = () => segment([1,4,8,12,24].map(value => ({value, text:value + " h"})), farm.hours, h => update("hours",h));
+  const hours = () => segment(FARM_HOURS.map(value => ({value, text:value + " h"})), farm.hours, h => update("hours",h));
   let buttons = hours();
   // Beim Zählen im Feld bleibt das Feld selbst stehen, nur die Knöpfe daneben ziehen nach.
   const count = h => {
-    farm.hours = h || 1;
+    farm.hours = h || 24;
     farmLoad();
     const next = hours();
     buttons.replaceWith(next);
@@ -7273,7 +7288,7 @@ function farmRender(target) {
   };
   farm.body = el("div", {class:"farm-body"});
   target.append(el("div", {class:"farm-controls"}, buttons,
-    farmNumber("Stunden", farm.hours, 24, count, 1),
+    farmNumber("Stunden", farm.hours, FARM_HOURS[0], count, 1),
     segment([{value:"instant",text:"Sofort"},{value:"patience",text:"Mit Geduld"},{value:"npc",text:"NPC"}],
       farm.mode, v => update("mode",v))), farm.body);
   farmFill();
@@ -7304,7 +7319,7 @@ function farmFill() {
     "Nur die ersten 4.096 Wege geprüft für " + farm.result.limited.map(marketTitle).join(", ")));
   target.append(el("p", {class:"hint"}, rows.length + (rows.length === 1 ? " Produkt" : " Produkte") + " · " +
     (farm.result.mode === "patience" ? "Angebotspreis geschätzt, Verkauf nicht garantiert." :
-    "Unverkauftes zählt mit 0 g.")));
+    (rows.some(r => r.usual) ? "Gold/h: heute, höchstens der übliche Wert der letzten Läufe. " : "") + "Unverkauftes zählt mit 0 g.")));
   const list = el("div", {class:"farm-list"});
   const scale = Math.max(1, best.gold);
   for (const r of rows) {
@@ -7318,11 +7333,11 @@ function farmFill() {
         list.querySelector(".selected")?.classList.remove("selected");
         entry.classList.add("selected"); marketRenderRight();
       }}, el("span", {}, el("b", {}, title), el("small", {}, r.skill + " · Level " + r.level +
-        " · " + farmRoute(r))),
+        " · " + (r.buy.length ? farmRoute(r) : countText(r.steps.length, "Arbeitsgang", "Arbeitsgänge")))),
       el("span", {class:"farm-middle"},
         el("span", {class:"farm-track"}, el("i", {style:"width:" + Math.max(0,r.gold/scale*100) + "%"})),
         el("small", {title:"Wie viel Käufer gerade suchen (mit Geduld: was am Tag gehandelt wird), und deine Menge davon"},
-          farmVolumeLine(r))),
+          farmVolumeLine(r)), farmBasis(r) ? el("small", {}, farmBasis(r)) : null),
       el("span", {class:"farm-value"}, el("b", {}, mktGold(r.gold) + " Gold/h"),
         el("small", {class:farmRisk(r) ? "risky" : "safe"}, farmWarning(r))))));
     const entry = list.lastChild;
@@ -7349,6 +7364,9 @@ function farmDetail(target) {
     block("Das kaufst du", buying.length ? mktGold(r.cost) + " g" : "", buying, "Nichts, du machst alles selbst."),
     block("Das machst du selbst", "", r.steps.map(([s,n,l,q],i) =>
       part((i+1) + ". " + marketTitle(n), s + " · Level " + l, farmAmount(q)))),
+    r.usual ? block("Letzte Läufe", r.usual.days + " Tage", [line("Üblich", mktGold(r.usual.median) + " g/h"),
+      line("Spanne", mktGold(r.usual.low) + " bis " + mktGold(r.usual.high) + " g/h"),
+      line("Heute", mktGold(r.today) + " g/h")]) : null,
     farmVolume(r),
     el("h4", {}, "Verkauf und Preise"),
     line("Produktion", farmAmount(r.units)), line("XP/h gesamt", repNumber(r.xp)),
@@ -7978,9 +7996,9 @@ function marketRenderRitualFarm(target) {
     return;
   }
   ritualFarm.body = el("div", {class: "mkt-farm-body"});
-  const duration = (h) => { farm.hours = h || 1; farmLoad(); marketRenderMiddle(); };
+  const duration = (h) => { farm.hours = h || 24; farmLoad(); marketRenderMiddle(); };
   card.append(el("div", {class: "farm-controls"},
-    segment([1,4,8,12,24].map(value => ({value, text: value + " h"})), farm.hours, duration),
+    segment(FARM_HOURS.map(value => ({value, text: value + " h"})), farm.hours, duration),
     farmNumber("Max. Level", farm.filters.level ?? "", MKT_MAX_LEVEL,
       (v) => { farm.filters.level = v; marketSave(); ritualFarmLoad(); ritualFarmFill(); })),
     ritualFarm.body);

@@ -20,7 +20,7 @@ aller bewertbaren Produkte. Bei älteren Dateien bleiben Bonusansicht und Verlau
 verfügbar. Der Planer liest die Rezepte und verfügbaren Preisstufen des letzten
 Laufs aus `output/zusammenfassung.json`. Das Alter steht links unter dem Startknopf.
 
-- Wähle 1 bis 24 Stunden. Alle Produkte werden für die gesamte Dauer neu bewertet.
+- Wähle 1 bis 48 Stunden, voreingestellt sind 24. Alle Produkte werden für die gesamte Dauer neu bewertet.
   **Sofort** verkauft zuerst in lohnende Gebote, dann an den NPC. Unverkäuflicher
   Rest bringt 0 Gold. **Mit Geduld** schätzt einen eigenen Angebotspreis.
   **NPC** berücksichtigt ausschließlich den Händler als Käufer.
@@ -29,6 +29,16 @@ Laufs aus `output/zusammenfassung.json`. Das Alter steht links unter dem Startkn
   Gold/h und Zahl der Schritte ein. Ein Stern merkt das Produkt. Ein Klick auf die
   Zeile zeigt getrennt, was du kaufst (mit dem höchsten Stückpreis, den die
   Menge braucht) und was du selbst machst, dazu XP, Preise und die Boni des Referenzwegs.
+- **Die letzten Läufe reden mit** (`usual_gold()`). Bei Sofortverkauf zählt für selbst
+  gefarmte Produkte der heutige Wert, höchstens aber der Median der letzten 30 Tage (ab
+  drei Messtagen, letzter Lauf je Tag). `yew_log` stand am 29.12.2026 mit 260.238 Gold/h
+  auf Platz 2, üblich waren rund 171.000; `titanium_bar` lag an zwölf Tagen immer
+  zwischen 235.000 und 238.000. Rechts stehen Üblich, Spanne und Heute.
+- Die Liste zeigt zuerst nur, was du **selbst** farmst. „Mit Zukauf“ nennt den Einsatz und
+  den Anteil am sichtbaren Angebot der knappsten Zutat; ab der Hälfte steht „Nur einmal
+  möglich“ dabei.
+- Beim Schmelzen zählt die Kohle ohne Smelting Magic (`SMELTING_MAGIC_SAVES_COAL`, im
+  Studio unter „Kontoboni“), solange der Verbrauch nicht gemessen ist (s. Offene Punkte).
 - Pro Zutat vergleicht der Planer den kompletten Zukauf mit den möglichen
   Rezepten. Er berücksichtigt die verfügbare Menge je Preisstufe ohne Nachschub;
   dafür holt jeder Lauf auch die Orderbücher aller kaufbaren Zutaten.
@@ -770,7 +780,8 @@ ist, ob der Rabatt auch auf Nebenzutaten wirkt. Beide Varianten laufen parallel,
 Differenz steht in den `_Worst`-Spalten. Bei `titanium_bar` sind das 41 % Unterschied.
 
 > Auflösen: 100 Bars schmelzen und den Verbrauch notieren. Bei titanium_bar wären es
-> 210 Erz + **630** Kohle (best) gegen 210 Erz + **900** Kohle (worst).
+> 210 Erz + **630** Kohle (best) gegen 210 Erz + **900** Kohle (worst). Bei 630
+> `SMELTING_MAGIC_SAVES_COAL` einschalten; bis dahin rechnet der Farmplaner mit 900.
 
 **Guardian's trowel.** Sie zeigt ein „+5 %“ bei Farming; was die 5 % sind, ist nicht
 belegt, eingerechnet ist sie nicht.

@@ -12,6 +12,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from itertools import islice, product
 from pathlib import Path
+from statistics import median
 
 if __package__:
     from . import config as cfg, orderbook as book, pricing, ritual
@@ -108,6 +109,9 @@ def _paths(data, prices):
     return by_id, paths
 
 
+# Längste Farmdauer. Die Gebote sind eine Momentaufnahme, weiter trägt sie nicht.
+MAX_HOURS = 48
+
 # Schutz vor kombinatorischer Explosion bei verschachtelten Rezeptalternativen.
 MAX_PATHS = 4096
 
@@ -133,7 +137,8 @@ def _sale(p, units, hours, mode):
     if mode == "patience" and (best or p["asks"]):
         price = max(best, min((v for v, _ in p["asks"]), default=0) - 1 if p["asks"] else p["month"])
         if price > 0 and cfg.net_player_price(price, max(units, 1)) > npc:
-            return units * cfg.net_player_price(price, max(units, 1)), price, "Angebot", min(1, p["volume"] / units)
+            traded = p["volume"] * max(1, hours / 24)       # zwei Tage tragen zweimal den Handel
+            return units * cfg.net_player_price(price, max(units, 1)), price, "Angebot", min(1, traded / units)
     usable = [(v, n) for v, n in levels if cfg.net_player_price(v, max(units, 1)) > npc]
     gross, sold, _ = book.walk_orderbook(usable, units)
     if not sold and npc:
@@ -181,6 +186,7 @@ def _quote(item, path, prices, hours, mode, potion_on):
     if earned <= 0:
         return None
     cost, side, purchases = balance.get(cfg.GOLD_ITEM_ID, 0) * units, 0, []
+    scarce = None       # die Zutat, von der man den grössten Teil des Angebots leerkauft
     measured = channel == "NPC" or p["measured"]
     for i, quantity in balance.items():
         if i in (item, cfg.GOLD_ITEM_ID) or abs(quantity) < 1e-12:
@@ -193,6 +199,9 @@ def _quote(item, path, prices, hours, mode, potion_on):
             gold, up_to = bought
             cost += gold
             purchases.append([other["name"] or str(i), units * quantity, gold, up_to])
+            share = units * quantity / sum(n for _, n in other["asks"])
+            if scarce is None or share > scarce[1]:
+                scarce = [other["name"] or str(i), share]
             measured &= other["measured"]
         else:
             side += _sale(other, -quantity * units, hours, "npc" if mode == "npc" else "instant")[0]
@@ -201,6 +210,7 @@ def _quote(item, path, prices, hours, mode, potion_on):
     return dict(id=item, name=p["name"] or steps[-1][1], skill=steps[-1][0],
                 level=max(s[2] for s in steps),
                 steps=[(s, name, level, count * units) for s, name, level, count in steps], buy=purchases,
+                scarce=scarce,
                 units=output, xp=xp * units / hours, cost=cost, side=side,
                 potion=potion * units / hours, gold=total / hours, total=total,
                 price=price, ask=min((v for v, _ in p["asks"]), default=0), npc=p["npc"], channel=channel, coverage=coverage,
@@ -209,15 +219,20 @@ def _quote(item, path, prices, hours, mode, potion_on):
                 measured=measured, estimate=not measured or channel == "Angebot")
 
 
-def rank(data, hours=1, mode="instant", potion=None):
+def rank(data, hours=1, mode="instant", potion=None, usual=None):
     """Je Filterkombination den besten Weg behalten.
+
+    `usual` (s. `usual_gold`) deckelt selbst gefarmte Produkte auf ihren üblichen Wert:
+    ein Gebot, das heute ausnahmsweise hoch steht, macht noch keine gute Farm. Nach unten
+    gilt der heutige Wert, denn verkauft wird heute. Wege mit Zukauf bleiben, wie sie
+    sind: der Verlauf misst den selbst gefarmten Weg. Ebenso die anderen Verkaufsarten.
 
     Ein niedrigeres Level oder ein anderer Skill können eine langsamere
     Alternative zur einzigen passenden machen. Das Studio wählt nach dem
     Filtern die erste Zeile pro Produkt in absteigender Gold-Reihenfolge.
     """
-    if mode not in ("instant", "patience", "npc") or type(hours) is not int or not 1 <= hours <= 24:
-        raise ValueError("Bitte 1 bis 24 Stunden und eine Verkaufsart wählen.")
+    if mode not in ("instant", "patience", "npc") or type(hours) is not int or not 1 <= hours <= MAX_HOURS:
+        raise ValueError(f"Bitte 1 bis {MAX_HOURS} Stunden und eine Verkaufsart wählen.")
     prices = {int(k): p for k, p in data["prices"].items()}
     by_id, paths = _paths(data, prices)
     rows, limited = [], []
@@ -248,6 +263,12 @@ def rank(data, hours=1, mode="instant", potion=None):
             trip[row["id"]] = max(trip[row["id"]], row["gold"])
     cooked = {int(k): v for k, v in data["fish"].items()} if data["cook"] else {}
     rows = [r for r in rows if r["gold"] > trip[cooked.get(r["id"])] + 1e-6]
+    for r in rows:
+        r["today"] = r["gold"]
+        r["usual"] = (usual or {}).get(r["id"]) if mode == "instant" and not r["buy"] else None
+        if r["usual"] and r["usual"]["median"] < r["gold"]:
+            r["gold"] = r["usual"]["median"]
+            r["total"] = r["gold"] * hours
     return {"potion": data["potion"], "items": [[i, prices[i]["name"] or by_id[i][0][0]["name"]] for i in by_id],
             "rows": sorted(rows, key=lambda r: -r["gold"]), "limited": limited}
 
@@ -329,8 +350,8 @@ def ritual_farm(data, power, hours=1, level=None):
     das Item mit dem höchsten Wert ist in keinem von beiden schlecht.
     Der Goldtrank zählt nicht mit, er bringt auf beiden Wegen dasselbe Gold.
     """
-    if type(hours) is not int or not 1 <= hours <= 24:
-        raise ValueError("Bitte 1 bis 24 Stunden wählen.")
+    if type(hours) is not int or not 1 <= hours <= MAX_HOURS:
+        raise ValueError(f"Bitte 1 bis {MAX_HOURS} Stunden wählen.")
     powers = power["power"]
     offers = sorted((price / rp, i, name, rp, price, amount) for i, name, rp, price, amount in power["offers"])
     prices = {int(k): p for k, p in data["prices"].items()}
@@ -381,6 +402,36 @@ def ritual_farm(data, power, hours=1, level=None):
                           gold=richest["gold"] * hours, buy=_shop(offers, richest["gold"] * hours)[1])}
 
 
+# Verlauf für die Einschätzung: so weit zurück, und so viele Tage müssen es sein.
+USUAL_DAYS, USUAL_MIN_DAYS = 30, 3
+
+
+def usual_gold(path):
+    """Je Item Median und Spanne des selbst gefarmten Gold/h der letzten Tage.
+
+    Es zählt der letzte Lauf je Tag: drei Läufe an einem Abend sind eine Messung, nicht
+    drei. Läufe mit gekaufter Zutat zählen nicht. Der Verlauf ist Beiwerk: ohne ihn
+    (oder mit einem unlesbaren) gilt der heutige Wert."""
+    if not path.is_file():
+        return {}
+    since = (date.today() - timedelta(days=USUAL_DAYS - 1)).isoformat()
+    days = defaultdict(dict)
+    try:
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+        try:
+            for item, day, gold in conn.execute(
+                    "SELECT item_id,tag,COALESCE(gold_h_real,gold_h) FROM items WHERE tag>=? "
+                    "AND COALESCE(warnungen,'') NOT LIKE '%Zutat muss gekauft werden%' ORDER BY run_id", (since,)):
+                if item is not None and gold is not None:
+                    days[item][day] = gold
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {item: dict(median=median(v.values()), low=min(v.values()), high=max(v.values()), days=len(v))
+            for item, v in days.items() if len(v) >= USUAL_MIN_DAYS}
+
+
 def series(path, items, days):
     """Je Tag die neueste Detailmessung oder den verdichteten Tageswert zeigen."""
     if not path.is_file():
@@ -418,7 +469,8 @@ def query(request, folder):
         return ritual_farm(report["planner"], report["ritual"], request["hours"], request.get("level"))
     if action != "rank":
         raise ValueError("Unbekannte Anfrage.")
-    return rank(report["planner"], request["hours"], request["mode"])
+    return rank(report["planner"], request["hours"], request["mode"],
+                usual=usual_gold(folder / "market_history.sqlite"))
 
 
 if __name__ == "__main__":

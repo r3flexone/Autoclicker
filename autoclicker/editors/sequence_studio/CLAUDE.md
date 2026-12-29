@@ -1817,6 +1817,12 @@ Menge, Tageshandel, Gebote und Angebote als Balken auf einer Skala (`farmVolume(
 mit Geduld am Tageshandel, beim NPC gar nicht. Zuerst stand überall der Tageshandel da, und
 `cooked_perch` zeigte „1.587 %", obwohl die Gebote das Fünffache abnahmen.
 
+**„Planen" beginnt mit 24 h und dem, was man selbst farmt** (29.12.2026). Über eine Stunde und
+mit Zukauf stand `astronomical_arrow` mit 18,5 Mio. Gold/h oben: ein Einkauf für 111 Mio., der
+fast alles Erz im Angebot brauchte und genau einmal ging. Die Dauer steht deshalb absteigend da
+(`FARM_HOURS`), Zukauf nennt Einsatz und Anteil am Angebot (`farmBasis()`), und der Wert ist
+höchstens der übliche der letzten Läufe (`usual_gold()` im Planer).
+
 **„Selbst farmen" ist der dritte Knopf daneben** (26.12.2026: „dass ich weiss was sich lohnt").
 **Im Fokus stehen RP, nicht Gold, und jeder Weg zeigt seine Schritte.** Zuerst standen dort
 Kacheln „Verkaufen / Opfern / Beides", eine Goldspalte und der RP-Preis; daraus war nicht zu
@@ -2291,7 +2297,7 @@ Hinweis fällt weg, wenn der Knopf daneben dasselbe sagt; was immer gilt, steht 
   der Bericht nannte 69 Gold für 14 Stunden. Dieselbe Funktion sortiert die Klicks
   im Lauf, also gilt der Marktwert jetzt auch dort.
 - **Zwei „beste Farmen“ sagen, worin sie sich unterscheiden** (`farmRoute()`): der
-  Planer rechnet „mit Zukauf“, die Rangliste links „selbst gefarmt“.
+  Planer kann „mit Zukauf“ rechnen, die Rangliste links ist immer „selbst gefarmt“.
 - **Die Priorität der Lernvorschau kommt an.** Label und Feld trugen dieselbe
   Klasse, das Auslesen fand das Label zuerst: jede getippte Zahl ging verloren, und
   erkannte Items fielen beim Übernehmen auf P1. Ein leeres Feld ändert seither

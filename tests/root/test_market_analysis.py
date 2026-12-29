@@ -8,13 +8,14 @@ installiert zusätzlich die Analysepakete und prüft Messung und Excel-Export.
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 import warnings
 from unittest.mock import patch
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from market_analysis import config as cfg
 from market_analysis import extended_json, history, planner, pricing, ritual
@@ -92,7 +93,7 @@ class FarmPlannerTest(unittest.TestCase):
         self.assertEqual(rows[0]["id"], 17)
         self.assertEqual(rows[1]["channel"], "Spieler + NPC")
         self.assertAlmostEqual(rows[1]["total"], 9900 + 2300 * cfg.NPC_SELL_BOOST_MULTIPLIER)
-        for hours in (0, 25):
+        for hours in (0, 49):
             with self.assertRaises(ValueError):
                 planner.rank(data, hours)
 
@@ -143,6 +144,60 @@ class FarmPlannerTest(unittest.TestCase):
         data = self.plan([self.recipe(1, 20, (2, 1)), self.recipe(2, 20, (1, 1)),
                           self.recipe(3, 5, (99, 1))], {1: 1, 2: 1, 3: 5})
         self.assertEqual(planner.rank(data)["rows"], [])
+
+    def test_ueblicher_wert_deckelt_nur_selbst_gefarmtes(self):
+        """Ein Gebot, das heute ausnahmsweise hoch steht, macht noch keine gute Farm:
+        yew_log stand am 29.12.2026 mit 260.238 Gold/h auf Platz 2, üblich waren 171.000."""
+        data = self.plan([self.recipe(1, 36), self.recipe(2, 36), self.recipe(3, 36, (4, 1))],
+                         {1: 100, 2: 90, 3: 80, 4: 1}, asks={4: [(1, 200)]})
+        plain = {r["id"]: r["gold"] for r in planner.rank(data, 2)["rows"]}
+        usual = {i: dict(median=m, low=1, high=9e9, days=5) for i, m in ((1, 5000), (2, 9e9), (3, 1))}
+        out = planner.rank(data, 2, usual=usual)["rows"]
+        rows = {r["id"]: r for r in out}
+        self.assertEqual((rows[1]["gold"], rows[1]["total"], rows[1]["today"]), (5000, 10_000, plain[1]))
+        # Heute schlechter als üblich: verkauft wird heute.
+        self.assertEqual(rows[2]["gold"], plain[2])
+        # Mit Zukauf ist es ein anderer Weg als der gemessene.
+        self.assertEqual((rows[3]["gold"], rows[3]["usual"]), (plain[3], None))
+        self.assertEqual([r["id"] for r in out], [2, 3, 1])
+        self.assertIsNone(planner.rank(data, 2, "npc", usual=usual)["rows"][0]["usual"])
+
+    def test_verlauf_zaehlt_tage_und_nur_selbst_gefarmtes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "market_history.sqlite"
+            self.assertEqual(planner.usual_gold(path), {})
+            path.write_text("kaputt, aber lang genug für keinen SQLite-Kopf", encoding="utf-8")
+            self.assertEqual(planner.usual_gold(path), {})
+            path.unlink()
+            conn = sqlite3.connect(path)
+            conn.execute("CREATE TABLE items (run_id, tag, item_id, gold_h, gold_h_real, warnungen)")
+            day = [(date.today() - timedelta(days=n)).isoformat() for n in (40, 3, 2, 1)]
+            rows = [(0, day[0], 1, 0, 9000, ""), (1, day[1], 1, 0, 100, ""), (2, day[2], 1, 0, 200, None),
+                    (3, day[3], 1, 0, 999, ""), (4, day[3], 1, 0, 300, "Liquiditaet"),
+                    (1, day[1], 2, 0, 5, ""), (2, day[2], 2, 0, 5, "")]
+            rows += [(n, day[n], 3, 0, 5, "Liquiditaet, Zutat muss gekauft werden") for n in (1, 2, 3)]
+            conn.executemany("INSERT INTO items VALUES (?,?,?,?,?,?)", rows)
+            conn.commit()
+            conn.close()
+            self.assertEqual(planner.usual_gold(path), {1: dict(median=200, low=100, high=300, days=3)})
+
+    def test_zukauf_nennt_die_knappste_zutat(self):
+        data = self.plan([self.recipe(1, 36, (2, 1), (3, 1))], {1: 99, 2: 1, 3: 1},
+                         asks={2: [(1, 1000)], 3: [(1, 100), (2, 25)]})
+        self.assertEqual(planner.rank(data)["rows"][0]["scarce"], ["item_3", .8])
+
+    def test_kohle_beim_schmelzen_ohne_beleg_voll(self):
+        """Mit 30 % gesparter Kohle war astronomical_arrow die beste Farm, ohne ein Verlust."""
+        self.assertFalse(cfg.SMELTING_MAGIC_SAVES_COAL)
+        source = Path(planner.__file__).with_name("analysis.py").read_text(encoding="utf-8")
+        self.assertRegex(source, r"planner\.snapshot\(all_recipes_best if SMELTING_MAGIC_SAVES_COAL\s+"
+                                 r"else all_recipes_worst,")
+
+    def test_geduld_ueber_zwei_tage(self):
+        data = self.plan([self.recipe(1, 36)], {1: 1}, asks={1: [(80, 20)]})
+        data["prices"]["1"]["volume"] = 2400
+        for hours in (24, 48):
+            self.assertAlmostEqual(planner.rank(data, hours, "patience")["rows"][0]["coverage"], 1)
 
     def test_geduld_trank_und_npc(self):
         data = self.plan([self.recipe(1, 36)], {1: 10}, asks={1: [(80, 20)]})

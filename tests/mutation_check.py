@@ -10,6 +10,7 @@ Dies ist eine gezielte Regressionsprüfung, keine vollständige Mutationsanalyse
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import importlib
+import importlib.util
 import inspect
 import io
 import os
@@ -238,6 +239,14 @@ CASES = {
         "market_analysis.planner", "_spend",
         "pieces = min(amount, gold / price)", "pieces = gold / price",
         "test_market_analysis.FarmPlannerTest.test_ritual_farmen_opfern_gegen_verkaufen"),
+    "planner-usual-cap": (
+        "market_analysis.planner", "rank",
+        'if r["usual"] and', 'if False and',
+        "test_market_analysis.FarmPlannerTest.test_ueblicher_wert_deckelt_nur_selbst_gefarmtes"),
+    "planner-usual-days": (
+        "market_analysis.planner", "usual_gold",
+        "if len(v) >= USUAL_MIN_DAYS", "",
+        "test_market_analysis.FarmPlannerTest.test_verlauf_zaehlt_tage_und_nur_selbst_gefarmtes"),
     "planner-volume-sides": (
         "market_analysis.planner", "_quote",
         'supply=sum(n for _, n in p["asks"])', 'supply=sum(n for _, n in p["bids"])',
@@ -929,6 +938,16 @@ CASES = {
 }
 
 
+def missing_package(name: str) -> str:
+    """Das Paket, ohne das dieser Fall nicht laufen kann, sonst leer.
+
+    `analysis.py` braucht pandas, und zwei der drei CI-Umgebungen haben es nicht. Vier
+    Fälle machten dort am 27.12.2026 vier Jobs rot, ohne dass etwas kaputt war."""
+    if CASES[name][0] != "market_analysis.analysis":
+        return ""
+    return next((p for p in ("pandas", "requests", "openpyxl") if importlib.util.find_spec(p) is None), "")
+
+
 def run_check(name: str, mutated: bool) -> int:
     # Zwei Orte: das Repo-Wurzelverzeichnis fuer `autoclicker` und `tests`, und
     # `tests/root` fuer die Testmodule, die `CASES` beim Namen nennt.
@@ -1022,7 +1041,13 @@ def main() -> int:
     # Minuten, fast nur Python- und Paketimport. Ausgegeben wird in der
     # Reihenfolge von CASES, nicht in der des Fertigwerdens: so steht ein
     # Lauf immer gleich da und lässt sich mit dem vorigen vergleichen.
-    names = args.case or list(CASES)
+    names = []
+    for name in args.case or CASES:
+        missing = missing_package(name)
+        if missing:
+            print(f"ÜBERSPRUNGEN {name}: {missing} fehlt", flush=True)
+        else:
+            names.append(name)
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         results = pool.map(lambda name: _run_case(name, environment), names)
         error = 0

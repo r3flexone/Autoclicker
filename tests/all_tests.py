@@ -271,9 +271,12 @@ def smoke(only: tuple[str, ...], required: bool) -> Layer:
 
 def _mutations() -> Layer:
     from tests import mutation_check
-    layer = Layer("Gegenproben", lambda tasks: f"{sum(t.code == 0 for t in tasks)}/{len(tasks)} erkannt")
+    names = [name for name in mutation_check.CASES if not mutation_check.missing_package(name)]
+    skipped = len(mutation_check.CASES) - len(names)
+    layer = Layer("Gegenproben", lambda tasks: f"{sum(t.code == 0 for t in tasks)}/{len(tasks)} erkannt"
+                  + (f", {skipped} übersprungen (Marktanalyse-Pakete fehlen)" if skipped else ""))
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
-    for name in mutation_check.CASES:
+    for name in names:
         layer.tasks.append(Task(name, partial(mutation_check.check_case, name, env),
                                 module=f"Gegenprobe {name}"))
     return layer
