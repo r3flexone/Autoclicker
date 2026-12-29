@@ -58,8 +58,8 @@ def _state():
     return st
 
 
-_stop = _STEP(x=100, y=200, delay_before=0, name="Halt hier", breakpoint=True)
-_free = _STEP(x=100, y=200, delay_before=0, name="Laeuft durch")
+_stop = _STEP(x=100, y=200, point_id=1, delay_before=0, name="Halt hier", breakpoint=True)
+_free = _STEP(x=100, y=200, point_id=1, delay_before=0, name="Laeuft durch")
 _orig_read = _dbg.read_command
 _orig_cursor = _dbg.set_cursor_pos
 _dbg.set_cursor_pos = lambda *a, **k: None

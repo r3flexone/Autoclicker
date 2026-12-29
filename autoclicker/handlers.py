@@ -1178,7 +1178,13 @@ def command_data(state: AutoClickerState, arguments: dict) -> None:
     Meldung dazu versprach einmal „nach dem Stopp geladen", ohne dass irgendwer
     es tat — ein Hotkey-Start danach lief still mit den alten Scans.
     `reload_if_pending()` löst das Versprechen ein.
+
+    `config=True` (ein Import im Studio brachte Einstellungen mit) lädt vorher
+    die `config.json` — sofort, auch während eines Laufs, wie `command_config`.
+    Ein eigener Befehl dahinter ginge nicht: der Briefkasten hält nur einen.
     """
+    if arguments.get("config"):
+        command_config(state, {})
     with state.lock:
         running = state.is_running or state.countdown_active or _llm_active(state)
         state.data_reload_pending = running

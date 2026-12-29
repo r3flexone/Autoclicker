@@ -197,6 +197,32 @@ try:
     check("leer heisst: zurück auf exports/",
           _z["folder"]["set"] is False and _CONFIG.share_folder == "")
 
+    # --- Importierte Einstellungen erreichen BEIDE Prozesse ---
+    # Der Import schreibt config.json über einen frischen State; das Studio
+    # blieb auf seinen alten Werten, der Hauptprozess erfuhr nichts davon.
+    from autoclicker.import_export import export_bundle as _export
+    from autoclicker.mailbox import discard_command as _discard, fetch_command as _fetch
+    _other = _ST()
+    _other.config.pixel_wait_tolerance = _CONFIG.pixel_wait_tolerance + 31
+    _wanted = _other.config.pixel_wait_tolerance
+    _export(_other, "exports/fremd.zip", (0, 0), (10, 10), include_sequences=False)
+    _b.import_check({"path": "exports/fremd.zip"})
+    _discard()
+    _z = _b.import_start({"parts": {"sequences": False, "config": True}, "merge": True})
+    _command = _fetch() or {}
+    check("importierte Einstellungen stehen in config.json",
+          _z["status"]["kind"] == "ok" and _json.loads(
+              Path("config.json").read_text(encoding="utf-8")).get("pixel_wait_tolerance")
+          == _wanted)
+    check("und im laufenden CONFIG des Studios", _CONFIG.pixel_wait_tolerance == _wanted)
+    check("der Hauptprozess bekommt sie im selben Befehl wie die Daten",
+          _command.get("command") == "data_reload"
+          and _command.get("arguments", {}).get("config") is True)
+    _b.import_check({"path": "exports/fremd.zip"})
+    _b.import_start({"parts": {"sequences": True, "config": False}, "merge": True})
+    check("ohne Einstellungen im Import reist das Kennzeichen nicht mit",
+          not (_fetch() or {}).get("arguments", {}).get("config"))
+
     check("die Seite ruft beide Ordner-Befehle",
           'callShare("share_folder_choose")' in _web
           and 'callShare("share_folder_set"' in _web)

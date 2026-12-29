@@ -96,9 +96,20 @@ try:
         return _quiet(lambda: _W._follow_up(st, _a))
 
     check("alle Zyklen durch → B ist dran", _ended() == ("B", 45.0, "A"))
+    # Gelesen wird VOR dem internen Stopp des Workers: nach einem sanften Ende
+    # ist stop_event dort nicht gesetzt. Hier standen beide Ereignisse als
+    # „CTRL+ALT+F" — und genau die Kombination ist der Stopp NACH dem F.
     check("CTRL+ALT+F → B ist dran", _ended(set=("finish_event",)) is not None)
-    check("harter Stopp nach CTRL+ALT+F → keine Folge",
+    check("CTRL+ALT+F, danach doch gestoppt → nichts",
           _ended(set=("finish_event", "stop_event")) is None)
+    _st = _ST()
+    _st.finish_event.set()
+    _st.stop_event.set()
+    check("und der Grund nennt den Stopp, nicht eine END-Phase, die ausfiel",
+          "gestoppt" in _W._end_reason(_st) and "END-Phase" not in _W._end_reason(_st))
+    _st = _ST()
+    _st.finish_event.set()
+    check("ohne Stopp bleibt es das sanfte Ende", "sanft beendet" in _W._end_reason(_st))
     check("Stopp von Hand → nichts", _ended(set=("stop_event",)) is None)
     check("Zeitlimit → nichts (es ist eine Obergrenze der Sitzung)", _ended(limit=True) is None)
     check("Notbremse → nichts", _ended(brake=True) is None)
@@ -128,6 +139,38 @@ try:
     _pending = _ST(next_start=("B", 45.0, "A"))
     _quiet(lambda: _hnd.command_stop(_pending, {}))
     check("Stopp nimmt eine noch nicht abgeholte Folge zurück", _pending.next_start is None)
+
+    # Derselbe Weg mit einem endlosen Lauf: F im ersten Block, dann einmal ohne
+    # und einmal mit Stopp im nächsten.
+    def _soft_run(stop_after: bool):
+        calls = []
+
+        def step(state, step, n, total, phase):
+            calls.append(phase)
+            if len(calls) == 1:
+                state.finish_event.set()               # CTRL+ALT+F
+            if stop_after and len(calls) == 2:
+                state.stop_event.set()                 # danach CTRL+ALT+S
+                return False
+            if len(calls) > 20:
+                state.stop_event.set()                 # Notausgang der Gegenprobe
+            return True
+
+        _W.execute_step = step
+        seq = _SEQ("A", total_cycles=0, next_sequence="B", next_delay=45.0,
+                   loop_phases=[_PHASE("L", steps=[_STEP(key_press="a"),
+                                                   _STEP(key_press="b")])])
+        st = _ST()
+        st.active_sequence = seq
+        st.is_running = True
+        _quiet(lambda: _W.sequence_worker(st))
+        return st
+
+    check("ein sanft beendeter endloser Lauf legt die Folgesequenz ab",
+          _soft_run(False).next_start == ("B", 45.0, "A"))
+    check("wird er danach gestoppt, startet keine Folgesequenz",
+          _soft_run(True).next_start is None)
+    _W.execute_step = lambda state, step, n, total, phase: True
 
     # =====================================================================
     section("Folgesequenz: der Main-Thread lädt B und stellt den Countdown")

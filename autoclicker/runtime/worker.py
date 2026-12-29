@@ -632,6 +632,12 @@ class _Cycles:
         """Auch übersprungene und neu gestartete Zyklen haben eine Grenze."""
         state = self.state
         if _check_session_limit(state) or state.finish_event.is_set():
+            # Der Zyklus-Rand oben kommt nicht mehr dran: hier verbrauchen und zählen.
+            state.restart_event.clear()
+            if state.skip_cycle_event.is_set():
+                state.skip_cycle_event.clear()
+                with state.lock:
+                    state.skipped_cycles += 1
             print(f"\n{ok('Sanfter Abbruch: Zyklus abgeschlossen.')}")
             return True
         if repeat or state.skip_cycle_event.is_set() or state.restart_event.is_set():

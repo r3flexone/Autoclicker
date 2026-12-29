@@ -579,6 +579,10 @@ CASES = {
         "autoclicker.runtime.worker", "sequence_worker",
         "_check_session_limit(state)", "pass",
         RUN_CONTROL + "test_zeitlimit_in_init_einzelzyklus_und_end_verhindert_die_folge"),
+    "import-scan-named-sequence": (
+        "autoclicker.import_export", "_remap_sequence_folder",
+        'if rel_path == ("sequence.json",):', 'if path.name == "sequence.json":',
+        "test_import_export_security.ImportExportSecurityTest.test_scan_namens_sequence_wird_beim_umrechnen_nicht_ausgelassen"),
     "humanize-after-boot": (
         "autoclicker.runtime.actions", "_humanize_check_break",
         "state.humanize_last_break is None", "(state.humanize_last_break or 0) <= 0",
@@ -679,8 +683,8 @@ CASES = {
     # Kein Rückfall auf (0, 0), atomares Schreiben, Pfadprüfung beim Import.
     "no-zero-click-gate": (
         "autoclicker.runtime.debug", "step_gate",
-        "    if step.unresolved:\n",
-        "    if False:\n",
+        "    if step.unresolved or clicks_without_point(step):\n",
+        "    if clicks_without_point(step):\n",
         RUNTIME + "test_ein_fehlender_punkt_wird_nie_auf_null_null_geklickt"),
     "no-zero-click-resolve": (
         "autoclicker.persistence.sequences", "_resolve_click",
